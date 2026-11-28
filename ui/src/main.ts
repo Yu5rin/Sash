@@ -16,11 +16,12 @@ import { applyRecipe, openRecipes, saveAsRecipe } from './dialogs/recipeDialog';
 import { ask, isModalOpen, openOnce } from './dialogs/modal';
 import { $, debounce, h, svg } from './dom';
 import { lang, storeLang, t, translateDocument } from './i18n';
-import { applyLibraryIcon, openIconDialog } from './icon/iconDialog';
+import { openIconDialog } from './icon/iconDialog';
 import { openLibrary } from './dialogs/libraryDialog';
+import { canEditIcon, editIconHint, startIconEdit } from './icon/editIcon';
 import { uiIcons } from './icons';
 import { mountLayout } from './layout';
-import { delegatesToInner, iconTargetPath } from './iconTarget';
+import { canSetIcon, delegatesToInner, iconTargetPath } from './iconTarget';
 import { elementAt } from './model';
 import { initMsoIcons } from './msoIcons';
 import type { ImageEntry } from './store';
@@ -339,6 +340,7 @@ function commands(): AppCommand[] {
     { id: 'vba.insert', group: 'VBA', title: t('未実装のコールバックをモジュールに挿入'), keywords: 'callback stub vba', enabled: () => has() && vba.canWrite, run: () => runAndNotify(insertStubs(vba.statuses())) },
     { id: 'vba.holder', group: 'VBA', title: t('onLoad と Invalidate の雛形を入れる'), keywords: 'ribbon invalidate onload', enabled: has, run: () => runAndNotify(setupRibbonHolder()) },
     { id: 'tools.icon', group: G.tools, title: t('選択中のコントロールのアイコンを作る…'), keywords: 'image icon png', enabled: canMakeIcon, run: () => openImageEditor() },
+    { id: 'tools.editIcon', group: G.tools, title: t('選択中のコントロールのアイコンを編集'), keywords: 'icon image edit paint draw アイコン 画像 編集 描いて編集 設定済み', enabled: () => canEditIcon(app.store?.selection), run: () => startIconEdit(app.store?.selection) },
     { id: 'tools.library', group: G.tools, title: t('アイコンライブラリ…'), keywords: 'icon library', run: () => void openOnce('library', () => openLibrary(undefined, notify, { onCreateIcon: (target) => openIconDialog(target) })) },
     { id: 'tools.settings', group: G.tools, title: t('設定…'), keywords: 'settings options', run: () => void openSettings() },
     { id: 'tools.language', group: G.tools, title: lang === 'en' ? 'Switch language / 言語を切り替える' : '言語を切り替える / Switch language', keywords: 'language switch english japanese 言語 英語 日本語', run: () => void changeLanguage(lang === 'en' ? 'ja' : 'en') },
@@ -398,6 +400,7 @@ function disabledReasonFor(c: AppCommand): string | undefined {
     case 'edit.clearMulti': return t('複数選択のときに使えます');
     case 'tools.runMacro': return has() ? runMacroHint() : t('ファイルを開くと使えます');
     case 'tools.icon': return has() ? iconDisabledHint() : t('ファイルを開くと使えます');
+    case 'tools.editIcon': return has() ? editIconHint(app.store?.selection) : t('ファイルを開くと使えます');
     case 'insert.recipes': return has() ? t('XML に構文エラーがあるため、レシピは挿入できません。先に XML エディタで直してください') : t('ファイルを開くと使えます');
     case 'file.quit': return t('ブラウザで動かしているときは使えません');
     case 'view.fitExcel': return t('画面の幅を選び、Excel が見つかっているときに使えます');
@@ -694,6 +697,7 @@ const MENUS: MenuDef[] = [
       SEP,
       cmd('tools.replaceIds', undefined, { mnemonic: 'R' }),
       cmd('tools.icon', t('アイコンを作る…'), { mnemonic: 'I', hint: iconDisabledHint() }),
+      cmd('tools.editIcon', t('アイコンを編集…'), { mnemonic: 'E', hint: has() ? editIconHint(app.store?.selection) : undefined }),
       cmd('tools.library', undefined, { mnemonic: 'L' }),
       SEP,
       cmd('tools.settings', undefined, { mnemonic: 'S' }),
@@ -948,11 +952,6 @@ mountInspector($('inspector'), {
     { label: t('レシピから作る…'), run: () => void openOnce('recipes', () => openRecipes(notify)) },
     { label: t('customUI の設定（onLoad）を開く'), run: () => app.store?.select([], 'inspector') },
   ],
-  pickFromLibrary: () => {
-    const store = app.store;
-    const target = store?.selection ? iconTargetPath(store.doc, store.selection) : null;
-    if (target) void openOnce('library', () => openLibrary((d) => applyLibraryIcon(target, d), notify));
-  },
 });
 mountBottom($('bottom-tabs'), $('bottom-body'), notify, (existing) => {
   // 一覧から開いたときは、コントロールには設定せずに画像だけを作り直す
@@ -968,6 +967,11 @@ setElementMenuHooks({
       items.push({ label: t('マクロを Excel で試す'), disabled: reason !== '', reason: reason || undefined, run: () => void runMacroFor(el) });
     }
     const store = app.store;
+    // アイコンを持てる要素では、設定済みのアイコンを描いて編集できる（できないときは理由つきで無効）
+    if (canSetIcon(el)) {
+      const reason = editIconHint(path);
+      items.push({ label: t('アイコンを編集…'), disabled: reason !== undefined, reason, run: () => startIconEdit(path) });
+    }
     const name = store ? callbacksAt(store.doc, path).map((c) => c.name).find(canRevealInVbe) : undefined;
     if (name) items.push({ label: t('VBE で {name} を表示', { name }), run: () => void revealInVbe(name) });
     return items;

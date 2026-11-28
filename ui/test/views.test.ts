@@ -29,7 +29,7 @@ beforeAll(() => {
   insp = document.createElement('div');
   tree = document.createElement('div');
   document.body.append(insp, tree);
-  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop, pickFromLibrary: noop });
+  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop });
   mountTree(tree);
 });
 

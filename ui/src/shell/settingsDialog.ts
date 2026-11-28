@@ -1,6 +1,7 @@
 // 設定画面。左に分類、右にその分類の設定を並べる 2 段組みにする。
 // 変えたらすぐに保存し、右上に「保存しました」と小さく出す（保存ボタンを押し忘れて失う、をなくすため）。
 
+import { invalidateLibraryCount } from '../libraryCount';
 import { app } from '../app';
 import { invoke, type Settings } from '../bridge';
 import { openModal, openOnce } from '../dialogs/modal';
@@ -120,6 +121,7 @@ async function build(start: CategoryId): Promise<void> {
             try {
               const p = await invoke('library.chooseFolder');
               if (!p) return;
+              invalidateLibraryCount();
               app.settings = await invoke('settings.get');
               flashSaved();
               show('icons');

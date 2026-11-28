@@ -97,3 +97,27 @@
 .paint-more > summary { cursor: pointer; padding: var(--sp-1) 0; font-size: var(--fs-xs); font-weight: 600; color: var(--text-subtle); border-bottom: 1px solid var(--border); }
 .paint-more > summary:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .paint-more[open] > summary { margin-bottom: var(--sp-1); }
+
+/* 太さの選び方（プリセット・スライダー・数値・見本）となめらかさの段階。見本は 24×24 画素を 2 倍で出す */
+.paint-size { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+.paint-size-label { font-size: var(--fs-xs); color: var(--text-subtle); }
+.paint-presets { display: flex; flex-wrap: wrap; gap: 2px; }
+.paint-preset { min-width: 26px; height: var(--ctl-h); padding: 0 var(--sp-1); font-size: var(--fs-sm); }
+.paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.paint-preset:focus-visible, .paint-smooth-btn:focus-visible, .paint-lock:focus-visible, .paint-step:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.paint-size-fine { display: flex; align-items: center; gap: 2px; }
+.paint-size-fine input[type="range"] { width: 56px; }
+.paint-top .paint-settings input[type="range"] { width: 80px; }
+.paint-size-num { width: 44px; }
+.paint-step { min-width: var(--ctl-h); height: var(--ctl-h); font-size: var(--fs-md); }
+.paint-sample { width: 48px; height: 48px; flex: none; image-rendering: pixelated; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface) 0 50%) 0 0 / 8px 8px; }
+.paint-smooth { display: flex; align-items: center; gap: var(--sp-2); }
+.paint-smooth .segmented button { min-width: 36px; border-radius: 0; }
+.paint-lock { white-space: nowrap; }
+@media (forced-colors: active) {
+  .paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+/* ツールを替えても、上の帯の高さが変わらないようにする（キャンバスが上下に動かないため）。設定の行は、いつも 2 段目に置く */
+.paint-top .paint-tool-settings { flex: 1 1 100%; order: 10; min-height: 54px; }
+.paint-top .paint-info { order: 5; }

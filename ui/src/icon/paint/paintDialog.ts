@@ -21,6 +21,7 @@ import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
 import { sourceScale, upscaleNearest } from './transform';
+import { normSmooth, type SmoothLevel } from './stroke';
 import { PaintView, ZOOMS, stepZoom } from './view';
 
 // この画面の英語の訳は、この塊の中で足す（アイコンエディタを開くだけでは、読み込まない）
@@ -30,12 +31,12 @@ export interface PaintDialogOptions {
   canvas: CanvasSize;
   /** 描き始めの絵（canvas × canvas）。省略は空の絵。 */
   pixels?: Pixels;
-  /** アイコンエディタの出力の大きさ（プレビューをこの大きさで作る）。 */
-  outputSize: 32 | 64;
+  /** アイコンエディタの出力の大きさ（プレビューをこの大きさで作る）。省略（埋め込み画像の編集）は、キャンバスと同じ大きさで保存するので、「出力」の表示もしない。 */
+  outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
   /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
-  onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void;
+  onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void | boolean | Promise<void | boolean>;
   /** 閉じたとき（完了でも取り消しでも）。 */
   onClose: () => void;
 }
@@ -67,7 +68,7 @@ const TOOL_KEYS: Record<ToolId, string> = { pencil: 'P', brush: 'B', eraser: 'E'
 function toolHint(id: ToolId): string {
   switch (id) {
     case 'pencil': return t('鉛筆：左クリックで前景色、右クリックで背景色（最初は透明）で描きます。Shift+クリックで前の点から直線を引きます');
-    case 'brush': return t('ブラシ：太さ・硬さ・不透明度を変えて描きます。なめらかを入れると、縁がなめらかになります');
+    case 'brush': return t('ブラシ：太さ・硬さ・不透明度を変えて描きます。なめらかさを上げると、縁がなめらかになります');
     case 'eraser': return t('消しゴム：ドラッグしたところを透明にします。右の太さで大きさを変えます');
     case 'fill': return t('塗りつぶし：クリックした所と同じ色の範囲を塗ります。許容差を上げると、近い色もまとめて塗ります');
     case 'picker': return t('スポイト：クリックした所の色を前景色に取ります（右クリックは背景色）。透明も取れます');
@@ -126,6 +127,29 @@ function rememberColor(hex: string): string[] {
   return recentColors;
 }
 
+const SMOOTH_KEY = 'sash.paint.smooth';
+let smoothLevel: SmoothLevel | null = null;
+
+function loadSmooth(): SmoothLevel {
+  if (smoothLevel !== null) return smoothLevel;
+  try {
+    smoothLevel = normSmooth(Number(localStorage.getItem(SMOOTH_KEY) ?? '0'));
+  } catch {
+    smoothLevel = 0;
+  }
+  return smoothLevel;
+}
+
+function rememberSmooth(level: SmoothLevel): void {
+  if (smoothLevel === level) return;
+  smoothLevel = level;
+  try {
+    localStorage.setItem(SMOOTH_KEY, String(level));
+  } catch {
+    // 保存できなくても、開いている間は覚えている
+  }
+}
+
 const GUIDE_KEY = 'sash.paint.guide';
 
 function guideSeen(): boolean {
@@ -139,6 +163,8 @@ function guideSeen(): boolean {
 /** ペイント画面を開く。 */
 export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const session = new PaintSession(o.canvas, o.pixels);
+  // なめらかさの段階は、前回の選び方を覚えている（最近使った色と同じく、保存できない環境では開いている間だけ）
+  session.settings = { ...session.settings, smooth: loadSmooth() };
   /** いまのキャンバスの大きさ（［キャンバス］で変えられる）。 */
   const canvasSize = () => session.doc.size;
   /** 次にキャンバスをクリックした色を渡す相手（スポイト）。 */
@@ -194,10 +220,16 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
-  const canvasInfo = h('span', { class: 'paint-info muted small' }, t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: o.canvas, out: o.outputSize }));
+  const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
+  const canvasInfo = h('span', { class: 'paint-info muted small' }, infoText());
 
+  // 透明部分を守る（塗り絵）。ツールにかかわらず常に見える所に置く
+  const lockBtn = h('button', { type: 'button', class: 'paint-lock', 'aria-pressed': 'false', dataset: { lock: 'alpha' },
+    title: t('透明部分を守る (/)：オンの間、鉛筆・ブラシ・直線・四角形・楕円・塗りつぶしは、透明な画素に色をつけません。すでに色のある画素の色だけが変わり（半透明の縁は薄さのまま）、塗り絵のように塗れます。消しゴムは影響されません'),
+    onclick: () => session.toggleLockAlpha() }, t('透明を守る')) as HTMLButtonElement;
   const top = h('div', { class: 'paint-top' },
     h('div', { class: 'paint-group' }, undoBtn, redoBtn),
+    h('div', { class: 'paint-group' }, lockBtn),
     h('div', { class: 'paint-group' }, zoomOut, zoomSelect, zoomIn, zoomFit, gridBtn),
     h('div', { class: 'paint-group paint-tool-settings' }, toolSettings.el),
     canvasInfo);
@@ -419,18 +451,19 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
   function renderPreviews(): void {
     const px = session.displayPixels();
-    const k = sourceScale(canvasSize(), o.outputSize);
+    const outSize = o.outputSize ?? canvasSize();
+    const k = sourceScale(canvasSize(), outSize);
     const big = upscaleNearest(px, k);
     const src = document.createElement('canvas');
     src.width = big.width;
     src.height = big.height;
     src.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(big.data), big.width, big.height), 0, 0);
     const out = document.createElement('canvas');
-    out.width = o.outputSize;
-    out.height = o.outputSize;
+    out.width = outSize;
+    out.height = outSize;
     const octx = out.getContext('2d')!;
     octx.imageSmoothingQuality = 'high';
-    octx.drawImage(src, 0, 0, o.outputSize, o.outputSize);
+    octx.drawImage(src, 0, 0, outSize, outSize);
     const url = out.toDataURL('image/png');
     const one = (bg: string, size: number) => h('div', { class: `icon-preview ${bg}` }, h('img', { src: url, width: size, height: size, alt: '' }), h('span', null, size === 16 ? t('小') : t('大')));
     previews.replaceChildren(one('light', 16), one('light', 32), one('dark', 16), one('dark', 32));
@@ -470,9 +503,12 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     undoBtn.title = session.history.undoLabel ? t('元に戻す (Ctrl+Z)：{label}', { label: session.history.undoLabel }) : t('元に戻す (Ctrl+Z)');
     redoBtn.title = session.history.redoLabel ? t('やり直す (Ctrl+Y)：{label}', { label: session.history.redoLabel }) : t('やり直す (Ctrl+Y)');
     toolSettings.sync();
+    lockBtn.setAttribute('aria-pressed', String(session.settings.lockAlpha));
+    stage.dataset['lockAlpha'] = String(session.settings.lockAlpha);
+    rememberSmooth(session.settings.smooth);
     adjustPanel.sync();
     imagePanel.sync();
-    canvasInfo.textContent = t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize });
+    canvasInfo.textContent = infoText();
     stage.setAttribute('aria-label', t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: canvasSize() }));
     hint.textContent = toolHint(session.tool);
     hint.title = hint.textContent;
@@ -790,6 +826,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       ['L / R / O', t('直線 / 四角形 / 楕円（Shift で 45°・正方形・正円）')],
       ['M / Shift+M / Shift+L / W', t('四角形の選択 / 楕円の選択 / なげなわ / 自動選択（Shift で足す、Alt で引く）')],
       ['[ / ]', t('いまのツールの太さを 1 小さく / 大きく')],
+      ['Shift+[ / Shift+]', t('太さを、よく使う太さのひとつ前 / ひとつ後へ')],
+      ['/', t('透明部分を守る（塗り絵）の入・切')],
       ['X / D', t('前景色と背景色を入れ替え / 既定の色に戻す')],
       ['Ctrl+Z / Ctrl+Y', t('元に戻す / やり直す')],
       ['Ctrl+A / Ctrl+D', t('すべて選択 / 選択を解除')],
@@ -820,7 +858,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       else return;
     }
     // 浮いた選択も重ねた、見たままの絵を返す
-    o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
+    // onDone が false を返したら（確認で「戻る」・断られた）、描いた絵を残して画面を開いたままにする
+    const accepted = await o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
+    if (accepted === false) return;
     modal.close();
   }
 

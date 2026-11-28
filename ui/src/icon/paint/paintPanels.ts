@@ -8,7 +8,10 @@ import {
 } from './adjust';
 import { parseRgba, rgbaToHex, type Rgba } from './color';
 import type { CanvasSize } from './doc';
+import { strokeSample, SAMPLE_SIZE } from './sample';
 import type { PaintSession, ToolId } from './session';
+import { maxSize, sizePresets, type SizeKind } from './sizes';
+import { SMOOTH_LEVELS, type SmoothLevel } from './stroke';
 import type { ShapeFill } from './stroke';
 import type { ResizeMode } from './transform';
 
@@ -67,21 +70,18 @@ function colorField(label: string, initial: Rgba | null, onChange: (c: Rgba) => 
 export function buildToolSettings(session: PaintSession): Panel {
   const s = () => session.settings;
   const group = (tools: ToolId[], ...children: HTMLElement[]) => ({ el: h('div', { class: 'paint-settings' }, children), tools });
-  const numSelect = (label: string, title: string, max: number, onchange: (n: number) => void) =>
-    h('select', { 'aria-label': label, title, onchange: (e: Event) => onchange(Number((e.target as HTMLSelectElement).value)) },
-      Array.from({ length: max }, (_, i) => h('option', { value: String(i + 1) }, `${i + 1}`))) as HTMLSelectElement;
   const check = (text: string, title: string, onchange: (v: boolean) => void) => {
     const box = h('input', { type: 'checkbox', onchange: () => onchange(box.checked) }) as HTMLInputElement;
     return { box, el: h('label', { class: 'check', title }, box, text) };
   };
 
-  const pencilSize = numSelect(t('太さ'), t('筆先の太さ（1〜8 ドット）。[ ] キーでも変えられます'), 8, (n) => session.setSettings({ size: n }));
+  const penSize = sizeControl(session, 'pen');
   const round = check(t('丸い筆先'), t('筆先を丸くします'), (v) => session.setSettings({ round: v }));
-  const brushSize = numSelect(t('太さ'), t('ブラシの太さ（1〜16 ドット）。[ ] キーでも変えられます'), 16, (n) => session.setSettings({ brushSize: n }));
-  const hardness = sliderRowLite(t('硬さ'), 0, 100, 100, (v) => session.setSettings({ hardness: v }), t('100 は縁までくっきり。小さいほど縁がやわらかくなります'));
-  const aa = check(t('なめらか'), t('縁をなめらか（アンチエイリアス）にします。ドット絵では切っておくと、くっきり描けます'), (v) => session.setSettings({ antialias: v }));
-  const aaShape = check(t('なめらか'), t('線と楕円の縁をなめらか（アンチエイリアス）にします。切ると、ドットがくっきりします'), (v) => session.setSettings({ antialias: v }));
-  const width = numSelect(t('線の太さ'), t('線の太さ（1〜8 ドット）。[ ] キーでも変えられます'), 8, (n) => session.setSettings({ shapeWidth: n }));
+  const brushSize = sizeControl(session, 'brush');
+  const hardness = sliderRowLite(t('硬さ'), 0, 100, 100, (v) => session.setSettings({ hardness: v }), t('100 は縁までくっきり。小さいほど縁がやわらかくなります（なめらかさとは別の設定です）'));
+  const smoothBrush = smoothControl(session);
+  const smoothShape = smoothControl(session);
+  const shapeSize = sizeControl(session, 'shape');
   const fill = h('select', { 'aria-label': t('塗り'), title: t('線だけ、塗りだけ、線と塗りの両方。線は前景色、塗りは背景色です（右ボタンのドラッグは逆）。背景色が透明のときは、線と塗りでも塗りは付きません'), onchange: (e: Event) => session.setSettings({ shapeFill: (e.target as HTMLSelectElement).value as ShapeFill }) },
     h('option', { value: 'outline' }, t('線だけ')), h('option', { value: 'fill' }, t('塗りだけ')), h('option', { value: 'both' }, t('線と塗り'))) as HTMLSelectElement;
   const tol = sliderRowLite(t('許容差'), 0, 100, 0, (v) => session.setSettings({ tolerance: v }), t('0 は同じ色だけ。上げると近い色もまとめて扱います'));
@@ -89,9 +89,9 @@ export function buildToolSettings(session: PaintSession): Panel {
   const opacity = sliderRowLite(t('不透明度'), 0, 100, 100, (v) => session.setSettings({ opacity: v }), t('描く色の濃さ。100 で不透明、小さいほど下の色が透けます'));
 
   const groups = [
-    group(['pencil', 'eraser'], h('label', null, t('太さ'), pencilSize), round.el),
-    group(['brush'], h('label', null, t('太さ'), brushSize), hardness.el, aa.el),
-    group(['line', 'rect', 'ellipse'], h('label', null, t('線の太さ'), width), h('label', { class: 'paint-shape-fill' }, t('塗り'), fill), aaShape.el),
+    group(['pencil', 'eraser'], penSize.el, round.el),
+    group(['brush'], brushSize.el, hardness.el, smoothBrush.el),
+    group(['line', 'rect', 'ellipse'], shapeSize.el, h('label', { class: 'paint-shape-fill' }, t('塗り'), fill), smoothShape.el),
     group(['fill', 'wand'], tol.el, contig.el),
     group(['pencil', 'brush', 'eraser', 'fill', 'line', 'rect', 'ellipse'], opacity.el),
   ];
@@ -100,19 +100,109 @@ export function buildToolSettings(session: PaintSession): Panel {
     el: h('div', { class: 'paint-tool-settings-inner' }, groups.map((g) => g.el)),
     sync() {
       for (const g of groups) g.el.hidden = !g.tools.includes(session.tool);
-      pencilSize.value = String(s().size);
+      penSize.sync();
+      brushSize.sync();
+      shapeSize.sync();
+      smoothBrush.sync();
+      smoothShape.sync();
       round.box.checked = s().round;
-      brushSize.value = String(s().brushSize);
       hardness.set(s().hardness);
-      aa.box.checked = s().antialias;
-      aaShape.box.checked = s().antialias;
-      // 四角形に、なめらかは関係しない（画素の格子に合う）
-      aaShape.el.hidden = session.tool === 'rect';
-      width.value = String(s().shapeWidth);
       fill.value = s().shapeFill;
       tol.set(s().tolerance);
       contig.box.checked = s().contiguous;
       opacity.set(s().opacity);
+    },
+  };
+}
+
+const SIZE_LABEL: Record<SizeKind, () => string> = { pen: () => t('太さ'), brush: () => t('太さ'), shape: () => t('線の太さ') };
+
+/**
+ * 太さの選び方（SPEC §25.18）。よく使う太さのボタン・スライダー・数値の欄（− ＋）・実寸の見本を並べる。どれから変えても同じ値になる。
+ * ボタンはキャンバスの大きさごとに変わる。見本は、いまのツールの設定そのままの画素で描く。
+ */
+function sizeControl(session: PaintSession, kind: SizeKind): Panel {
+  const get = () => (kind === 'pen' ? session.settings.size : kind === 'brush' ? session.settings.brushSize : session.settings.shapeWidth);
+  const set = (n: number) => session.setSettings(kind === 'pen' ? { size: n } : kind === 'brush' ? { brushSize: n } : { shapeWidth: n });
+  const label = SIZE_LABEL[kind]();
+  const presets = h('div', { class: 'paint-presets', role: 'group', 'aria-label': t('よく使う{name}', { name: label }) });
+  const range = h('input', { type: 'range', min: 1, max: 8, value: 1, 'aria-label': label, title: t('太さを変えます。[ ] キーで 1 ずつ、Shift+[ ] で、よく使う太さへ動かせます'), oninput: () => set(Number(range.value)) }) as HTMLInputElement;
+  const num = h('input', { type: 'number', min: 1, max: 8, value: 1, class: 'paint-num paint-size-num', 'aria-label': t('{name}の数値', { name: label }), oninput: () => {
+    if (num.value.trim() === '' || Number.isNaN(Number(num.value))) return;
+    set(Number(num.value));
+  }, onchange: () => {
+    // 欄を離れたとき、範囲の外や空の値を、いまの値に戻す
+    num.value = String(get());
+  } }) as HTMLInputElement;
+  const minus = h('button', { type: 'button', class: 'icon-button paint-step', title: t('太さを 1 小さくします ([)'), 'aria-label': t('太さを 1 小さくする'), onclick: () => set(get() - 1) }, '−') as HTMLButtonElement;
+  const plus = h('button', { type: 'button', class: 'icon-button paint-step', title: t('太さを 1 大きくします (])'), 'aria-label': t('太さを 1 大きくする'), onclick: () => set(get() + 1) }, '+') as HTMLButtonElement;
+  const sample = h('canvas', { class: 'paint-sample', width: SAMPLE_SIZE, height: SAMPLE_SIZE, role: 'img', 'aria-label': t('いまの設定で描かれる線の実寸の見本'), title: t('いまの設定（太さ・筆先・硬さ・なめらかさ・不透明度）で描かれる線の、実寸の見本です') }) as HTMLCanvasElement;
+  const live = h('span', { class: 'sr-only', 'aria-live': 'polite' });
+  let builtFor = '';
+  let lastShown = -1;
+  return {
+    el: h('div', { class: 'paint-size' },
+      h('span', { class: 'paint-size-label' }, label),
+      presets,
+      h('div', { class: 'paint-size-fine' }, minus, num, plus, range),
+      sample, live),
+    sync() {
+      const cv = session.doc.size;
+      const key = `${cv}`;
+      const list = sizePresets(kind, cv);
+      if (builtFor !== key) {
+        builtFor = key;
+        presets.replaceChildren(...list.map((n) => h('button', { type: 'button', class: 'paint-preset', dataset: { size: String(n) }, title: t('太さ {n}', { n }), 'aria-label': t('太さ {n}', { n }), onclick: () => set(n) }, String(n))));
+        const max = maxSize(kind, cv);
+        range.max = String(max);
+        num.max = String(max);
+      }
+      const v = get();
+      for (const b of presets.children) b.setAttribute('aria-pressed', String(Number((b as HTMLElement).dataset['size']) === v));
+      range.value = String(v);
+      if (document.activeElement !== num) num.value = String(v);
+      minus.disabled = v <= 1;
+      plus.disabled = v >= maxSize(kind, cv);
+      range.setAttribute('aria-valuetext', t('太さ {n}', { n: v }));
+      // 現在値の読み上げ（値が変わったときだけ）
+      if (v !== lastShown) {
+        lastShown = v;
+        live.textContent = t('太さ {n}', { n: v });
+      }
+      drawSample(session, sample);
+    },
+  };
+}
+
+/** 見本の canvas に、いまのツールの見本を出す（拡大はしない。CSS で整数倍にして、にじませない）。 */
+function drawSample(session: PaintSession, canvas: HTMLCanvasElement): void {
+  const px = strokeSample(session.tool, session.settings, session.tool === 'eraser' || session.primary.a === 0 ? { r: 0x42, g: 0x42, b: 0x42, a: 255 } : session.primary);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!px) return;
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.width, px.height), 0, 0);
+}
+
+const SMOOTH_NAME: Record<SmoothLevel, () => string> = { 0: () => t('なし'), 1: () => t('弱'), 2: () => t('中'), 3: () => t('強') };
+const SMOOTH_TIP: Record<SmoothLevel, () => string> = {
+  0: () => t('縁をぼかさず、ドットのままにします（ドット絵向き）'),
+  1: () => t('縁を約 0.5 ドット分だけぼかします'),
+  2: () => t('縁を約 1 ドット分ぼかします'),
+  3: () => t('縁を約 1.75 ドット分、柔らかくぼかします'),
+};
+
+/**
+ * なめらかさの段階（なし／弱／中／強）。ブラシ・直線・四角形・楕円の縁のぼかし幅を変える。ブラシの「硬さ」とは別の設定。
+ * 選んだ段階は次回も覚える（paintDialog.ts が保存する）。
+ */
+function smoothControl(session: PaintSession): Panel {
+  const buttons = SMOOTH_LEVELS.map((lv) => h('button', { type: 'button', class: 'paint-smooth-btn', dataset: { smooth: String(lv) }, 'aria-pressed': 'false',
+    title: t('なめらかさ：{name}。{tip}', { name: SMOOTH_NAME[lv](), tip: SMOOTH_TIP[lv]() }), onclick: () => session.setSettings({ smooth: lv }) }, SMOOTH_NAME[lv]()) as HTMLButtonElement);
+  return {
+    el: h('div', { class: 'paint-smooth' }, h('span', { class: 'paint-size-label' }, t('なめらか')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('なめらかさの段階') }, buttons)),
+    sync() {
+      for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset['smooth']) === session.settings.smooth));
     },
   };
 }

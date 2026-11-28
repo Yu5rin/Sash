@@ -51,7 +51,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
   insp = document.createElement('div');
   document.body.append(insp);
-  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop, pickFromLibrary: noop });
+  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop });
   canvas = document.createElement('div');
   canvas.id = 'canvas';
   document.body.append(canvas);

@@ -16,6 +16,9 @@ const FILES = [
   '../src/ribbonImport.ts',
   '../src/distributionCheck.ts',
   // 0.4.0：アイコンのペイント機能（SPEC §25）
+  '../src/libraryCount.ts',
+  '../src/icon/editIcon.ts',
+  '../src/icon/paint/embeddedEdit.ts',
   '../src/icon/paint/paintDialog.ts',
   '../src/icon/paint/session.ts',
   '../src/icon/paint/paintPanels.ts',

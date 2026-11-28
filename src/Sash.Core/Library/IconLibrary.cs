@@ -36,32 +36,37 @@ public sealed partial class IconLibrary(string root)
 
     public string Root { get; } = root;
 
-    public IReadOnlyList<LibraryIcon> List()
+    public IReadOnlyList<LibraryIcon> List() => Enumerate().OrderByDescending(i => i.CreatedAt).ToList();
+
+    /// <summary>登録されているアイコンの数（List と同じ数え方。PNG の中身は読まない）。UI が「空か」だけを知りたいときに使う。</summary>
+    public int Count() => Enumerate().Count();
+
+    private IEnumerable<LibraryIcon> Enumerate()
     {
         if (!Directory.Exists(Root))
         {
-            return [];
+            yield break;
         }
 
-        var result = new List<LibraryIcon>();
         foreach (var file in Directory.EnumerateFiles(Root, "*.json"))
         {
+            LibraryIcon? icon;
             try
             {
-                var icon = JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(file), Json);
-                // id は json の中身なので信用しない。パスとして危ないものは飛ばす
-                if (icon is not null && IsValidId(icon.Id) && File.Exists(PngPath(icon.Id)))
-                {
-                    result.Add(icon);
-                }
+                icon = JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(file), Json);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
                 // 壊れたファイルや書き込み途中のファイルは飛ばす
+                continue;
+            }
+
+            // id は json の中身なので信用しない。パスとして危ないものは飛ばす
+            if (icon is not null && IsValidId(icon.Id) && File.Exists(PngPath(icon.Id)))
+            {
+                yield return icon;
             }
         }
-
-        return result.OrderByDescending(i => i.CreatedAt).ToList();
     }
 
     public LibraryIcon? Get(string id) => IsValidId(id) && File.Exists(MetaPath(id))

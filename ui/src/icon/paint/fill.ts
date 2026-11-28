@@ -2,6 +2,7 @@
 
 import { colorDistance, toleranceToDistance, type Rgba } from './color';
 import { getPixel, inBounds, setPixel, type Pixels } from './pixels';
+import { tintKeepAlpha } from './stroke';
 
 /**
  * (x, y) の色に近い画素の範囲を、0 / 255 のマスク（絵と同じ大きさ）で返す。
@@ -38,13 +39,25 @@ export function regionMask(px: Pixels, x: number, y: number, tolerance: number, 
   return out;
 }
 
-/** 塗りつぶす。塗った画素の数を返す（同じ色で塗っても止まる）。色は合成せず、そのまま書く。 */
-export function floodFill(px: Pixels, x: number, y: number, color: Rgba, tolerance: number, contiguous: boolean, mask?: Uint8Array | null): number {
-  const region = regionMask(px, x, y, tolerance, contiguous, mask);
+/** アルファが 0 でない画素だけのマスク（mask との積）。透明部分を守るモードで、塗る範囲とつながりを透明の外に止めるのに使う。 */
+export function opaqueMask(px: Pixels, mask?: Uint8Array | null): Uint8Array {
+  const out = new Uint8Array(px.width * px.height);
+  for (let p = 0; p < out.length; p++) if (px.data[p * 4 + 3] !== 0 && (!mask || mask[p] !== 0)) out[p] = 255;
+  return out;
+}
+
+/**
+ * 塗りつぶす。塗った画素の数を返す（同じ色で塗っても止まる）。色は合成せず、そのまま書く。
+ * lockAlpha（透明部分を守る）なら、アルファが 0 の画素は塗らず、つながりも透明を越えない。
+ * 塗る画素はアルファを変えずに、色だけを寄せる（色のアルファは、寄せる強さになる）。
+ */
+export function floodFill(px: Pixels, x: number, y: number, color: Rgba, tolerance: number, contiguous: boolean, mask?: Uint8Array | null, lockAlpha = false): number {
+  const region = regionMask(px, x, y, tolerance, contiguous, lockAlpha ? opaqueMask(px, mask) : mask);
   let n = 0;
   for (let i = 0; i < region.length; i++) {
     if (region[i] === 0) continue;
-    setPixel(px, i % px.width, Math.floor(i / px.width), color);
+    if (lockAlpha) tintKeepAlpha(px, i * 4, color, 1);
+    else setPixel(px, i % px.width, Math.floor(i / px.width), color);
     n++;
   }
   return n;

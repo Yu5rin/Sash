@@ -14,8 +14,9 @@ import {
   pasteAsFloating, previewColorOp, sampleDoc, selectAll, setFloatingPos, transformContent, type SelectMode, type TransformKind,
 } from './selection';
 import {
-  brushFootprint, constrainLine, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
+  brushFootprint, constrainLine, normSmooth, type SmoothLevel, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
 } from './stroke';
+import { maxSize, stepPreset, type SizeKind } from './sizes';
 import { resizeSquare, trimToCenter, type ResizeMode } from './transform';
 
 export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand';
@@ -42,8 +43,10 @@ export interface ToolSettings {
   hardness: number;
   /** 不透明度（0〜100）。鉛筆・ブラシ・消しゴム・図形・塗りつぶしに効く。 */
   opacity: number;
-  /** ブラシと直線・楕円をなめらか（アンチエイリアス）にするか。既定は切る（ドット絵ではくっきりが大事なため）。 */
-  antialias: boolean;
+  /** ブラシ・直線・四角形・楕円のなめらかさ（0＝なし／1＝弱／2＝中／3＝強）。既定は 0（ドット絵ではくっきりが大事なため）。 */
+  smooth: SmoothLevel;
+  /** 透明部分を守る（塗り絵）。鉛筆・ブラシ・直線・四角形・楕円・塗りつぶしが、アルファ 0 の画素に色をつけない。消しゴムは影響されない。 */
+  lockAlpha: boolean;
   /** 図形の線の太さ（1〜8）。 */
   shapeWidth: number;
   /** 図形の塗り：線だけ／塗りだけ／両方。 */
@@ -97,7 +100,7 @@ export class PaintSession {
   primary: Rgba = { ...DEFAULT_PRIMARY };
   secondary: Rgba = { ...TRANSPARENT };
   settings: ToolSettings = {
-    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, antialias: false, shapeWidth: 1, shapeFill: 'outline',
+    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, smooth: 0, lockAlpha: false, shapeWidth: 1, shapeFill: 'outline',
   };
   /** アプリの中のクリップボード。 */
   clipboard: Pixels | null = null;
@@ -251,12 +254,14 @@ export class PaintSession {
 
   setSettings(patch: Partial<ToolSettings>): void {
     const n = { ...this.settings, ...patch };
-    n.size = clamp(Math.round(n.size), 1, 8);
-    n.brushSize = clamp(Math.round(n.brushSize), 1, 16);
+    const cv = this.doc.size;
+    n.size = clamp(Math.round(n.size), 1, maxSize('pen', cv));
+    n.brushSize = clamp(Math.round(n.brushSize), 1, maxSize('brush', cv));
+    n.smooth = normSmooth(n.smooth);
     n.hardness = clamp(Math.round(n.hardness), 0, 100);
     n.opacity = clamp(Math.round(n.opacity), 0, 100);
     n.tolerance = clamp(Math.round(n.tolerance), 0, 100);
-    n.shapeWidth = clamp(Math.round(n.shapeWidth), 1, 8);
+    n.shapeWidth = clamp(Math.round(n.shapeWidth), 1, maxSize('shape', cv));
     this.settings = n;
     this.onChange();
   }
@@ -270,6 +275,30 @@ export class PaintSession {
     return true;
   }
 
+  /** いまのツールの太さの組（大きさを持たないツールは null）。 */
+  get sizeKind(): SizeKind | null {
+    if (this.tool === 'pencil' || this.tool === 'eraser') return 'pen';
+    if (this.tool === 'brush') return 'brush';
+    return SHAPE_TOOLS.includes(this.tool) ? 'shape' : null;
+  }
+
+  /** Shift+[ ] ：太さを、よく使う太さ（プリセット）の前後へ動かす。 */
+  stepSizePreset(dir: -1 | 1): boolean {
+    const kind = this.sizeKind;
+    if (!kind) return false;
+    const cur = kind === 'pen' ? this.settings.size : kind === 'brush' ? this.settings.brushSize : this.settings.shapeWidth;
+    const next = stepPreset(kind, this.doc.size, cur, dir);
+    this.setSettings(kind === 'pen' ? { size: next } : kind === 'brush' ? { brushSize: next } : { shapeWidth: next });
+    this.onAnnounce(t('太さ {n}', { n: next }));
+    return true;
+  }
+
+  /** 透明部分を守る（塗り絵）を切り替える。 */
+  toggleLockAlpha(): void {
+    this.setSettings({ lockAlpha: !this.settings.lockAlpha });
+    this.onAnnounce(this.settings.lockAlpha ? t('透明部分を守る：オン（透明な所には色がつきません）') : t('透明部分を守る：オフ'));
+  }
+
   /** 鉛筆・消しゴムの筆先。 */
   get brush(): Brush {
     return { size: this.settings.size, round: this.settings.round };
@@ -278,7 +307,7 @@ export class PaintSession {
   /** 画面に出す筆先の枠（中心の画素からのずれの一覧）。描かれる範囲と同じ形にする。 */
   get hoverCells(): [number, number][] | null {
     if (this.tool === 'pencil' || this.tool === 'eraser') return brushOffsets(this.brush);
-    if (this.tool === 'brush') return brushFootprint({ size: this.settings.brushSize, hardness: this.settings.hardness, antialias: this.settings.antialias });
+    if (this.tool === 'brush') return brushFootprint({ size: this.settings.brushSize, hardness: this.settings.hardness, smooth: this.settings.smooth });
     if (this.tool === 'fill' || this.tool === 'picker' || this.tool === 'wand' || SHAPE_TOOLS.includes(this.tool)) return [[0, 0]];
     return null;
   }
@@ -388,14 +417,15 @@ export class PaintSession {
 
   private addStroke(d: Extract<Drag, { kind: 'stroke' }>, x0: number, y0: number, x1: number, y1: number): void {
     const size = this.doc.size;
-    if (d.tool === 'brush') strokeBrushLine(d.cov, size, x0, y0, x1, y1, { size: this.settings.brushSize, hardness: this.settings.hardness, antialias: this.settings.antialias });
+    if (d.tool === 'brush') strokeBrushLine(d.cov, size, x0, y0, x1, y1, { size: this.settings.brushSize, hardness: this.settings.hardness, smooth: this.settings.smooth });
     else strokePencilLine(d.cov, size, x0, y0, x1, y1, this.brush);
   }
 
   /** ストロークを始める前の絵に、いまのカバレッジで色を重ね直す（1 回のストロークの中で、重ね塗りで濃くならない）。 */
   private renderStroke(d: Extract<Drag, { kind: 'stroke' }>): void {
     this.doc.pixels.data.set(d.base.data);
-    renderCoverage(this.doc.pixels, d.cov, d.color, this.settings.opacity, this.doc.selection);
+    // 消しゴムは透明部分を守るモードの影響を受けない（消すための道具のため）
+    renderCoverage(this.doc.pixels, d.cov, d.color, this.settings.opacity, this.doc.selection, this.settings.lockAlpha && d.tool !== 'eraser');
   }
 
   private downStroke(p: PointerInfo, tool: 'pencil' | 'brush' | 'eraser'): void {
@@ -418,7 +448,7 @@ export class PaintSession {
     dropFloating(this.doc);
     const base = this.colorFor(p);
     const color = base.a === 0 ? base : { ...base, a: Math.round((base.a * this.settings.opacity) / 100) };
-    floodFill(this.doc.pixels, p.x, p.y, color, this.settings.tolerance, this.settings.contiguous, this.doc.selection);
+    floodFill(this.doc.pixels, p.x, p.y, color, this.settings.tolerance, this.settings.contiguous, this.doc.selection, this.settings.lockAlpha);
     this.commit(t('塗りつぶし'));
     this.colorUsed(base);
   }
@@ -463,15 +493,15 @@ export class PaintSession {
     const lineColor = d.button === 2 ? this.secondary : this.primary;
     const fillColor = d.button === 2 ? this.primary : this.secondary;
     if (d.tool === 'line') {
-      renderCoverage(this.doc.pixels, lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.antialias), lineColor, s.opacity, this.doc.selection);
+      renderCoverage(this.doc.pixels, lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
       return;
     }
-    const cov = d.tool === 'rect' ? rectCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth) : ellipseCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.antialias);
+    const cov = d.tool === 'rect' ? rectCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth) : ellipseCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth);
     // 線と塗りで、塗りの色（背景色）が透明なら、塗らない（透明で塗ると、下の絵が消えてしまう）
-    if (s.shapeFill === 'fill') renderCoverage(this.doc.pixels, cov.fill, lineColor, s.opacity, this.doc.selection);
+    if (s.shapeFill === 'fill') renderCoverage(this.doc.pixels, cov.fill, lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     else {
-      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(this.doc.pixels, cov.fill, fillColor, s.opacity, this.doc.selection);
-      renderCoverage(this.doc.pixels, cov.outline, lineColor, s.opacity, this.doc.selection);
+      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(this.doc.pixels, cov.fill, fillColor, s.opacity, this.doc.selection, s.lockAlpha);
+      renderCoverage(this.doc.pixels, cov.outline, lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     }
   }
 
@@ -606,6 +636,7 @@ export class PaintSession {
       dropFloating(this.doc);
       this.doc.pixels = resizeSquare(this.doc.pixels, size, mode);
       this.doc.size = size;
+      this.setSettings({});
       this.doc.selection = null;
       // 大きさが変わったら、前回のカーソルの位置は対応しない。次に出すときは中央から
       this.lastCursor = null;
@@ -719,7 +750,13 @@ export class PaintSession {
     }
     if (k === ' ') return this.kbdDown(e);
     if (k.startsWith('Arrow')) return this.arrowKey(k, e.shift, false);
-    if (k === '[' || k === ']') return this.adjustSize(k === '[' ? -1 : 1);
+    if (k === '[' || k === ']') return e.shift ? this.stepSizePreset(k === '[' ? -1 : 1) : this.adjustSize(k === '[' ? -1 : 1);
+    // 日本語・US 配列では Shift+[ ] が { } になる
+    if (k === '{' || k === '}') return this.stepSizePreset(k === '{' ? -1 : 1);
+    if (k === '/' && !e.shift) {
+      this.toggleLockAlpha();
+      return true;
+    }
     if (e.shift && (k === 'm' || k === 'l')) {
       this.setTool(k === 'm' ? 'ellipseSelect' : 'lasso');
       return true;

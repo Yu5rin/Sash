@@ -8,6 +8,25 @@ import type { Pixels } from './pixels';
 
 export type Coverage = Uint8Array;
 
+/** なめらかさの段階：0＝なし（ドットのまま）、1＝弱、2＝中、3＝強。 */
+export type SmoothLevel = 0 | 1 | 2 | 3;
+export const SMOOTH_LEVELS: readonly SmoothLevel[] = [0, 1, 2, 3];
+/** 縁がぼやける幅（画素）。中の 1 は、旧版の「なめらか」（1 画素分の幅で下がる）と同じ。 */
+export const SMOOTH_WIDTH: Readonly<Record<SmoothLevel, number>> = { 0: 0, 1: 0.5, 2: 1, 3: 1.75 };
+
+/** 古い呼び方（true／false）も受ける。true は旧版の「なめらか」＝中。 */
+export function normSmooth(v: boolean | number | undefined): SmoothLevel {
+  if (v === true) return 2;
+  if (!v) return 0;
+  return Math.min(3, Math.max(0, Math.round(v))) as SmoothLevel;
+}
+
+/** 形の内側を正とする距離 sd から、縁の幅 w でのカバレッジ（0〜1）。w=0 は、内か外か。 */
+function ramp(sd: number, w: number): number {
+  if (w <= 0) return sd >= 0 ? 1 : 0;
+  return Math.min(1, Math.max(0, sd / w + 0.5));
+}
+
 export function newCoverage(size: number): Coverage {
   return new Uint8Array(size * size);
 }
@@ -17,8 +36,10 @@ export interface BrushShape {
   size: number;
   /** 硬さ（0〜100）。100 は縁までくっきり、小さいほど縁がやわらかい。 */
   hardness: number;
-  /** なめらか（アンチエイリアス）にするか。false なら 0 か 255 だけ。 */
-  antialias: boolean;
+  /** なめらかさの段階（0〜3）。0 なら 0 か 255 だけ。 */
+  smooth?: SmoothLevel;
+  /** 古い指定（true＝中）。smooth があればそちらが優先。 */
+  antialias?: boolean;
 }
 
 /** 筆先を (cx, cy)（画素の座標。中心は画素の真ん中）に 1 回押す。cov には最大値で足す。 */
@@ -29,18 +50,20 @@ export function stampBrush(cov: Coverage, size: number, px: number, py: number, 
   const cy = py + half;
   const r = Math.max(0.5, b.size / 2);
   const h = Math.min(1, Math.max(0, b.hardness / 100));
-  const reach = Math.ceil(r) + 1;
+  const w = SMOOTH_WIDTH[normSmooth(b.smooth ?? b.antialias)];
+  const aa = w > 0;
+  const reach = Math.ceil(r + w / 2) + 1;
   for (let y = Math.floor(cy) - reach; y <= Math.floor(cy) + reach; y++) {
     if (y < 0 || y >= size) continue;
     for (let x = Math.floor(cx) - reach; x <= Math.floor(cx) + reach; x++) {
       if (x < 0 || x >= size) continue;
       const d = Math.hypot(x - cx, y - cy);
-      // 縁：なめらかなら 1 画素分の幅で下がり、そうでなければ半径の内か外か
-      const edge = b.antialias ? Math.min(1, Math.max(0, r + 0.5 - d)) : d <= r ? 1 : 0;
+      // 縁：なめらかなら段階の幅で下がり、そうでなければ半径の内か外か
+      const edge = aa ? ramp(r - d, w) : d <= r ? 1 : 0;
       if (edge === 0) continue;
       // 硬さ：半径の h 倍の内側は 1、そこから縁まで直線的に 0 へ
       const g = h >= 1 ? 1 : d <= r * h ? 1 : Math.max(0, (r - d) / (r * (1 - h)));
-      const v = b.antialias ? edge * g : g >= 0.5 ? 1 : 0;
+      const v = aa ? edge * g : g >= 0.5 ? 1 : 0;
       const c = Math.round(v * 255);
       if (c > cov[y * size + x]!) cov[y * size + x] = c;
     }
@@ -75,15 +98,6 @@ export function strokePencilLine(cov: Coverage, size: number, x0: number, y0: nu
   line(x0, y0, x1, y1, (x, y) => stampPencil(cov, size, x, y, pencil));
 }
 
-/** 1 画素を n×n に分けて調べる（n=1 は画素の中心だけ）。inside が真の割合を 0〜255 にする。 */
-function sample(n: number, x: number, y: number, inside: (px: number, py: number) => boolean): number {
-  let hit = 0;
-  for (let sy = 0; sy < n; sy++) {
-    for (let sx = 0; sx < n; sx++) if (inside(x + (sx + 0.5) / n, y + (sy + 0.5) / n)) hit++;
-  }
-  return Math.round((hit / (n * n)) * 255);
-}
-
 /** 点 (px, py) から線分 (ax, ay)-(bx, by) までの距離。 */
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -93,12 +107,16 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+const toByte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+
 /**
- * 直線。ぼかしなしは Bresenham の線を太さの筆先でなぞる（ドットの見た目）。なめらかは、線分から width/2 までの帯を 4×4 で調べる。
+ * 直線。なし（0）は Bresenham の線を太さの筆先でなぞる（ドットの見た目）。
+ * なめらか（1〜3）は、画素の中心から線分までの距離で、縁を段階の幅（SMOOTH_WIDTH）で下げる。
  */
-export function lineCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number, antialias: boolean): Coverage {
+export function lineCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number, smooth: boolean | number): Coverage {
   const cov = newCoverage(size);
-  if (!antialias) {
+  const w = SMOOTH_WIDTH[normSmooth(smooth)];
+  if (w === 0) {
     strokePencilLine(cov, size, x0, y0, x1, y1, { size: width, round: true });
     return cov;
   }
@@ -106,10 +124,10 @@ export function lineCoverage(size: number, x0: number, y0: number, x1: number, y
   const ay = y0 + 0.5;
   const bx = x1 + 0.5;
   const by = y1 + 0.5;
-  const reach = Math.ceil(width / 2) + 1;
+  const reach = Math.ceil(width / 2 + w / 2) + 1;
   for (let y = Math.max(0, Math.min(y0, y1) - reach); y <= Math.min(size - 1, Math.max(y0, y1) + reach); y++) {
     for (let x = Math.max(0, Math.min(x0, x1) - reach); x <= Math.min(size - 1, Math.max(x0, x1) + reach); x++) {
-      cov[y * size + x] = sample(4, x, y, (px, py) => distToSegment(px, py, ax, ay, bx, by) <= width / 2);
+      cov[y * size + x] = toByte(ramp(width / 2 - distToSegment(x + 0.5, y + 0.5, ax, ay, bx, by), w));
     }
   }
   return cov;
@@ -128,22 +146,66 @@ function bounds(x0: number, y0: number, x1: number, y1: number): [number, number
   return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1) + 1, Math.max(y0, y1) + 1];
 }
 
-/** 四角形（2 つの角を含む）。輪郭は、外側から width 画素の帯。 */
-export function rectCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number): ShapeCoverage {
+/** 箱（左上 minX,minY〜右下 maxX,maxY）の内側を正とする距離。外では、角までの距離を負で返す。 */
+function boxDistance(px: number, py: number, minX: number, minY: number, maxX: number, maxY: number): number {
+  const dx = Math.min(px - minX, maxX - px);
+  const dy = Math.min(py - minY, maxY - py);
+  if (dx >= 0 && dy >= 0) return Math.min(dx, dy);
+  return -Math.hypot(Math.min(0, dx), Math.min(0, dy));
+}
+
+/**
+ * 四角形（2 つの角を含む）。輪郭は、外側から width 画素の帯。
+ * smooth が 0 のときは画素の格子にぴったり合う。1〜3 のときは、縁と角を段階の幅でぼかす（角がわずかに丸くなる）。
+ */
+export function rectCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number, smooth: boolean | number = 0): ShapeCoverage {
   const [minX, minY, maxX, maxY] = bounds(x0, y0, x1, y1);
+  const w = SMOOTH_WIDTH[normSmooth(smooth)];
   const outline = newCoverage(size);
   const fill = newCoverage(size);
-  for (let y = Math.max(0, minY); y < Math.min(size, maxY); y++) {
-    for (let x = Math.max(0, minX); x < Math.min(size, maxX); x++) {
-      fill[y * size + x] = 255;
-      if (x < minX + width || x >= maxX - width || y < minY + width || y >= maxY - width) outline[y * size + x] = 255;
+  const reach = Math.ceil(w / 2) + 1;
+  const yFrom = Math.max(0, minY - (w > 0 ? reach : 0));
+  const yTo = Math.min(size, maxY + (w > 0 ? reach : 0));
+  const xFrom = Math.max(0, minX - (w > 0 ? reach : 0));
+  const xTo = Math.min(size, maxX + (w > 0 ? reach : 0));
+  for (let y = yFrom; y < yTo; y++) {
+    for (let x = xFrom; x < xTo; x++) {
+      if (w === 0) {
+        fill[y * size + x] = 255;
+        if (x < minX + width || x >= maxX - width || y < minY + width || y >= maxY - width) outline[y * size + x] = 255;
+        continue;
+      }
+      const outer = ramp(boxDistance(x + 0.5, y + 0.5, minX, minY, maxX, maxY), w);
+      // 内側の箱（width だけ縮めたもの）。縮めきって無くなるときは、全部が線
+      const ix0 = minX + width;
+      const iy0 = minY + width;
+      const ix1 = maxX - width;
+      const iy1 = maxY - width;
+      const inner = ix1 > ix0 && iy1 > iy0 ? ramp(boxDistance(x + 0.5, y + 0.5, ix0, iy0, ix1, iy1), w) : 0;
+      fill[y * size + x] = toByte(outer);
+      outline[y * size + x] = toByte(outer * (1 - inner));
     }
   }
   return { outline, fill };
 }
 
-/** 楕円（2 つの角に内接）。輪郭は、外側から width 画素の帯（内側の楕円との差）。ぼかしなしは画素の中心で判定、なめらかは 4×4。 */
-export function ellipseCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number, antialias: boolean): ShapeCoverage {
+/** 楕円の内側を正とする距離（1 次近似）。a・b は半径。 */
+function ellipseDistance(px: number, py: number, cx: number, cy: number, a: number, b: number): number {
+  const ex = (px - cx) / a;
+  const ey = (py - cy) / b;
+  const f = Math.hypot(ex, ey);
+  // 勾配の大きさ（距離に直す係数）。中心では 0 になるので、小さい値で止める
+  const gx = (px - cx) / (a * a);
+  const gy = (py - cy) / (b * b);
+  const g = Math.max(1e-6, Math.hypot(gx, gy) / Math.max(f, 1e-6));
+  return (1 - f) / g;
+}
+
+/**
+ * 楕円（2 つの角に内接）。輪郭は、外側から width 画素の帯（内側の楕円との差）。
+ * なし（0）は画素の中心で内か外かを判定、1〜3 は縁を段階の幅でぼかす。
+ */
+export function ellipseCoverage(size: number, x0: number, y0: number, x1: number, y1: number, width: number, smooth: boolean | number): ShapeCoverage {
   const [minX, minY, maxX, maxY] = bounds(x0, y0, x1, y1);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
@@ -151,15 +213,26 @@ export function ellipseCoverage(size: number, x0: number, y0: number, x1: number
   const b = (maxY - minY) / 2;
   const ia = a - width;
   const ib = b - width;
-  const outer = (px: number, py: number) => ((px - cx) / a) ** 2 + ((py - cy) / b) ** 2 <= 1;
-  const inner = (px: number, py: number) => ia > 0 && ib > 0 && ((px - cx) / ia) ** 2 + ((py - cy) / ib) ** 2 < 1;
-  const n = antialias ? 4 : 1;
+  const w = SMOOTH_WIDTH[normSmooth(smooth)];
+  const hasInner = ia > 0 && ib > 0;
   const outline = newCoverage(size);
   const fill = newCoverage(size);
-  for (let y = Math.max(0, minY); y < Math.min(size, maxY); y++) {
-    for (let x = Math.max(0, minX); x < Math.min(size, maxX); x++) {
-      fill[y * size + x] = sample(n, x, y, outer);
-      outline[y * size + x] = sample(n, x, y, (px, py) => outer(px, py) && !inner(px, py));
+  const reach = w > 0 ? Math.ceil(w / 2) + 1 : 0;
+  for (let y = Math.max(0, minY - reach); y < Math.min(size, maxY + reach); y++) {
+    for (let x = Math.max(0, minX - reach); x < Math.min(size, maxX + reach); x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      if (w === 0) {
+        const outer = ((px - cx) / a) ** 2 + ((py - cy) / b) ** 2 <= 1;
+        const inner = hasInner && ((px - cx) / ia) ** 2 + ((py - cy) / ib) ** 2 < 1;
+        fill[y * size + x] = outer ? 255 : 0;
+        outline[y * size + x] = outer && !inner ? 255 : 0;
+        continue;
+      }
+      const outer = ramp(ellipseDistance(px, py, cx, cy, a, b), w);
+      const inner = hasInner ? ramp(ellipseDistance(px, py, cx, cy, ia, ib), w) : 0;
+      fill[y * size + x] = toByte(outer);
+      outline[y * size + x] = toByte(outer * (1 - inner));
     }
   }
   return { outline, fill };
@@ -189,8 +262,10 @@ export function constrainSquare(x0: number, y0: number, x1: number, y1: number):
  * dst に、カバレッジ cov の形で色を重ねる（dst は、ストロークを始める前の絵のコピーにしておく）。
  * 実効のアルファ＝カバレッジ × 色のアルファ × 不透明度。色が完全に透明なら、消す（下のアルファを同じ割合だけ下げる）。
  * mask（絵と同じ大きさ。0 なら書かない）があれば、その中だけ。
+ * lockAlpha（透明部分を守る＝塗り絵）なら、アルファが 0 の画素には何も書かず、ほかの画素はアルファを変えずに色だけ寄せる
+ * （半透明の縁は、縁の薄さのまま色が変わる）。完全に透明な色は、色を持たないので何もしない。
  */
-export function renderCoverage(dst: Pixels, cov: Coverage, color: Rgba, opacity: number, mask?: Uint8Array | null): void {
+export function renderCoverage(dst: Pixels, cov: Coverage, color: Rgba, opacity: number, mask?: Uint8Array | null, lockAlpha = false): void {
   const k = Math.min(100, Math.max(0, opacity)) / 100;
   for (let p = 0; p < cov.length; p++) {
     const c = cov[p]!;
@@ -198,6 +273,10 @@ export function renderCoverage(dst: Pixels, cov: Coverage, color: Rgba, opacity:
     if (mask && mask[p] === 0) continue;
     const i = p * 4;
     const ca = (c / 255) * k;
+    if (lockAlpha) {
+      tintKeepAlpha(dst, i, color, ca);
+      continue;
+    }
     if (color.a === 0) {
       const a = Math.round(dst.data[i + 3]! * (1 - ca));
       dst.data[i + 3] = a;
@@ -214,4 +293,16 @@ export function renderCoverage(dst: Pixels, cov: Coverage, color: Rgba, opacity:
     dst.data[i + 2] = out.b;
     dst.data[i + 3] = out.a;
   }
+}
+
+/**
+ * 画素 i（バイトの位置）の色だけを、color へ強さ ca（0〜1。色のアルファも掛ける）だけ寄せる。アルファは変えない。
+ * アルファが 0 の画素は変えない（透明部分を守る）。
+ */
+export function tintKeepAlpha(dst: Pixels, i: number, color: Rgba, ca: number): void {
+  if (color.a === 0 || dst.data[i + 3] === 0) return;
+  const t = ca * (color.a / 255);
+  dst.data[i] = Math.round(dst.data[i]! + (color.r - dst.data[i]!) * t);
+  dst.data[i + 1] = Math.round(dst.data[i + 1]! + (color.g - dst.data[i + 1]!) * t);
+  dst.data[i + 2] = Math.round(dst.data[i + 2]! + (color.b - dst.data[i + 2]!) * t);
 }

@@ -9,6 +9,7 @@ import { detailToBlobs, openLibrary } from '../dialogs/libraryDialog';
 import type { LibraryIconDetail } from '../bridge';
 import { ask, openModal } from '../dialogs/modal';
 import { notify } from '../clipboard';
+import { adjustLibraryCount, bindLibraryChoice } from '../libraryCount';
 import { h } from '../dom';
 import { elementAt, pathOf, samePath, setAttr, type Path } from '../model';
 import { iconTargetPath } from '../iconTarget';
@@ -171,6 +172,9 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
 
   const fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, onchange: () => fileInput.files?.[0] && void loadFile(fileInput.files[0]).catch(reportError) });
   const folderInput = h('input', { type: 'file', hidden: true, multiple: true, webkitdirectory: true, onchange: () => folderInput.files && void bulkImport(Array.from(folderInput.files)) });
+  const libraryButton = h('button', { type: 'button' }, tr('ライブラリ')) as HTMLButtonElement;
+  // ライブラリが空のときは押せない（SPEC §25.17）
+  bindLibraryChoice(libraryButton, tr('アイコンライブラリから選ぶ（元画像と設定があれば加工し直せます）'), () => fromLibrary());
   const sources = h(
     'div',
     { class: 'icon-sources' },
@@ -178,7 +182,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     h('button', { type: 'button', title: tr('EXE / DLL に埋め込まれたアイコンから選ぶ'), onclick: () => void fromExecutable() }, 'EXE / DLL'),
     h('button', { type: 'button', title: tr('同梱のアイコン集（{sets}、約 {count} 個）から選ぶ。ビジネス・動物・乗り物・食べ物・文字などを、あいまいな言葉で探せます。Excel がなくても使えます', { sets: ICON_SET_NAMES, count: approxIconCount() }), onclick: () => openFluentIcons((p) => void loadFluent(p).catch(reportError)) }, tr('アイコン集')),
     app.info.excelInstalled ? h('button', { type: 'button', title: tr('組み込みアイコン（imageMso）を元にする'), onclick: () => fromImageMso() }, tr('組み込みアイコン')) : null,
-    h('button', { type: 'button', title: tr('アイコンライブラリから選ぶ（元画像と設定があれば加工し直せます）'), onclick: () => fromLibrary() }, tr('ライブラリ')),
+    libraryButton,
     h('button', { type: 'button', title: tr('フォルダ内の画像を、今の加工設定でまとめて取り込む（コントロールには設定しません）'), onclick: () => folderInput.click() }, tr('フォルダを一括')),
     h('button', { type: 'button', class: 'icon-draw-new', title: tr('空の絵を、鉛筆や塗りつぶしで一から描きます（16 × 16 のドット絵も描けます）'), onclick: () => void newPaint().catch(reportError) }, tr('新しく描く')),
     fileInput,
@@ -831,7 +835,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
           sourceContentType: src.blob.type || 'application/octet-stream',
           options: { ...opts },
         }),
-      ).catch((e: unknown) => notify({ kind: 'error', message: tr('ライブラリに保存できませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) }));
+      ).then(() => adjustLibraryCount(1)).catch((e: unknown) => notify({ kind: 'error', message: tr('ライブラリに保存できませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) }));
     }
     applied = true;
     modal.close();

@@ -8,6 +8,8 @@ import { pickMacro } from '../dialogs/macroDialog';
 import { copyText, notify, runEdit } from '../clipboard';
 import { openCatalog } from '../dialogs/catalogDialog';
 import { openLibrary } from '../dialogs/libraryDialog';
+import { bindLibraryChoice } from '../libraryCount';
+import { startIconEdit } from '../icon/editIcon';
 import { h, svg } from '../dom';
 import { applyLibraryIcon, openFluentIcons, openIconDialog } from '../icon/iconDialog';
 import { kindIcon, uiIcons } from '../icons';
@@ -31,7 +33,6 @@ export interface InspectorHooks {
   pickIdMso(current: string, apply: (v: string) => void): void;
   pickImageMso(current: string, apply: (v: string) => void): void;
   editImage(existing?: ImageEntry): void;
-  pickFromLibrary(): void;
   /** 何も選んでいないときに案内する、よく使う操作（省略可）。 */
   quickStart?(): { label: string; run: () => void }[];
 }
@@ -993,6 +994,16 @@ function iconRow(el: Element, key: string): HTMLElement {
       iconPreview(v),
       textInput('imageMso', v, { placeholder: t('例：AutoSum'), ariaLabel: t('imageMso の名前'), apply: (x) => (x ? setMso(x) : commit('imageMso', null, {}, undefined, at)), at }).wrap,
       h('button', { type: 'button', class: 'small', onclick: () => openCatalog('imageMso', v, setMso, '', { onCancel: cancelPending }) }, t('選ぶ')),
+      // 組み込みアイコンを画像として取り込み、描いて編集する（Excel がある PC のみ。取り込むと image に付け替わる）
+      v ? h('button', {
+        type: 'button',
+        class: 'small',
+        dataset: { act: 'mso-paint-edit' },
+        disabled: !app.info.excelInstalled,
+        'aria-disabled': app.info.excelInstalled ? null : 'true',
+        title: app.info.excelInstalled ? t('組み込みアイコンを画像として取り込んで、描いて編集します。完了すると、画像（image）に付け替わります') : t('組み込みアイコンを画像として取り込むには、Excel が必要です'),
+        onclick: () => startIconEdit(nowPath()),
+      }, t('画像として取り込んで編集…')) : null,
     );
   } else if (mode === 'image') {
     const id = el.getAttribute('image') ?? '';
@@ -1003,7 +1014,8 @@ function iconRow(el: Element, key: string): HTMLElement {
       h(
         'div',
         { class: 'insp-inline' },
-        img ? h('img', { class: 'insp-thumb', src: img.dataUrl, alt: '' }) : null,
+        // 見本を押すと、描いて編集する（設定済みのアイコンを、あとから直せる入口）
+        img ? h('button', { type: 'button', class: 'insp-thumb-btn', dataset: { act: 'paint-edit-thumb' }, title: t('押すと、このアイコンを描いて編集します'), 'aria-label': t('このアイコンを描いて編集'), onclick: () => startIconEdit(nowPath()) }, h('img', { class: 'insp-thumb', src: img.dataUrl, alt: '' })) : null,
         h(
           'select',
           {
@@ -1023,7 +1035,8 @@ function iconRow(el: Element, key: string): HTMLElement {
       h(
         'div',
         { class: 'insp-inline wrap' },
-        img?.edit ? h('button', { type: 'button', class: 'small', title: t('元画像と設定から加工し直す'), onclick: () => openEditor(img) }, t('加工し直す')) : null,
+        img ? h('button', { type: 'button', class: 'small', dataset: { act: 'paint-edit' }, title: t('今の絵を、ペイント画面で直接描き直します。保存すると同じ画像を上書きします（使っている要素が複数なら確認します）'), onclick: () => startIconEdit(nowPath()) }, t('描いて編集…')) : null,
+        img?.edit ? h('button', { type: 'button', class: 'small', title: t('元画像と設定から作り直します（余白・色・形などの設定を変えられます）。今の絵を直接描き直すときは［描いて編集…］'), onclick: () => openEditor(img) }, t('加工し直す')) : null,
         h('button', { type: 'button', class: 'small', onclick: () => openEditor() }, t('新しく作る')),
         // 同梱のアイコン集から選び、アイコンエディタで PNG にして設定する（Excel がなくても見栄えのよいアイコンを付けられるように）
         h('button', {
@@ -1045,17 +1058,16 @@ function iconRow(el: Element, key: string): HTMLElement {
               (picked) => !picked && cancelPending(),
             ),
         }, t('アイコン集')),
-        h('button', {
+        libraryChoiceButton({
           type: 'button',
           class: 'small',
-          title: t('アイコンライブラリから選ぶ'),
           onclick: () =>
             void openLibrary((d) => {
               pendingIcon = null;
               const path = nowPath();
               if (path) applyLibraryIcon(path, d);
             }, (m, k) => notify({ kind: k ?? 'info', message: m }), { onClose: (picked) => !picked && cancelPending() }),
-        }, t('ライブラリ')),
+        }),
       ),
     );
   } else if (mode === 'getImage') {
@@ -1089,4 +1101,11 @@ export async function runAssignMacro(el: Element, attr: string): Promise<void> {
 function describeForMacro(el: Element): string {
   const name = el.getAttribute('label') || el.getAttribute('id') || el.localName;
   return `${name}（${titleOf(el.localName)}）`;
+}
+
+/** ［ライブラリ］（ライブラリから選ぶ）。ライブラリが空のときは押せず、理由を添える（SPEC §25.17）。 */
+function libraryChoiceButton(o: { type: 'button'; class: string; onclick: () => void }): HTMLButtonElement {
+  const b = h('button', { type: o.type, class: o.class }, t('ライブラリ')) as HTMLButtonElement;
+  bindLibraryChoice(b, t('アイコンライブラリから選ぶ'), o.onclick);
+  return b;
 }

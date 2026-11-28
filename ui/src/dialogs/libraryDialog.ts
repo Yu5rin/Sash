@@ -1,5 +1,6 @@
 // アイコンライブラリ（仕様書 §6.4、第3弾）。加工済みのアイコンを検索して、別のブックでも使い回す。
 
+import { adjustLibraryCount } from '../libraryCount';
 import type { ToastKind } from '../shell/toast';
 import { invoke, type LibraryIconDetail, type LibraryIconDto } from '../bridge';
 import { app } from '../app';
@@ -107,6 +108,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
     if (r !== 'ok') return;
     await guard(async () => {
       await invoke('library.delete', { id: icon.id });
+      adjustLibraryCount(-1);
       data.icons = data.icons.filter((i) => i !== icon);
       render();
     });
