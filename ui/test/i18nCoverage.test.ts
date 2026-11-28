@@ -67,3 +67,31 @@ describe('英語の辞書（アイコンエディタに足した、描いて編�
     expect(missingKeys(used)).toEqual([]);
   });
 });
+
+// 0.5.0：ライブラリの上書き保存（SPEC §26.1）。iconDialog.ts・libraryDialog.ts の tr('…') は、上の t('…') の数え方に入らないので、
+// ここでファイルの tr('…') を全部取り出して、英語の訳があることを確かめる（手で挙げた一覧が古くならないよう、ファイルから取る）。
+describe('英語の辞書（tr(…) の文言：アイコンエディタとライブラリの画面）', () => {
+  const trKeys = (text: string): string[] => {
+    const out: string[] = [];
+    for (const m of text.matchAll(/(?<![\w.$])tr\('((?:[^'\\\n]|\\.)*)'/g)) out.push(m[1]!.replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
+    return out;
+  };
+  it.each(['../src/icon/iconDialog.ts', '../src/dialogs/libraryDialog.ts'])('%s の tr(…) の文言がすべて辞書にある', (file) => {
+    const keys = trKeys(sources[file]!);
+    expect(keys.length).toBeGreaterThan(0);
+    expect(missingKeys(keys)).toEqual([]);
+  });
+  it('上書き保存の文言（保存のしかた・注記・衝突と失敗の確認・通知・前の版に戻す）が、ファイルにあり、辞書にもある', () => {
+    const icon = sources['../src/icon/iconDialog.ts']!;
+    const lib = sources['../src/dialogs/libraryDialog.ts']!;
+    const used: [string, string][] = [
+      [icon, 'ライブラリへの保存のしかた'], [icon, '上書き保存「{name}」'], [icon, '別のアイコンとして保存'],
+      [icon, 'この保存先には書き込めないため、上書きできません。別のアイコンとして保存します'],
+      [icon, '共有フォルダのアイコンです。上書きすると、ほかの人のライブラリでも変わります（前の版を 1 つ残します）'],
+      [icon, 'ほかで先に変更されています'], [icon, 'それでも上書き'], [icon, 'リボンで確かめる…'],
+      [lib, '前の版に戻す'], [lib, '「{name}」を前の版に戻しました'],
+    ];
+    for (const [text, k] of used) expect(text, k).toContain(`tr('${k}'`);
+    expect(missingKeys(used.map(([, k]) => k))).toEqual([]);
+  });
+});

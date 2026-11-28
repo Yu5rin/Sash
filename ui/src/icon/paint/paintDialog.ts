@@ -16,7 +16,7 @@ import { extractColors } from './adjust';
 import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
 import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
-import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildToolSettings } from './paintPanels';
+import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
 import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
@@ -247,6 +247,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
   const mirrorControl = buildMirrorControl(session);
+  const stabilizerControl = buildStabilizerControl(session);
   const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
   const canvasInfo = h('span', { class: 'paint-info muted small' }, infoText());
 
@@ -258,6 +259,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     h('div', { class: 'paint-group' }, undoBtn, redoBtn),
     h('div', { class: 'paint-group' }, lockBtn),
     h('div', { class: 'paint-group' }, mirrorControl.el),
+    h('div', { class: 'paint-group' }, stabilizerControl.el),
     h('div', { class: 'paint-group' }, zoomOut, zoomSelect, zoomIn, zoomFit, gridBtn),
     h('div', { class: 'paint-group paint-tool-settings' }, toolSettings.el),
     canvasInfo);
@@ -549,6 +551,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     redoBtn.title = session.history.redoLabel ? t('やり直す (Ctrl+Y)：{label}', { label: session.history.redoLabel }) : t('やり直す (Ctrl+Y)');
     toolSettings.sync();
     mirrorControl.sync();
+    stabilizerControl.sync();
     view.mirror = { mode: session.mirror, axis: session.mirrorAxis };
     stage.dataset['mirror'] = session.mirror;
     rememberStabilizer(session.settings.stabilizer);
@@ -879,6 +882,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       ['[ / ]', t('いまのツールの太さを 1 小さく / 大きく')],
       ['Shift+[ / Shift+]', t('太さを、よく使う太さのひとつ前 / ひとつ後へ')],
       ['/', t('透明部分を守る（塗り絵）の入・切')],
+      ['Y', t('対称（左右・上下）の切り替え：なし → 左右 → 上下 → 両方')],
       ['X / D', t('前景色と背景色を入れ替え / 既定の色に戻す')],
       ['Ctrl+Z / Ctrl+Y', t('元に戻す / やり直す')],
       ['Ctrl+A / Ctrl+D', t('すべて選択 / 選択を解除')],

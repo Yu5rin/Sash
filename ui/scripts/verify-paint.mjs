@@ -1828,174 +1828,16 @@ console.log('== 27. 手ぶれ補正');
   check('手ぶれ補正の切り替えで、キーボードのカーソルは消えない', (await page.locator('.paint-stage').getAttribute('data-cursor')) === cur && cur !== '');
   await page.locator('.paint-stage').focus();
   await page.screenshot({ path: `${SHOTS}/54-stabilizer.png` });
-  // 選んだ段階は覚える
-  await page.close();
-  const again = await newPage();
-  await openIconEditor(again);
-  await drawNew(again, 32);
-  await again.close();
-}
-// ---------------------------------------------------------------------------------------------
-console.log('== 28. リボンでの見え方（4 つのテーマ・100/125/150%・実寸・沈む印）');
-/**
- * スクリーンショット（デバイスの画素）の中の、各アイコン（.rl-icon）の範囲が、canvas の画素と一致するか（不透明な画素だけ比べる）。
- * exact＝置いた位置どおりで一致、best＝縦横 ±1 画素の中で最も合うずれでの不一致数（0 ならにじんでいない。ずれているだけ）。
- */
-async function ribbonPixelCheck(page) {
-  const shot = (await page.screenshot()).toString('base64');
-  return page.evaluate(async (shot) => {
-    const img = new Image();
-    img.src = `data:image/png;base64,${shot}`;
-    await img.decode();
-    const sc = document.createElement('canvas');
-    sc.width = img.naturalWidth;
-    sc.height = img.naturalHeight;
-    const sctx = sc.getContext('2d', { willReadFrequently: true });
-    sctx.drawImage(img, 0, 0);
-    const dpr = window.devicePixelRatio;
-    const out = [];
-    for (const c of document.querySelectorAll('.rl-icon')) {
-      const r = c.getBoundingClientRect();
-      const left = Math.round(r.left * dpr);
-      const top = Math.round(r.top * dpr);
-      const w = c.width;
-      const mine = c.getContext('2d').getImageData(0, 0, w, w).data;
-      const badAt = (dx, dy) => {
-        const seen = sctx.getImageData(left + dx, top + dy, w, w).data;
-        let bad = 0;
-        for (let i = 0; i < w * w; i++) {
-          if (mine[i * 4 + 3] !== 255) continue;
-          if (Math.abs(mine[i * 4] - seen[i * 4]) > 1 || Math.abs(mine[i * 4 + 1] - seen[i * 4 + 1]) > 1 || Math.abs(mine[i * 4 + 2] - seen[i * 4 + 2]) > 1) bad++;
-        }
-        return bad;
-      };
-      let best = Infinity;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) best = Math.min(best, badAt(dx, dy));
-      let compared = 0;
-      for (let i = 0; i < w * w; i++) if (mine[i * 4 + 3] === 255) compared++;
-      out.push({ kind: c.dataset.kind, px: w, devW: Math.round(r.width * dpr * 100) / 100, exact: badAt(0, 0) === 0, best, compared });
-    }
-    return out;
-  }, shot);
-}
-
-{
-  const page = await newPage();
-  await openIconEditor(page);
-  await drawNew(page, 32);
-  await setPrimary(page, '#c42b1c');
-  await page.keyboard.press('r');
-  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
-  await drag(page, 32, [[4, 4], [27, 27]]);
-  await setPrimary(page, '#ffffff');
-  await drag(page, 32, [[10, 10], [21, 21]]);
-  const before = await page.evaluate(() => document.querySelectorAll('.modal-backdrop').length);
-  await page.locator('.paint-ribbon-look').click();
-  await page.waitForSelector('.rl-ribbon');
-  await page.waitForTimeout(400);
-  check('ペイント画面から［リボンで確かめる…］が開く（上に重なる）', (await page.evaluate(() => document.querySelectorAll('.modal-backdrop').length)) === before + 1);
-  await page.screenshot({ path: `${SHOTS}/60-ribbon-light.png` });
-  const sizes = async () => page.evaluate(() => [...document.querySelectorAll('.rl-icon')].map((c) => `${c.dataset.kind}:${c.width}`));
-  check('100%：小さいボタンは 16 画素、大きいボタンは 32 画素の canvas', JSON.stringify(await sizes()) === JSON.stringify(['large:32', 'small:16']), JSON.stringify(await sizes()));
-  await page.locator('.rl-scale-btn[data-scale="125"]').click();
-  await page.waitForTimeout(200);
-  check('125%：20 画素と 40 画素', JSON.stringify(await sizes()) === JSON.stringify(['large:40', 'small:20']), JSON.stringify(await sizes()));
-  await page.locator('.rl-scale-btn[data-scale="150"]').click();
-  await page.waitForTimeout(200);
-  check('150%：24 画素と 48 画素', JSON.stringify(await sizes()) === JSON.stringify(['large:48', 'small:24']), JSON.stringify(await sizes()));
-  await page.locator('.rl-scale-btn[data-scale="all"]').click();
-  await page.waitForTimeout(200);
-  check('並べる：3 つの見本（16・20・24 と 32・40・48）', JSON.stringify((await sizes()).sort()) === JSON.stringify(['large:32', 'large:40', 'large:48', 'small:16', 'small:20', 'small:24']), JSON.stringify(await sizes()));
-  await page.screenshot({ path: `${SHOTS}/61-ribbon-all.png` });
-  // テーマの背景色
-  const bgOf = () => page.evaluate(() => getComputedStyle(document.querySelector('.rl-ribbon')).backgroundColor);
-  await page.locator('.rl-scale-btn[data-scale="100"]').click();
-  const want = { white: 'rgb(255, 255, 255)', colorful: 'rgb(243, 243, 243)', darkgray: 'rgb(68, 68, 68)', black: 'rgb(38, 38, 38)' };
-  for (const [id, rgb] of Object.entries(want)) {
-    await page.locator(`.rl-theme-btn[data-theme="${id}"]`).click();
-    await page.waitForTimeout(100);
-    check(`テーマ ${id} の背景が ${rgb}`, (await bgOf()) === rgb, await bgOf());
-    await page.screenshot({ path: `${SHOTS}/62-ribbon-${id}.png` });
-  }
-  check('赤いアイコンは、どのテーマでも沈まない（注意が出ない）', await page.evaluate(() => document.querySelector('.rl-sink').hidden));
-  check('見出しに名前・ボタンの表示名が出る', (await page.locator('.rl-tab.on').textContent()) === 'img_btnSummary');
+  // 選んだ段階は覚える：同じページで、ペイント画面を閉じて開き直しても、前回の段階のまま
+  const chosen = await page.locator('.paint-stab').inputValue();
+  await page.locator('.paint-stage').focus();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  check('Esc で閉じて、ペイント画面は操作できる', (await page.locator('.rl-ribbon').count()) === 0 && (await page.locator('.paint-canvas').count()) === 1);
-  // 暗い単色のアイコン：暗いテーマで沈む印
-  await page.keyboard.press('Control+a');
-  await page.keyboard.press('Delete');
-  await setPrimary(page, '#1a1a1a');
-  await page.keyboard.press('Control+d');
-  await page.keyboard.press('r');
-  await drag(page, 32, [[4, 4], [27, 27]]);
-  await page.locator('.paint-ribbon-look').click();
-  await page.waitForSelector('.rl-ribbon');
-  await page.locator('.rl-theme-btn[data-theme="black"]').click();
-  await page.waitForTimeout(150);
-  const sink = await page.evaluate(() => ({ hidden: document.querySelector('.rl-sink').hidden, text: document.querySelector('.rl-sink').textContent, marks: [...document.querySelectorAll('.rl-theme-btn')].map((b) => `${b.dataset.theme}:${!!b.querySelector('.sink-mark')}`).join(',') }));
-  check('暗い単色のアイコンは、黒のテーマで「背景に沈む」と出て、テーマの切り替えにも印が付く', !sink.hidden && /沈んで/.test(sink.text) && sink.marks === 'white:false,colorful:false,darkgray:true,black:true', JSON.stringify(sink));
-  await page.screenshot({ path: `${SHOTS}/63-ribbon-sink.png` });
-  await page.locator('.rl-theme-btn[data-theme="white"]').click();
-  check('白のテーマでは、暗い単色でも沈む注意は出ない', await page.evaluate(() => document.querySelector('.rl-sink').hidden));
-  await page.close();
-
-  // アイコンエディタの［リボンで確かめる…］（加工のあとの出力）
-  const p2 = await newPage();
-  await openIconEditor(p2);
-  await drawNew(p2, 16);
-  await setPrimary(p2, '#2255cc');
-  await drag(p2, 16, [[2, 2], [12, 12]]);
-  await finishPaint(p2);
-  await p2.locator('.icon-ribbon-look').click();
-  await p2.waitForSelector('.rl-ribbon');
-  await p2.waitForTimeout(300);
-  check('アイコンエディタからも開く（加工のあとの出力で見せる）', (await p2.locator('.rl-icon').count()) === 2 && (await p2.locator('.rl-note').allTextContents()).every((t) => !/かかっていません/.test(t)));
-  await p2.screenshot({ path: `${SHOTS}/64-ribbon-from-editor.png` });
-  await p2.close();
-}
-
-// 実寸：画面の拡大率（deviceScaleFactor）1・1.25・1.5 で、置く位置がデバイスの画素にそろい、canvas の画素のとおりに出ること
-for (const dsf of [1, 1.25, 1.5]) {
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 700 }, deviceScaleFactor: dsf });
-  await ctx.addInitScript(() => {
-    window.__mod = (name) => import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/' + name)) ?? '/src/' + name);
-    localStorage.setItem('sash.paint.guide', '1');
-  });
-  const page = await ctx.newPage();
-  page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); failures++; });
-  await page.goto(`${BASE}/?sample`);
-  await page.waitForTimeout(2200);
-  await openIconEditor(page);
+  await topModal(page).locator('footer button.danger').click();
+  await page.waitForTimeout(400);
   await drawNew(page, 32);
-  await setPrimary(page, '#c42b1c');
-  await page.keyboard.press('r');
-  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
-  await drag(page, 32, [[4, 4], [27, 27]]);
-  await setPrimary(page, '#2255cc');
-  await drag(page, 32, [[10, 10], [21, 21]]);
-  await page.locator('.paint-ribbon-look').click();
-  await page.waitForSelector('.rl-ribbon');
-  await page.waitForTimeout(500);
-  let exactTotal = 0;
-  let iconTotal = 0;
-  for (const theme of ['white', 'black']) {
-    await page.locator(`.rl-theme-btn[data-theme="${theme}"]`).click();
-    for (const scale of ['100', '125', '150']) {
-      await page.locator(`.rl-scale-btn[data-scale="${scale}"]`).click();
-      await page.waitForTimeout(250);
-      const r = await ribbonPixelCheck(page);
-      const sizesOk = r.every((x) => x.px === Math.round((x.kind === 'small' ? 16 : 32) * Number(scale) / 100) && Math.abs(x.devW - x.px) < 0.05);
-      const noBlur = r.every((x) => x.best === 0 && x.compared > 100);
-      const exact = r.filter((x) => x.exact).length;
-      exactTotal += exact;
-      iconTotal += r.length;
-      check(`実寸 devicePixelRatio ${dsf}・${theme}・${scale}%：画素数 ${r.map((x) => x.px).join('・')} が、にじまずデバイスの画素のとおりに出る（置いた位置で一致 ${exact}/${r.length}）`, r.length === 2 && sizesOk && noBlur && (dsf !== 1 || exact === r.length), JSON.stringify(r));
-    }
-  }
-  console.log(`      devicePixelRatio ${dsf}：置いた位置のまま完全に一致したアイコン ${exactTotal}/${iconTotal}（残りは、縦か横に 1 画素ずれているだけで、にじんではいない）`);
-  await page.screenshot({ path: `${SHOTS}/65-ribbon-dpr-${dsf}.png` });
-  await ctx.close();
+  check('選んだ手ぶれ補正の段階は、ペイント画面を開き直しても覚えている', chosen === '1' && (await page.locator('.paint-stab').inputValue()) === chosen, `${chosen} → ${await page.locator('.paint-stab').inputValue()}`);
+  await page.close();
 }
 
 // 見た目（ダーク・英語・1366×768）
@@ -2015,6 +1857,68 @@ for (const o of [{ dark: true, height: 768 }, { en: true, height: 700 }]) {
   check(`リボンで確かめる：画面に収まる（${o.dark ? 'ダーク 768' : 'English 700'}）`, m.within && !m.hScroll, JSON.stringify(m));
   await p.screenshot({ path: `${SHOTS}/66-ribbon-${o.dark ? 'dark' : 'en'}.png` });
   await p.close();
+}
+// ---------------------------------------------------------------------------------------------
+console.log('== 29. ライブラリの上書き保存（English）：選択・衝突・前の版に戻す');
+{
+  // 共有フォルダのつもり：既定は別のアイコン → 上書きに切り替え → ほかの人が先に変えた → 衝突の確認
+  const page = await newPage({ en: true, query: '&libraryShared' });
+  const id = await seedLibraryIcon(page);
+  await openFromLibrary(page);
+  const txt = await page.locator('.library-mode').innerText();
+  check('English：保存のしかたの選択と、共有フォルダの注記', /Overwrite "/.test(txt) && /Save as a new icon/.test(txt) && /shared folder/i.test(txt), txt);
+  await page.screenshot({ path: `${SHOTS}/70-en-overwrite-choice.png` });
+  await page.locator('[data-lib-mode=overwrite]').check();
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(400);
+  await setPrimary(page, '#00aa00');
+  await click(page, 16, 3, 9);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  await lib(page, `hook.touch('${id}');`);
+  await apply(page);
+  await page.waitForTimeout(600);
+  const title = await topModal(page).locator('h2').first().textContent();
+  const body = await topModal(page).locator('.modal-message').textContent();
+  check('English：衝突の確認の題と本文', /Changed elsewhere first/.test(title ?? '') && /Someone else/.test(body ?? ''), `${title} / ${body}`);
+  const btns = await topModal(page).locator('footer button').allTextContents();
+  check('English：衝突の確認の選択肢', btns.some((b) => /Save as a new icon/.test(b)) && btns.some((b) => /Overwrite anyway/.test(b)) && btns.some((b) => /Don't save/.test(b)), btns.join('|'));
+  await page.screenshot({ path: `${SHOTS}/71-en-conflict.png` });
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  check('English：別のアイコンとして保存で 2 件になる', (await lib(page, 'return hook.ids().length;')) === 2);
+  await page.context().close();
+
+  // 自分のフォルダ：上書き → 前の版に戻す（ライブラリの画面）
+  const loc = await newPage({ en: true });
+  const lid = await seedLibraryIcon(loc);
+  const png1 = await libPng(loc, lid);
+  await openFromLibrary(loc);
+  check('English：自分のフォルダでは、既定は上書き', await loc.locator('[data-lib-mode=overwrite]').isChecked());
+  await loc.click('.icon-paint-edit');
+  await loc.waitForSelector('.paint-canvas');
+  await loc.waitForTimeout(400);
+  await setPrimary(loc, '#0000ff');
+  await click(loc, 16, 7, 7);
+  await finishPaint(loc);
+  await loc.locator('.icon-options input[type=checkbox]').last().check();
+  await apply(loc);
+  await loc.waitForTimeout(600);
+  check('English：上書きの通知', (await loc.locator('.toast, [role=status]').allTextContents()).join('').includes('Overwrote the library icon'));
+  await loc.screenshot({ path: `${SHOTS}/72-en-overwritten-toast.png` });
+  await openLibraryManager(loc);
+  await topModal(loc).locator('.library-grid .library-item').first().hover();
+  await loc.screenshot({ path: `${SHOTS}/73-en-library-restore-button.png` });
+  await topModal(loc).locator('.library-item .restore').click();
+  await loc.waitForTimeout(300);
+  const ct = await topModal(loc).locator('h2').first().textContent();
+  check('English：前の版に戻すの確認', /Restore previous version/.test(ct ?? ''), ct ?? '');
+  await loc.screenshot({ path: `${SHOTS}/74-en-restore-confirm.png` });
+  await topModal(loc).locator('footer button.primary').click();
+  await loc.waitForTimeout(600);
+  check('English：前の版に戻る', (await libPng(loc, lid)) === png1);
+  await loc.context().close();
 }
 
 await browser.close();

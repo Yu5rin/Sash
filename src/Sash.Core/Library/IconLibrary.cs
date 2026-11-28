@@ -360,6 +360,12 @@ public sealed partial class IconLibrary(string root)
     private ReplaceResult Guarded(string id, Func<ReplaceResult> body)
     {
         Checked(id);
+        // ないアイコンのために、.previous や錠のファイルを作らない（消えたルートを作り直してしまうこともない）
+        if (!File.Exists(MetaPath(id)))
+        {
+            return Fail(ReplaceReason.NotFound);
+        }
+
         try
         {
             Directory.CreateDirectory(PreviousDir);

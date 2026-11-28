@@ -329,6 +329,8 @@ public class IconLibraryTests
 
         Assert.Equal(ReplaceReason.NotFound, lib.Replace(icon.Id, rev, Png2, null, null, null, null, null, null).Reason);
         Assert.Equal(ReplaceReason.NotFound, lib.RestorePrevious(icon.Id, rev).Reason);
+        // ないアイコンのために、前の版のフォルダも錠も作らない
+        Assert.False(Directory.Exists(Path.Combine(lib.Root, ".previous")));
     }
 
     [Fact]
@@ -441,9 +443,10 @@ public class IconLibraryTests
 
         var r = lib.Replace("x", "r", Png, null, null, null, null, null, null);
 
-        // ルートがなければ .previous も作れず、つながらない扱い（作るのは Add だけ）か、見つからない扱いのどちらでも書き込まない
+        // ルートがなければ、見つからない扱いで、何も作らない（ルートも作り直さない。作るのは Add だけ）
         Assert.False(r.Ok);
-        Assert.False(Directory.Exists(Path.Combine(lib.Root, "x.png")));
+        Assert.Equal(ReplaceReason.NotFound, r.Reason);
+        Assert.False(Directory.Exists(lib.Root));
     }
 
     [Fact]

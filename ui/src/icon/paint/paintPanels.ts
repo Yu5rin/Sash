@@ -83,7 +83,6 @@ export function buildToolSettings(session: PaintSession): Panel {
   const hardness = sliderRowLite(t('硬さ'), 0, 100, 100, (v) => session.setSettings({ hardness: v }), t('100 は縁までくっきり。小さいほど縁がやわらかくなります（なめらかさとは別の設定です）'));
   const smoothBrush = smoothControl(session);
   const smoothShape = smoothControl(session);
-  const stab = stabilizerControl(session);
   const shapeSize = sizeControl(session, 'shape');
   const fill = h('select', { 'aria-label': t('塗り'), title: t('線だけ、塗りだけ、線と塗りの両方。線は前景色、塗りは背景色です（右ボタンのドラッグは逆）。背景色が透明のときは、線と塗りでも塗りは付きません'), onchange: (e: Event) => session.setSettings({ shapeFill: (e.target as HTMLSelectElement).value as ShapeFill }) },
     h('option', { value: 'outline' }, t('線だけ')), h('option', { value: 'fill' }, t('塗りだけ')), h('option', { value: 'both' }, t('線と塗り'))) as HTMLSelectElement;
@@ -94,7 +93,6 @@ export function buildToolSettings(session: PaintSession): Panel {
   const groups = [
     group(['pencil', 'eraser'], penSize.el, round.el),
     group(['brush'], brushSize.el, hardness.el, smoothBrush.el),
-    group(['pencil', 'brush', 'eraser'], stab.el),
     group(['line', 'rect', 'ellipse'], shapeSize.el, h('label', { class: 'paint-shape-fill' }, t('塗り'), fill), smoothShape.el),
     group(['fill', 'wand'], tol.el, contig.el),
     group(['pencil', 'brush', 'eraser', 'fill', 'line', 'rect', 'ellipse'], opacity.el),
@@ -109,7 +107,6 @@ export function buildToolSettings(session: PaintSession): Panel {
       shapeSize.sync();
       smoothBrush.sync();
       smoothShape.sync();
-      stab.sync();
       round.box.checked = s().round;
       hardness.set(s().hardness);
       fill.value = s().shapeFill;
@@ -223,8 +220,9 @@ const STAB_TIP: Record<StabilizerLevel, () => string> = {
  * 手ぶれ補正の段階（なし／弱／中／強）。鉛筆・ブラシ・消しゴムの線のふらつきを抑える（SPEC §26.3）。
  * 「なめらか」（縁のぼやけ）とは別の設定。強いほど線はポインタより遅れるが、離したときは、離した位置まで引く。
  */
-function stabilizerControl(session: PaintSession): Panel {
-  // 道具の行が 1 行に収まるよう、4 つのボタンではなく選択欄にする（ブラシの行は、太さ・硬さ・なめらか・不透明度で、すでに幅がいっぱい）
+export function buildStabilizerControl(session: PaintSession): Panel {
+  // 4 つのボタンではなく選択欄にし、ツールごとに変わる道具の行ではなく、上の行（対称の隣）に置く。
+  // ブラシの道具の行は、太さ・硬さ・なめらか・不透明度ですでに幅がいっぱいで、英語では 1 行に収まらず、ツールを替えるとキャンバスが動くため
   const select = h('select', { class: 'paint-stab', 'aria-label': t('手ぶれ補正の段階'), dataset: { stabilizerSelect: '' },
     onchange: () => session.setSettings({ stabilizer: Number(select.value) as StabilizerLevel }) },
   STABILIZER_LEVELS.map((lv) => h('option', { value: String(lv), title: STAB_TIP[lv]() }, SMOOTH_NAME[lv]()))) as HTMLSelectElement;
