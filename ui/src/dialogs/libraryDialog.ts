@@ -71,9 +71,30 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   const pick = (icon: LibraryIconDto) =>
     guard(async () => {
       if (!onPick) return;
-      const detail = await invoke('library.get', { id: icon.id });
+      let detail = await invoke('library.get', { id: icon.id });
       if (!detail) return;
-      if (detail.pending) toast?.(tr('「{name}」の前回の保存が途中で止まったままです。回復できていないので、中身が古い可能性があります。', { name: detail.name }), 'warning');
+      if (detail.busy) {
+        // ほかの人（または別の窓）が保存している最中。回復できないのではないので、少し待ってもらう
+        toast?.(tr('「{name}」は、ほかで保存中です。少し待ってから、もう一度開いてください。', { name: detail.name }), 'info');
+        return;
+      }
+      if (detail.pending) {
+        const how = await ask<'retry' | 'restoreSaved' | 'keepCurrent' | 'cancel'>(tr('前回の保存が途中で止まっています'),
+          tr('「{name}」の前回の保存が途中で止まったままで、まだ自動では回復できません。中身が古い、または食い違っている可能性があります。どうしますか？', { name: detail.name }), [
+            { value: 'retry', label: tr('回復を試みる'), primary: true },
+            { value: 'restoreSaved', label: tr('保存前の版に戻す') },
+            { value: 'keepCurrent', label: tr('今の状態を使う'), danger: true },
+            { value: 'cancel', label: tr('キャンセル') },
+          ]);
+        if (how === null || how === 'cancel') return;
+        const res = await invoke('library.resolve', { id: icon.id, choice: how });
+        if (!res.ok) {
+          toast?.(tr('まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。'), 'error');
+          return;
+        }
+        detail = await invoke('library.get', { id: icon.id });
+        if (!detail || detail.pending) return;
+      }
       picked = true;
       modal.close();
       onPick(detail);
@@ -182,7 +203,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
             { class: 'library-actions' },
             h('button', { type: 'button', class: `icon-button fav${icon.favorite ? ' on' : ''}`, title: tr('お気に入り'), onclick: (e: MouseEvent) => { e.stopPropagation(); void guard(async () => { icon.favorite = await invoke('library.toggleFavorite', { id: icon.id }); render(); }); } }, svg(uiIcons.star)),
             h('button', { type: 'button', class: 'icon-button', title: tr('名前とタグ'), onclick: (e: MouseEvent) => { e.stopPropagation(); void edit(icon); } }, svg(uiIcons.format)),
-            icon.hasPrevious ? h('button', { type: 'button', class: 'icon-button restore', title: tr('前の版に戻す'), 'aria-label': tr('前の版に戻す'), onclick: (e: MouseEvent) => { e.stopPropagation(); void restore(icon); } }, svg(uiIcons.undo)) : null,
+            icon.previousPreparing ? h('button', { type: 'button', class: 'icon-button restore', disabled: true, title: tr('前の版を準備中です（次にこのアイコンを開くとき、自動で完了します）'), 'aria-label': tr('前の版を準備中です（次にこのアイコンを開くとき、自動で完了します）') }, svg(uiIcons.undo)) : icon.hasPrevious ? h('button', { type: 'button', class: 'icon-button restore', title: tr('前の版に戻す'), 'aria-label': tr('前の版に戻す'), onclick: (e: MouseEvent) => { e.stopPropagation(); void restore(icon); } }, svg(uiIcons.undo)) : null,
             h('button', { type: 'button', class: 'icon-button', title: tr('削除'), onclick: (e: MouseEvent) => { e.stopPropagation(); void remove(icon); } }, svg(uiIcons.trash)),
           ),
         ),

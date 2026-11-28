@@ -1470,7 +1470,8 @@ async function openFromLibrary(page) {
   await openIconEditor(page);
   await page.locator('.icon-sources button:has-text("ライブラリ"), .icon-sources button:has-text("Library")').click();
   await page.waitForTimeout(500);
-  await page.locator('.library-grid .library-item').first().click();
+  // 項目の左（画像の上）を押す（中央は、ホバーで出る操作のボタンに重なることがある）
+  await page.locator('.library-grid .library-item').first().click({ position: { x: 14, y: 20 } });
   await page.waitForTimeout(900);
 }
 
@@ -2106,6 +2107,70 @@ console.log('== 29. ライブラリの上書き保存（English）：選択・�
   await loc.waitForTimeout(600);
   check('English：前の版に戻る', (await libPng(loc, lid)) === png1);
   await loc.context().close();
+}
+
+console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダミーのホスト）');
+{
+  const page = await newPage();
+  const id = await seedLibraryIcon(page);
+  await openFromLibrary(page);
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(400);
+  await setPrimary(page, '#00aa00');
+  await click(page, 16, 3, 9);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  const png0 = await libPng(page, id);
+  await lib(page, 'hook.conflictAlways(true);');
+  await apply(page);
+  await page.waitForTimeout(500);
+  const labelsOf = async () => topModal(page).locator('footer button').allTextContents();
+  const first = await labelsOf();
+  check('1 回目の衝突：［それでも上書き］がある', first.some((l) => /それでも上書き/.test(l)), first.join('|'));
+  await topModal(page).locator('footer button:has-text("それでも上書き")').click();
+  await page.waitForTimeout(500);
+  const second = await labelsOf();
+  check('2 回目の衝突：［それでも上書き］がある', second.some((l) => /それでも上書き/.test(l)), second.join('|'));
+  await topModal(page).locator('footer button:has-text("それでも上書き")').click();
+  await page.waitForTimeout(500);
+  const third = await labelsOf();
+  const msg = await topModal(page).locator('.modal-message').textContent();
+  check('3 回目の衝突：［それでも上書き］は出ず、［別のアイコンとして保存］と［保存しない］だけ', !third.some((l) => /それでも上書き/.test(l)) && third.some((l) => /別のアイコン/.test(l)) && third.some((l) => /保存しない/.test(l)) && /また変更/.test(msg ?? ''), `${third.join('|')} / ${msg}`);
+  await page.screenshot({ path: `${SHOTS}/80-third-conflict.png` });
+  await topModal(page).locator('footer button:has-text("保存しない")').click();
+  await page.waitForTimeout(400);
+  check('保存しないを選ぶと、ライブラリのアイコンは書き換わらない', (await libPng(page, id)) === png0);
+  await lib(page, 'hook.conflictAlways(false);');
+
+  // 回復待ち：一覧の前の版は「準備中」で押せず、開くと回復の方法を選べる
+  await lib(page, `hook.setPending('${id}');`);
+  await openLibraryManager(page);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  const prep = await page.evaluate(() => { const b = document.querySelector('.library-item .restore'); return b ? { disabled: b.disabled, title: b.title } : null; });
+  check('回復待ちのアイコンは、［前の版に戻す］が押せず、理由（準備中）が出る', prep !== null && prep.disabled && /準備中/.test(prep.title), JSON.stringify(prep));
+  await page.screenshot({ path: `${SHOTS}/81-preparing.png` });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await openFromLibrary(page);
+  const ttl = await topModal(page).locator('h2').first().textContent();
+  const opts = await topModal(page).locator('footer button').allTextContents();
+  check('回復待ちのアイコンを選ぶと、回復の方法（回復を試みる・保存前の版に戻す・今の状態を使う）を選べる', /途中で止まっています/.test(ttl ?? '') && opts.some((o) => /回復を試みる/.test(o)) && opts.some((o) => /保存前の版/.test(o)) && opts.some((o) => /今の状態/.test(o)), `${ttl} / ${opts.join('|')}`);
+  await page.screenshot({ path: `${SHOTS}/82-pending-choice.png` });
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(900);
+  check('［回復を試みる］のあと、アイコンエディタで開ける', (await page.locator('.library-mode').count()) === 1);
+  await page.context().close();
+
+  // English
+  const en = await newPage({ en: true });
+  const eid = await seedLibraryIcon(en);
+  await lib(en, `hook.setPending('${eid}');`);
+  await openFromLibrary(en);
+  const et = await topModal(en).locator('h2').first().textContent();
+  check('English：回復待ちの選択', /The last save stopped halfway/.test(et ?? ''), et ?? '');
+  await en.screenshot({ path: `${SHOTS}/83-en-pending-choice.png` });
+  await en.context().close();
 }
 
 await browser.close();

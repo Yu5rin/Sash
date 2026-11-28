@@ -126,6 +126,8 @@ export interface LibraryIconDto {
   createdAt: string;
   hasSource: boolean;
   favorite: boolean;
+  /** 前に止まった保存の回復が済んでいない（前の版を準備中。［前の版に戻す］は押せない）。 */
+  previousPreparing?: boolean;
   /** PNG の base64。 */
   png: string;
   /** 上書き前の版が残っているか（［前の版に戻す］を出すか）。 */
@@ -164,6 +166,8 @@ export interface LibraryIconDetail {
   hasPrevious: boolean;
   /** 前回の保存が途中で止まっていて、回復できていない。 */
   pending?: boolean;
+  /** ほかで保存中（待てば済む。回復できないのではない）。 */
+  busy?: boolean;
 }
 
 /** バックアップ 1 つ分（backup.list）。 */
@@ -291,6 +295,8 @@ export interface HostApi {
   /** 上書きする前の版に戻す（今の版と入れ替える）。 */
   'library.restorePrevious': { req: { id: string; revision: string }; res: LibraryReplaceResult };
   'library.probe': { req: undefined; res: LibraryProbeDto };
+  /** 回復待ちのアイコンの出口：再試行・現在の本体を採用・退避の版に戻す。 */
+  'library.resolve': { req: { id: string; choice: 'retry' | 'keepCurrent' | 'restoreSaved' }; res: LibraryReplaceResult };
   'library.update': { req: { id: string; name?: string; tags?: string[] }; res: unknown };
   'library.delete': { req: { id: string }; res: null };
   'library.chooseFolder': { req: undefined; res: string | null };
@@ -544,7 +550,10 @@ const mockRecoveries = new Map<string, RecoveryEntryDto>();
 type MockLibraryEntry = Omit<LibraryIconDetail, 'revision' | 'hasPrevious'> & { createdAt: string; rev: number; previous: Omit<MockLibraryEntry, 'previous'> | null };
 const mockLibrary = new Map<string, MockLibraryEntry>();
 const mockRevision = (e: MockLibraryEntry) => `r${e.rev}`;
-const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null });
+/** 検査用：前に止まった保存が回復待ちのアイコン、と、上書きがいつも衝突する状態。 */
+const mockPending = new Set<string>();
+let mockConflictAlways = false;
+const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id) });
 // 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
 // 開発時（vite dev）だけ。製品のビルドからは外れる
 if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webview) {
@@ -552,6 +561,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webv
     touch: (id: string) => {
       const e = mockLibrary.get(id);
       if (e) e.rev++;
+    },
+    setPending: (id: string, on = true) => (on ? mockPending.add(id) : mockPending.delete(id)),
+    conflictAlways: (on: boolean) => {
+      mockConflictAlways = on;
     },
     rename: (id: string, name: string) => {
       const e = mockLibrary.get(id);
@@ -734,7 +747,7 @@ const mock = {
         if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
         return r({
           root: t('(ブラウザ実行中)'),
-          icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png, hasPrevious: d.previous !== null })),
+          icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png, hasPrevious: d.previous !== null && !mockPending.has(d.id), previousPreparing: mockPending.has(d.id) })),
         });
       case 'library.count':
         if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
@@ -744,6 +757,12 @@ const mock = {
         return r(null);
       case 'library.get':
         return r(mockLibrary.has((payload as { id: string }).id) ? mockDetail(mockLibrary.get((payload as { id: string }).id)!) : null);
+      case 'library.resolve': {
+        const p = payload as { id: string; choice: string };
+        mockPending.delete(p.id);
+        const cur = mockLibrary.get(p.id);
+        return r({ ok: !!cur, revision: cur ? mockRevision(cur) : null });
+      }
       case 'library.probe':
         // ?libraryShared：共有フォルダのつもり。?libraryReadonly：書き込めない共有フォルダのつもり
         return r({ root: t('(ブラウザ実行中)'), exists: true, writable: !mockParams.has('libraryReadonly'), network: mockParams.has('libraryShared') || mockParams.has('libraryReadonly') });
@@ -752,6 +771,11 @@ const mock = {
         const cur = mockLibrary.get(p.id);
         if (!cur) return r({ ok: false, reason: 'notFound' });
         if (mockParams.has('libraryReadonly')) return r({ ok: false, reason: 'denied' });
+        if (mockPending.has(p.id)) return r({ ok: false, reason: 'pending', pending: true });
+        if (mockConflictAlways) {
+          cur.rev++;
+          return r({ ok: false, reason: 'conflict' });
+        }
         if (mockRevision(cur) !== p.revision) return r({ ok: false, reason: 'conflict' });
         const { previous: _drop, ...snap } = cur;
         mockLibrary.set(p.id, { ...cur, previous: snap, rev: cur.rev + 1, png: p.png, source: p.source ?? null, sourceName: p.source ? (p.sourceName ?? null) : null, sourceContentType: p.source ? (p.sourceContentType ?? null) : null, options: (p.options as Record<string, unknown> | undefined) ?? null, name: p.name?.trim() || cur.name, tags: p.tags ?? cur.tags });

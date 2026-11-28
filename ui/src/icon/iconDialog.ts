@@ -943,22 +943,28 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       if (res.ok) {
         link.revision = res.revision ?? link.revision;
         link.tags = b.tags;
-        notify({ kind: 'success', message: tr('ライブラリのアイコン「{name}」を上書きしました。前の版は、ライブラリの［前の版に戻す］で戻せます', { name: link.name }) });
+        // 前の版への切り替えが途中で止まっているとき（Pending）は、保存は済んでいるが、前の版はまだ戻せない
+        notify({ kind: res.pending ? 'info' : 'success', message: res.pending ? tr('保存は完了しました。前の版の準備を仕上げています（次に開くとき、自動で完了します）') : tr('ライブラリのアイコン「{name}」を上書きしました。前の版は、ライブラリの［前の版に戻す］で戻せます', { name: link.name }) });
         return;
       }
       const kind = failureKind(res.reason);
       const answer = await ask<'new' | 'force' | 'cancel'>(
         kind === 'conflict' ? tr('ほかで先に変更されています') : tr('上書きできませんでした'),
         kind === 'conflict'
-          ? tr('ほかの人（または別の Sash）が、このアイコンを先に変えました。上書きすると、その変更が前の版へ移ります。')
+          ? attempt === 2
+            ? tr('上書きの直前に、また変更されました。ほかの人が続けて変えているようです。別のアイコンとして保存するか、あとでやり直してください。')
+            : tr('ほかの人（または別の Sash）が、このアイコンを先に変えました。上書きすると、その変更が前の版へ移ります。')
           : kind === 'gone'
             ? tr('ライブラリのアイコン「{name}」が見つからないか、読めない状態です。別のアイコンとして保存できます。', { name: link.name })
-            : res.pending
+            : res.reason === 'pending'
+              ? tr('このアイコンは、前回の保存が途中で止まっていて、まだ回復できていません。ライブラリの一覧から開くと、回復の方法を選べます。別のアイコンとして保存もできます。')
+              : res.pending
               ? tr('保存先に書き込めず、前回の保存が途中で止まったままです。次にこのアイコンを開くとき、自動で回復を試みます。別のアイコンとして保存できます。')
               : tr('保存先に書き込めませんでした（書き込み権限がない、または共有フォルダにつながりません）。別のアイコンとして保存を試せます。'),
         [
           { value: 'new', label: tr('別のアイコンとして保存'), primary: true },
-          ...(kind === 'conflict' ? [{ value: 'force' as const, label: tr('それでも上書き') }] : []),
+          // 3 回目（また変えられた）は、［それでも上書き］を出さない（押しても、もう書かない）
+          ...(kind === 'conflict' && attempt < 2 ? [{ value: 'force' as const, label: tr('それでも上書き') }] : []),
           { value: 'cancel', label: tr('保存しない') },
         ],
       );
@@ -967,8 +973,6 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
         return;
       }
       if (answer !== 'force') return;
-      // 最後の回は、選んだ操作を実行せず（取り直しても、また変えられている）、下の通知へ
-      if (attempt === 2) break;
       // 今の中身を取り直して、その上に上書きする（前の版には、先に変えられた版が残る）
       const fresh = await invoke('library.get', { id: link.id });
       if (!fresh) {
@@ -977,8 +981,6 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       }
       revision = fresh.revision;
     }
-    // 3 回とも、上書きの直前にまた変えられた：何も書かずに、知らせる
-    notify({ kind: 'warning', message: tr('ほかで何度も変更されたため、「{name}」を上書きできませんでした。ライブラリのアイコンは変えていません', { name: link.name }) });
   }
 
   // ---- 起動時の読み込み ----

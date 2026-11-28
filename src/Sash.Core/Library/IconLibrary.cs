@@ -58,7 +58,7 @@ public static class ReplaceReason
 }
 
 /// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
-public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious, bool Pending = false);
+public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious, bool Pending = false, bool Busy = false);
 
 /// <summary>保存先の状態（書き込めるか・共有フォルダか）。</summary>
 public sealed record LibraryProbe(string Root, bool Exists, bool Writable, bool Network);
@@ -303,8 +303,10 @@ public sealed partial class IconLibrary(string root)
     /// </summary>
     public string Revision(string id) => RevisionOf(Read(LivePaths(Checked(id))));
 
-    private static string RevisionOf(Snapshot s) =>
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{Sha(s.Json)}|{Sha(s.Png)}|{Sha(s.Source)}"))).ToLowerInvariant();
+    private static string RevisionOf(Snapshot s) => RevisionOfHashes(Sha(s.Json), Sha(s.Png), Sha(s.Source));
+
+    private static string RevisionOfHashes(string json, string png, string source) =>
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes($"{json}|{png}|{source}"))).ToLowerInvariant();
 
     private static string Sha(byte[]? b) => Convert.ToHexString(SHA256.HashData(b ?? [])).ToLowerInvariant();
 
@@ -380,7 +382,9 @@ public sealed partial class IconLibrary(string root)
     private static string CreatedText(DateTimeOffset createdAt) => createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>世代の印：1 行目＝その版の 3 ファイルの revision、2 行目＝そのアイコンの作った日、3 行目＝世代番号（前の版を書くたびに 1 増える）。</summary>
-    private static string GenText(Snapshot s, DateTimeOffset createdAt, long number) => $"{RevisionOf(s)}\n{CreatedText(createdAt)}\n{number}";
+    private static string GenText(Snapshot s, DateTimeOffset createdAt, long number) => GenText(RevisionOf(s), CreatedText(createdAt), number);
+
+    private static string GenText(string revision, string created, long number) => $"{revision}\n{created}\n{number}";
 
     private readonly record struct Gen(string Revision, string CreatedAt, long Number);
 
@@ -446,7 +450,7 @@ public sealed partial class IconLibrary(string root)
         }
 
         var png = snap.Png ?? throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found."));
-        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery != Recovery.Pending && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending);
+        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery is not (Recovery.Pending or Recovery.Busy) && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending, recovery == Recovery.Busy);
     }
 
     /// <summary>
@@ -543,9 +547,9 @@ public sealed partial class IconLibrary(string root)
         {
             Step("next.dir");
             Directory.CreateDirectory(NextDir);
-            PutSet("next", NextPaths(id), a);
-            Put("next.gen", NextPath(id, ".gen"), System.Text.Encoding.UTF8.GetBytes(genText));
-            Put("journal.write", NextPath(id, ".journal"), System.Text.Encoding.UTF8.GetBytes($"{op}\n{RevisionOf(a)}\n{RevisionOf(b)}"));
+            PutSet("next", NextPaths(id), a, durable: true);
+            Put("next.gen", NextPath(id, ".gen"), System.Text.Encoding.UTF8.GetBytes(genText), durable: true);
+            Put("journal.write", NextPath(id, ".journal"), System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new JournalDto(1, op, HashesOf(a), HashesOf(b), CreatedText(createdAt), number), JournalJson)), durable: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -632,10 +636,16 @@ public sealed partial class IconLibrary(string root)
     {
         None,
         Recovered,
+        /// <summary>回復できない（journal・退避・本体のどれかが、安全に片づけられる状態でない）。本体には触らない。</summary>
         Pending,
+        /// <summary>ほかで書き込み中（錠が取れない）。回復できないのではなく、待てば済む。</summary>
+        Busy,
     }
 
-    /// <summary>回復が要るか（journal があるか）。あれば錠を取って回復する。錠が取れない（別の書き込みの最中）・回復できなければ Pending。</summary>
+    /// <summary>
+    /// 回復が要るか（journal があるか）。あれば錠を取って回復する。ほかで書き込み中（錠が短い待ちで取れない）なら Busy（回復できないのではなく、
+    /// 待てば済む）、回復できなければ Pending。読む側が長く止まらないよう、待つのは短い間だけ。
+    /// </summary>
     private Recovery EnsureRecovered(string id)
     {
         if (!File.Exists(NextPath(id, ".journal")))
@@ -645,8 +655,8 @@ public sealed partial class IconLibrary(string root)
 
         try
         {
-            using var guard = AcquireLock(id);
-            return guard is null ? Recovery.Pending : RecoverLocked(id);
+            using var guard = AcquireLock(id, attempts: 4);
+            return guard is null ? Recovery.Busy : RecoverLocked(id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -654,33 +664,78 @@ public sealed partial class IconLibrary(string root)
         }
     }
 
+    /// <summary>journal の中身。1 行の JSON（版つき）。将来の版が項目を足しても読める。</summary>
+    private sealed record JournalDto(int V, string Op, FileHashes A, FileHashes B, string Created, long Gen);
+
+    /// <summary>1 つの版の 3 ファイルのハッシュ（json・png・source）。</summary>
+    private sealed record FileHashes(string J, string P, string S);
+
+    private static readonly JsonSerializerOptions JournalJson = new(JsonSerializerDefaults.Web);
+
+    private static FileHashes HashesOf(Snapshot s) => new(Sha(s.Json), Sha(s.Png), Sha(s.Source));
+
+    private enum JournalKind
+    {
+        Ok,
+        /// <summary>読めない・壊れている・でたらめ。</summary>
+        Unreadable,
+        /// <summary>将来の版の形式。触らない。</summary>
+        Newer,
+    }
+
+    private (JournalKind Kind, JournalDto? Dto) ReadJournal(string id)
+    {
+        try
+        {
+            var dto = JsonSerializer.Deserialize<JournalDto>(File.ReadAllText(NextPath(id, ".journal")), JournalJson);
+            if (dto is null)
+            {
+                return (JournalKind.Unreadable, null);
+            }
+
+            if (dto.V > 1)
+            {
+                return (JournalKind.Newer, null);
+            }
+
+            return dto.V == 1 && dto.A is { J.Length: 64, P.Length: 64, S.Length: 64 } && dto.B is { J.Length: 64, P.Length: 64, S.Length: 64 } && !string.IsNullOrEmpty(dto.Created)
+                ? (JournalKind.Ok, dto)
+                : (JournalKind.Unreadable, null);
+        }
+        catch (JsonException)
+        {
+            return (JournalKind.Unreadable, null);
+        }
+    }
+
     /// <summary>
-    /// journal から、途中で止まった操作を片づける（錠を取った中で）。本体の revision が A なら入れ替え前（または戻し済み）なので退避を消すだけ、
-    /// B なら昇格をやり直し、どちらでもなければ（混ざっている）退避の A から本体を戻す。退避が完全でなければ、回復できない（Pending）。
+    /// journal から、途中で止まった操作を片づける（錠を取った中で）。journal には、A（操作の前）と B（入れ替え後）の、ファイルごとのハッシュと、
+    /// アイコンの作った日がある。旧版（錠を取らない）が、止まったあとの本体を書き換えていることがあるので、本体を、次の順で判定する：
+    ///   1. 本体の json がない → 別の手で消された。復活させず、前の版と退避を片づける。
+    ///   2. 作った日が A と違う → 同じ名前で作り直された別のアイコン。本体には触らず、退避と journal だけ片づける。
+    ///   3. png・source が B と一致する（json は B か、旧版が名前などを変えたもの）→ 入れ替えは済んでいる。昇格だけをやり直す（本体は触らない）。
+    ///      ただし json が A のままなら、入れ替えの途中なので、4・5 へ。
+    ///   4. png・source が A と一致する → 入れ替えは始まっていない（または戻し済み）。本体は触らず、退避だけ消す（旧版の名前変更は保つ）。
+    ///   5. 3 ファイルがそれぞれ A か B と一致する（混ざった組）→ 退避の A から本体を戻す。
+    ///   6. どれでもない → 何も書かずに Pending（A の退避と journal は残す）。
+    /// journal が読めないときは、退避が完全で、本体が退避の A と完全に一致するときだけ片づけ、そうでなければ Pending。
     /// </summary>
     private Recovery RecoverLocked(string id)
     {
-        var journalPath = NextPath(id, ".journal");
-        if (!File.Exists(journalPath))
+        CleanTmp(id);
+        if (!File.Exists(NextPath(id, ".journal")))
         {
             return Recovery.None;
         }
 
-        string[] j;
+        (JournalKind Kind, JournalDto? Dto) parsed;
         try
         {
-            j = File.ReadAllText(journalPath).Split('\n');
+            parsed = ReadJournal(id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return Recovery.Pending;
-        }
-
-        if (j.Length != 3)
-        {
-            // journal が読めない（書きかけは tmp 経由なので、ここには来ない）：本体が完全に読めるなら、退避を消して終える
-            DropStaging(id);
-            return Recovery.Recovered;
         }
 
         var live = Read(LivePaths(id));
@@ -691,51 +746,234 @@ public sealed partial class IconLibrary(string root)
             return Recovery.Recovered;
         }
 
-        var r = RevisionOf(live);
         try
         {
-            if (r == j[1] && r != j[2])
-            {
-                DropStaging(id);
-                return Recovery.Recovered;
-            }
-
             var next = ValidNext(id);
-            if (r == j[2])
-            {
-                // 本体は B。前の版がすでに A になっていれば昇格は済んでいる。そうでなければ、退避から昇格をやり直す
-                var gen = ReadGen(GenPath(id));
-                var prev = Read(PreviousPaths(id));
-                var promoted = gen is not null && gen.Value.Revision == j[1] && prev.Json is not null && prev.Png is not null && RevisionOf(prev) == gen.Value.Revision;
-                if (!promoted)
-                {
-                    if (next is null || next.Value.Gen.Revision != j[1])
-                    {
-                        return Recovery.Pending;
-                    }
-
-                    PromoteFrom(id, next.Value.Snap, GenText(next.Value.Snap, DateTimeOffset.Parse(next.Value.Gen.CreatedAt, System.Globalization.CultureInfo.InvariantCulture), next.Value.Gen.Number));
-                    return Recovery.Recovered;
-                }
-
-                DropStaging(id);
-                return Recovery.Recovered;
-            }
-
-            // 本体が混ざっている：退避の A から戻す
-            if (next is null || next.Value.Gen.Revision != j[1])
+            if (parsed.Kind == JournalKind.Newer)
             {
                 return Recovery.Pending;
             }
 
-            PutSet("rb", LivePaths(id), next.Value.Snap);
-            DropStaging(id);
-            return Recovery.Recovered;
+            if (parsed.Kind == JournalKind.Unreadable)
+            {
+                if (next is not null && Same(live, next.Value.Snap))
+                {
+                    DropStaging(id);
+                    return Recovery.Recovered;
+                }
+
+                return Recovery.Pending;
+            }
+
+            var j = parsed.Dto!;
+            var revA = RevisionOfHashes(j.A.J, j.A.P, j.A.S);
+            var lj = Sha(live.Json);
+            var lp = Sha(live.Png);
+            var ls = Sha(live.Source);
+            if (CreatedOf(live) is { } created && created != j.Created)
+            {
+                DropStaging(id);
+                return Recovery.Recovered;
+            }
+
+            var pngSrcA = lp == j.A.P && ls == j.A.S;
+            var pngSrcB = lp == j.B.P && ls == j.B.S;
+            var jsonA = lj == j.A.J;
+            var jsonB = lj == j.B.J;
+            if (pngSrcA && pngSrcB)
+            {
+                // A と B で画像が同じ（json だけが違う）：json で見分ける。どちらでもなければ、決められない
+                if (jsonB)
+                {
+                    return Promote(id, j, revA, next);
+                }
+
+                if (jsonA)
+                {
+                    DropStaging(id);
+                    return Recovery.Recovered;
+                }
+
+                return Recovery.Pending;
+            }
+
+            if (pngSrcB && !(jsonA && !jsonB))
+            {
+                return Promote(id, j, revA, next);
+            }
+
+            if (pngSrcA && !pngSrcB)
+            {
+                DropStaging(id);
+                return Recovery.Recovered;
+            }
+
+            if ((lj == j.A.J || lj == j.B.J) && (lp == j.A.P || lp == j.B.P) && (ls == j.A.S || ls == j.B.S))
+            {
+                if (next is null || next.Value.Gen.Revision != revA)
+                {
+                    return Recovery.Pending;
+                }
+
+                PutSet("rb", LivePaths(id), next.Value.Snap);
+                DropStaging(id);
+                return Recovery.Recovered;
+            }
+
+            return Recovery.Pending;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
             return Recovery.Pending;
         }
+    }
+
+    /// <summary>入れ替えは済んでいる：前の版がすでに A（この操作の世代）なら片づけるだけ、そうでなければ、退避から昇格をやり直す。本体には触らない。</summary>
+    private Recovery Promote(string id, JournalDto j, string revA, (Snapshot Snap, Gen Gen)? next)
+    {
+        var gen = ReadGen(GenPath(id));
+        var prev = Read(PreviousPaths(id));
+        var promoted = gen is not null && gen.Value.Revision == revA && gen.Value.Number == j.Gen && prev.Json is not null && prev.Png is not null && RevisionOf(prev) == revA;
+        if (promoted)
+        {
+            DropStaging(id);
+            return Recovery.Recovered;
+        }
+
+        if (next is null || next.Value.Gen.Revision != revA)
+        {
+            return Recovery.Pending;
+        }
+
+        PromoteFrom(id, next.Value.Snap, GenText(revA, j.Created, j.Gen));
+        return Recovery.Recovered;
+    }
+
+    private static bool Same(Snapshot a, Snapshot b) => RevisionOf(a) == RevisionOf(b);
+
+    private static string? CreatedOf(Snapshot live)
+    {
+        try
+        {
+            var icon = JsonSerializer.Deserialize<LibraryIcon>(live.Json ?? [], Json);
+            return icon is null ? null : CreatedText(icon.CreatedAt);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>書きかけで残った一時ファイル（tmp を書いたあと、入れ替えの前に落ちた）を消す。錠を取った中で呼ぶ。</summary>
+    private void CleanTmp(string id)
+    {
+        var paths = new List<string>();
+        foreach (var ext in new[] { ".json", ".png", ".source" })
+        {
+            paths.Add(Path.Combine(Root, id + ext + ".tmp"));
+            paths.Add(PrevPath(id, ext + ".tmp"));
+            paths.Add(NextPath(id, ext + ".tmp"));
+        }
+
+        paths.Add(GenPath(id) + ".tmp");
+        paths.Add(NextPath(id, ".gen.tmp"));
+        paths.Add(NextPath(id, ".journal.tmp"));
+        foreach (var p in paths)
+        {
+            try
+            {
+                if (File.Exists(p))
+                {
+                    File.Delete(p);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 消せなければ、そのまま
+            }
+        }
+    }
+
+    /// <summary>回復できない（Pending）ときの出口。再試行・現在の本体を採用（退避と journal を捨てる）・退避の版に戻す。削除は Delete でできる。</summary>
+    public enum ResolveChoice
+    {
+        Retry,
+        KeepCurrent,
+        RestoreSaved,
+    }
+
+    public ReplaceResult Resolve(string id, ResolveChoice choice)
+    {
+        Checked(id);
+        if (!File.Exists(MetaPath(id)))
+        {
+            return Fail(ReplaceReason.NotFound);
+        }
+
+        try
+        {
+            Directory.CreateDirectory(PreviousDir);
+            using var guard = AcquireLock(id);
+            if (guard is null)
+            {
+                return Fail(ReplaceReason.Conflict);
+            }
+
+            switch (choice)
+            {
+                case ResolveChoice.Retry:
+                    break;
+                case ResolveChoice.KeepCurrent:
+                    // 本体はそのまま。退避と journal を捨てる（前の版は、印と 3 ファイルが合わなければ使われない）
+                    DropStaging(id);
+                    break;
+                case ResolveChoice.RestoreSaved:
+                    var next = ValidNext(id);
+                    if (next is null)
+                    {
+                        return Fail(ReplaceReason.NotFound);
+                    }
+
+                    PutSet("rb", LivePaths(id), next.Value.Snap);
+                    DropStaging(id);
+                    break;
+            }
+
+            var pending = RecoverLocked(id) == Recovery.Pending;
+            return new ReplaceResult(!pending, Revision(id), pending ? ReplaceReason.Pending : null, pending);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Fail(ReasonOf(ex));
+        }
+    }
+
+    /// <summary>回復の途中のアイコンの id（journal がある）。一覧が、前の版を「準備中」と見せるのに使う。</summary>
+    public HashSet<string> PreparingIds()
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (!Directory.Exists(NextDir))
+        {
+            return set;
+        }
+
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(NextDir, "*.journal"))
+            {
+                var id = Path.GetFileNameWithoutExtension(f);
+                if (IsValidId(id))
+                {
+                    set.Add(id);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 数えられなければ、準備中はなし
+        }
+
+        return set;
     }
 
     private static ReplaceResult Fail(string reason, bool pending = false) => new(false, null, reason, pending);
@@ -788,9 +1026,9 @@ public sealed partial class IconLibrary(string root)
         }
     }
 
-    private FileStream? AcquireLock(string id)
+    private FileStream? AcquireLock(string id, int attempts = 40)
     {
-        for (var i = 0; i < 40; i++)
+        for (var i = 0; i < attempts; i++)
         {
             try
             {
@@ -820,21 +1058,21 @@ public sealed partial class IconLibrary(string root)
     private static byte[]? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
 
     /// <summary>3 つのファイルを書く（png → source → json の順。段階の名前は prefix.png・prefix.source・prefix.json）。</summary>
-    private void PutSet(string prefix, (string Json, string Png, string Source) p, Snapshot s)
+    private void PutSet(string prefix, (string Json, string Png, string Source) p, Snapshot s, bool durable = false)
     {
-        Put(prefix + ".png", p.Png, s.Png);
-        Put(prefix + ".source", p.Source, s.Source);
-        Put(prefix + ".json", p.Json, s.Json);
+        Put(prefix + ".png", p.Png, s.Png, durable);
+        Put(prefix + ".source", p.Source, s.Source, durable);
+        Put(prefix + ".json", p.Json, s.Json, durable);
     }
 
-    private void Put(string step, string path, byte[]? bytes)
+    private void Put(string step, string path, byte[]? bytes, bool durable = false)
     {
         Step(step);
-        WriteOne(path, bytes);
+        WriteOne(path, bytes, durable);
     }
 
     /// <summary>1 つのファイルを、一時ファイルに書いてから入れ替える（null なら消す）。失敗したら、書きかけの一時ファイルを消す。</summary>
-    private static void WriteOne(string path, byte[]? bytes)
+    private static void WriteOne(string path, byte[]? bytes, bool durable = false)
     {
         if (bytes is null)
         {
@@ -849,7 +1087,18 @@ public sealed partial class IconLibrary(string root)
         var temp = path + ".tmp";
         try
         {
-            File.WriteAllBytes(temp, bytes);
+            if (durable)
+            {
+                // 退避と journal は、電源が落ちても残るよう、ディスクへ書き出してから入れ替える（Flush(true)）
+                using var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                fs.Write(bytes);
+                fs.Flush(true);
+            }
+            else
+            {
+                File.WriteAllBytes(temp, bytes);
+            }
+
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

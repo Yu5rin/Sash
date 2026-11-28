@@ -455,4 +455,431 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         Assert.False(Journal(sc.Root, sc.Id));
         Assert.True(d.Png.Length > 0);
     }
+
+    // ---- 回復の判定（旧版が錠を取らずに書き込んだ後・journal が壊れている場合）。判定の分岐ごとの試験 ----
+
+    private static void CrashAt(Scenario sc, string op, string step)
+    {
+        sc.Lib.Fault = s => { if (s == step) { throw new Crash(); } };
+        Assert.Throws<Crash>(() => Op(op)(sc.Lib, sc.Id, sc.RevA));
+        sc.Lib.Fault = null;
+    }
+
+    private static string NameOf(string root, string id) => JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(Path.Combine(root, id + ".json")), OldJson)!.Name;
+
+    private static void OldRecreate(string root, string id, byte[] png)
+    {
+        OldDelete(root, id);
+        File.WriteAllText(Path.Combine(root, id + ".json"), "{\"id\":\"" + id + "\",\"name\":\"作り直し\",\"tags\":[],\"createdAt\":\"2031-02-03T04:05:06+00:00\"}");
+        File.WriteAllBytes(Path.Combine(root, id + ".png"), png);
+    }
+
+    private static string JournalPath(Scenario sc) => Path.Combine(sc.Root, ".previous", ".next", sc.Id + ".journal");
+
+    [Theory]
+    [InlineData("replace", "prev.png")]
+    [InlineData("replace", "prev.gen")]
+    [InlineData("replace", "cleanup.png")]
+    [InlineData("restore", "prev.png")]
+    [InlineData("restore", "prev.gen")]
+    public void 判定3_入れ替えが済んだあとに旧版が名前を変えても_本体は触らず昇格だけ行う(string op, string step)
+    {
+        using var sc = Scenario.Create();
+        var (_, b) = Discover(op);
+        CrashAt(sc, op, step);
+        OldUpdate(sc.Root, sc.Id, "旧版で変えた名前");
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        var live = Live(sc.Root, sc.Id);
+        Assert.True(live.Same(before));
+        Assert.Equal("旧版で変えた名前", NameOf(sc.Root, sc.Id));
+        Assert.True((live.Png ?? []).SequenceEqual(b.Png!) && (live.Source ?? []).SequenceEqual(b.Source ?? []));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(d.HasPrevious);
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void 判定4_入れ替えの前に止まったあとに旧版が名前を変えても_名前を保ち退避だけ消す(string op)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, op, "live.png");
+        OldUpdate(sc.Root, sc.Id, "旧版で変えた名前");
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.Equal("旧版で変えた名前", NameOf(sc.Root, sc.Id));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void 判定5_混ざった組は退避のAから戻す(string op)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, op, "live.json");
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+    }
+
+    [Theory]
+    [InlineData("replace", "prev.png")]
+    [InlineData("replace", "live.png")]
+    [InlineData("restore", "prev.png")]
+    public void 判定2_止まったあとに旧版が削除して作り直しても_作り直したアイコンには触らない(string op, string step)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, op, step);
+        OldRecreate(sc.Root, sc.Id, [5, 5]);
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.Equal("作り直し", NameOf(sc.Root, sc.Id));
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.False(d.HasPrevious);
+    }
+
+    [Fact]
+    public void 判定1_止まったあとに旧版が削除したアイコンは復活しない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "prev.png");
+        OldDelete(sc.Root, sc.Id);
+
+        Assert.Null(new IconLibrary(sc.Root).ReadDetail(sc.Id));
+        Assert.False(File.Exists(Path.Combine(sc.Root, sc.Id + ".json")));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void 判定6_どれにも当てはまらない本体は触らずに回復待ちのままにする()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllBytes(Path.Combine(sc.Root, sc.Id + ".png"), [42, 42, 42]);
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.True(Journal(sc.Root, sc.Id));
+        Assert.True(Next(sc.Root, sc.Id).Same(sc.A));
+        // 書き込みは、何も書かずに断る
+        Assert.Equal(ReplaceReason.Pending, new IconLibrary(sc.Root).Replace(sc.Id, new IconLibrary(sc.Root).Revision(sc.Id), [1], null, null, null, null, null, null).Reason);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+    }
+
+    [Fact]
+    public void 退避が壊れているときは回復せず_本体にも書かない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllBytes(Path.Combine(sc.Root, ".previous", ".next", sc.Id + ".png"), [0, 0, 0]);
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.True(Journal(sc.Root, sc.Id));
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void 画像が同じでjsonだけが違う入れ替えは_jsonで見分ける(string op)
+    {
+        // 上書き：A と同じ画像・source で、options だけを変える。戻す：前の版を、json だけが違う版にしておく
+        using var sc = Scenario.Create();
+        if (op == "replace")
+        {
+            sc.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } };
+            Assert.Throws<Crash>(() => sc.Lib.Replace(sc.Id, sc.RevA, Png2, [2, 2], "v2", "x", new JsonObject { ["v"] = 99 }, null, null));
+            sc.Lib.Fault = null;
+            // json はまだ A：入れ替えは始まっていないのと同じ。本体は A のまま、退避だけ消える
+            Assert.False(new IconLibrary(sc.Root).ReadDetail(sc.Id)!.Pending);
+            Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+            Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+            Assert.False(Journal(sc.Root, sc.Id));
+
+            sc.Lib.Fault = s => { if (s == "prev.png") { throw new Crash(); } };
+            Assert.Throws<Crash>(() => sc.Lib.Replace(sc.Id, sc.RevA, Png2, [2, 2], "v2", "x", new JsonObject { ["v"] = 99 }, null, null));
+            // json も B：入れ替えは済んでいる。昇格をやり直す
+            Assert.False(new IconLibrary(sc.Root).ReadDetail(sc.Id)!.Pending);
+            Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
+            Assert.Contains("99", File.ReadAllText(Path.Combine(sc.Root, sc.Id + ".json")));
+
+            // json が A でも B でもなく（旧版が変えた）、画像は A と B で同じ：決められないので、何もせず回復待ち
+            using var sc2 = Scenario.Create();
+            sc2.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } };
+            Assert.Throws<Crash>(() => sc2.Lib.Replace(sc2.Id, sc2.RevA, Png2, [2, 2], "v2", "x", new JsonObject { ["v"] = 99 }, null, null));
+            OldUpdate(sc2.Root, sc2.Id, "旧版");
+            Assert.True(new IconLibrary(sc2.Root).ReadDetail(sc2.Id)!.Pending);
+            Assert.Equal("旧版", NameOf(sc2.Root, sc2.Id));
+        }
+    }
+
+    // ---- journal が読めない・壊れている・でたらめ・将来の版 ----
+
+    [Theory]
+    [InlineData("repl")]
+    [InlineData("")]
+    [InlineData("でたらめ\nでたらめ\nでたらめ")]
+    [InlineData("{\"v\":1,\"op\":\"replace\"}")]
+    [InlineData("{\"v\":2,\"op\":\"replace\",\"future\":true}")]
+    public void journalが読めない不完全将来の版のときは_混ざった本体に触らず回復待ち(string journal)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), journal);
+        var before = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.True(Next(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void journalが壊れていても_本体が退避のAと完全に一致するときだけ片づける()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.png");
+        File.WriteAllText(JournalPath(sc), "repl");
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void 回復待ちの出口_再試行と現在の本体を採用と退避の版に戻す()
+    {
+        // 現在の本体を採用：退避と journal を捨てて、本体はそのまま
+        using var a = Scenario.Create();
+        CrashAt(a, "replace", "live.json");
+        File.WriteAllText(JournalPath(a), "{\"v\":2}");
+        var libA = new IconLibrary(a.Root);
+        Assert.True(libA.ReadDetail(a.Id)!.Pending);
+        Assert.True(libA.Resolve(a.Id, IconLibrary.ResolveChoice.Retry).Pending);
+        var before = Live(a.Root, a.Id);
+        var keep = libA.Resolve(a.Id, IconLibrary.ResolveChoice.KeepCurrent);
+        Assert.True(keep.Ok);
+        Assert.True(Live(a.Root, a.Id).Same(before));
+        Assert.False(Journal(a.Root, a.Id));
+        Assert.False(libA.ReadDetail(a.Id)!.Pending);
+
+        // 退避の版に戻す：本体が A になる
+        using var b = Scenario.Create();
+        CrashAt(b, "replace", "live.json");
+        File.WriteAllText(JournalPath(b), "{\"v\":2}");
+        var libB = new IconLibrary(b.Root);
+        Assert.True(libB.Resolve(b.Id, IconLibrary.ResolveChoice.RestoreSaved).Ok);
+        Assert.True(Live(b.Root, b.Id).Same(b.A));
+        Assert.False(Journal(b.Root, b.Id));
+
+        // 退避が壊れていれば、戻せない
+        using var c = Scenario.Create();
+        CrashAt(c, "replace", "live.json");
+        File.WriteAllBytes(Path.Combine(c.Root, ".previous", ".next", c.Id + ".png"), [0]);
+        Assert.Equal(ReplaceReason.NotFound, new IconLibrary(c.Root).Resolve(c.Id, IconLibrary.ResolveChoice.RestoreSaved).Reason);
+
+        // 削除でも抜けられる
+        new IconLibrary(c.Root).Delete(c.Id);
+        Assert.False(Journal(c.Root, c.Id));
+    }
+
+    [Fact]
+    public void ほかで書き込み中は回復待ちではなく書き込み中として返す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "prev.png");
+        using var held = new FileStream(Path.Combine(sc.Root, ".previous", sc.Id + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+        watch.Stop();
+
+        Assert.True(d.Busy);
+        Assert.False(d.Pending);
+        Assert.True(watch.ElapsedMilliseconds < 1500);
+    }
+
+    [Fact]
+    public void 書きかけの一時ファイルは入口で消す()
+    {
+        using var sc = Scenario.Create();
+        var tmps = new[] { Path.Combine(sc.Root, sc.Id + ".png.tmp"), Path.Combine(sc.Root, ".previous", sc.Id + ".json.tmp"), Path.Combine(sc.Root, ".previous", ".next", sc.Id + ".gen.tmp") };
+        Directory.CreateDirectory(Path.Combine(sc.Root, ".previous", ".next"));
+        foreach (var t in tmps)
+        {
+            File.WriteAllBytes(t, [1]);
+        }
+
+        Assert.True(sc.Lib.Replace(sc.Id, sc.RevA, [9], null, null, null, null, null, null).Ok);
+
+        Assert.All(tmps, t => Assert.False(File.Exists(t)));
+    }
+
+    [Fact]
+    public void 世代番号は前の版を書くたびに増え_昇格済みかの判定に使われる()
+    {
+        using var sc = Scenario.Create();
+        var g1 = File.ReadAllText(Path.Combine(sc.Root, ".previous", sc.Id + ".gen")).Split('\n')[2];
+        Assert.True(sc.Lib.Replace(sc.Id, sc.Lib.Revision(sc.Id), [9], null, null, null, null, null, null).Ok);
+        var g2 = File.ReadAllText(Path.Combine(sc.Root, ".previous", sc.Id + ".gen")).Split('\n')[2];
+        Assert.Equal(long.Parse(g1) + 1, long.Parse(g2));
+    }
+
+    [Fact]
+    public void 退避とjournalの書き込みの時間()
+    {
+        using var sc = Scenario.Create();
+        var rev = sc.RevA;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        const int N = 30;
+        for (var i = 0; i < N; i++)
+        {
+            var r = sc.Lib.Replace(sc.Id, rev, [(byte)i, 1, 2], [1], "s", "x", null, null, null);
+            Assert.True(r.Ok);
+            rev = r.Revision!;
+        }
+
+        output.WriteLine($"上書き {N} 回：1 回あたり {watch.Elapsed.TotalMilliseconds / N:F1} ms（退避・journal は Flush(true)。この環境のディスクでの値）");
+    }
+
+    // ---- 錠を取らない旧版の書き込みが、止まった操作に割り込む（各段階の直前で落ちたあと、旧版の更新・削除・作り直しが入る） ----
+
+    private string? RunOldCase(string op, List<string> steps, Snap b, int k, string old)
+    {
+        using var sc = Scenario.Create();
+        var name = $"{op}/step#{k}:{steps[k]}/{old}";
+        var call = 0;
+        sc.Lib.Fault = _ => { if (call++ == k) { throw new Crash(); } };
+        try
+        {
+            Op(op)(sc.Lib, sc.Id, sc.RevA);
+        }
+        catch (Crash)
+        {
+            // 落ちた
+        }
+
+        sc.Lib.Fault = null;
+        switch (old)
+        {
+            case "update":
+                OldUpdate(sc.Root, sc.Id, "旧版の名前");
+                break;
+            case "delete":
+                OldDelete(sc.Root, sc.Id);
+                break;
+            default:
+                OldRecreate(sc.Root, sc.Id, [5, 5]);
+                break;
+        }
+
+        var before = Live(sc.Root, sc.Id);
+        if (old == "update" && !HasCompleteCopy(sc, sc.A) && !Live(sc.Root, sc.Id).Png!.SequenceEqual(sc.A.Png!))
+        {
+            return $"{name}: 旧版の書き込みのあと、A の完全な複製がない";
+        }
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id);
+        var after = Live(sc.Root, sc.Id);
+        switch (old)
+        {
+            case "delete":
+                if (d is not null || after.Json is not null || after.Png is not null || Journal(sc.Root, sc.Id))
+                {
+                    return $"{name}: 消されたアイコンが復活した・journal が残った";
+                }
+
+                return null;
+            case "recreate":
+                if (d is null || d.Pending || !after.Same(before) || Journal(sc.Root, sc.Id) || d.HasPrevious)
+                {
+                    return $"{name}: 作り直したアイコンに触った・前の版がくっついた";
+                }
+
+                return null;
+            default:
+                if (d is null)
+                {
+                    return $"{name}: 開けない";
+                }
+
+                if (d.Pending)
+                {
+                    // 決められないときは、何も書かない（本体はそのまま・A は退避に残る）
+                    return after.Same(before) && HasCompleteCopy(sc, sc.A) ? null : $"{name}: 回復待ちなのに、本体を書き換えた・A がない";
+                }
+
+                if (NameOf(sc.Root, sc.Id) != "旧版の名前")
+                {
+                    return $"{name}: 旧版の名前変更が失われた";
+                }
+
+                var pngSrcA = (after.Png ?? []).SequenceEqual(sc.A.Png!) && (after.Source ?? []).SequenceEqual(sc.A.Source ?? []);
+                var pngSrcB = (after.Png ?? []).SequenceEqual(b.Png!) && (after.Source ?? []).SequenceEqual(b.Source ?? []);
+                if (!pngSrcA && !pngSrcB)
+                {
+                    return $"{name}: 画像が A でも B でもない（混ざった組）";
+                }
+
+                if (Journal(sc.Root, sc.Id))
+                {
+                    return $"{name}: journal が残った";
+                }
+
+                return pngSrcB && !Prev(sc.Root, sc.Id).Same(sc.A) ? $"{name}: 入れ替え済みなのに、前の版が A でない" : null;
+        }
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void 錠を取らない旧版の更新削除作り直しが_止まった操作の全段階に割り込んでも_失わず壊さない(string op)
+    {
+        var (steps, b) = Discover(op);
+        var failures = new List<string>();
+        var count = 0;
+        for (var k = 0; k < steps.Count; k++)
+        {
+            foreach (var old in new[] { "update", "delete", "recreate" })
+            {
+                count++;
+                var f = RunOldCase(op, steps, b, k, old);
+                if (f is not null)
+                {
+                    failures.Add(f);
+                }
+            }
+        }
+
+        output.WriteLine($"{op}/旧版の割り込み: {count} 件、違反 {failures.Count} 件");
+        Assert.Empty(failures);
+    }
 }

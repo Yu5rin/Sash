@@ -61,6 +61,7 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
                 "library.replace" => await RunOffUiAsync(Read<LibraryReplaceRequest>(body), LibraryReplace),
                 "library.restorePrevious" => await RunOffUiAsync(Read<LibraryRestoreRequest>(body), LibraryRestorePrevious),
                 "library.probe" => await Task.Run(LibraryProbe),
+                "library.resolve" => await RunOffUiAsync(Read<LibraryResolveRequest>(body), LibraryResolve),
                 "library.update" => await RunOffUiAsync(Read<LibraryUpdateRequest>(body), LibraryUpdate),
                 "library.delete" => await RunOffUiAsync(Read<IdRequest>(body), LibraryDelete),
                 "library.chooseFolder" => ChooseLibraryFolder(),
@@ -501,6 +502,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
         var icons = new List<object>();
         // 前の版があるか（［前の版に戻す］の出し分け）は、共有フォルダでアイコンごとに問い合わせず、1 回の列挙で調べる
         var all = lib.List();
+        // 前に止まった保存の回復が済んでいないアイコンは、前の版を「準備中」として、戻せなくする
+        var preparing = lib.PreparingIds();
         var previous = lib.PreviousIds(all);
         foreach (var i in all)
         {
@@ -523,7 +526,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
                 createdAt = i.CreatedAt,
                 hasSource = i.SourceName is not null,
                 favorite = favorites.Contains(i.Id),
-                hasPrevious = previous.Contains(i.Id),
+                hasPrevious = previous.Contains(i.Id) && !preparing.Contains(i.Id),
+                previousPreparing = preparing.Contains(i.Id),
                 png = Convert.ToBase64String(png),
             });
         }
@@ -554,6 +558,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
             hasPrevious = d.HasPrevious,
             // 前回の保存が途中で止まっていて、回復できない（次に開くとき、もう一度回復を試みる）
             pending = d.Pending,
+            // ほかで保存中（錠が取れない）。回復できないのではなく、待てば済む
+            busy = d.Busy,
         };
     }
 
@@ -579,6 +585,19 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
     private object LibraryRestorePrevious(LibraryRestoreRequest req)
     {
         var r = Library().RestorePrevious(req.Id, req.Revision);
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
+    }
+
+    /// <summary>回復待ちのアイコンの出口：再試行・現在の本体を採用・退避の版に戻す（SPEC §26.1）。</summary>
+    private object LibraryResolve(LibraryResolveRequest req)
+    {
+        var choice = req.Choice switch
+        {
+            "keepCurrent" => Sash.Core.Library.IconLibrary.ResolveChoice.KeepCurrent,
+            "restoreSaved" => Sash.Core.Library.IconLibrary.ResolveChoice.RestoreSaved,
+            _ => Sash.Core.Library.IconLibrary.ResolveChoice.Retry,
+        };
+        var r = Library().Resolve(req.Id, choice);
         return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
     }
 
@@ -962,6 +981,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
     private sealed record LibraryReplaceRequest(string Id, string Revision, string Png, string? Source, string? SourceName, string? SourceContentType, JsonElement? Options, string? Name, IReadOnlyList<string>? Tags);
 
     private sealed record LibraryRestoreRequest(string Id, string Revision);
+
+    private sealed record LibraryResolveRequest(string Id, string Choice);
 
     private sealed record LibraryUpdateRequest(string Id, string? Name, IReadOnlyList<string>? Tags);
 
