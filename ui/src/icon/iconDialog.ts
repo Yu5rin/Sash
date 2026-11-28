@@ -953,7 +953,9 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
           ? tr('ほかの人（または別の Sash）が、このアイコンを先に変えました。上書きすると、その変更が前の版へ移ります。')
           : kind === 'gone'
             ? tr('ライブラリのアイコン「{name}」が見つからないか、読めない状態です。別のアイコンとして保存できます。', { name: link.name })
-            : tr('保存先に書き込めませんでした（書き込み権限がない、または共有フォルダにつながりません）。別のアイコンとして保存を試せます。'),
+            : res.pending
+              ? tr('保存先に書き込めず、前回の保存が途中で止まったままです。次にこのアイコンを開くとき、自動で回復を試みます。別のアイコンとして保存できます。')
+              : tr('保存先に書き込めませんでした（書き込み権限がない、または共有フォルダにつながりません）。別のアイコンとして保存を試せます。'),
         [
           { value: 'new', label: tr('別のアイコンとして保存'), primary: true },
           ...(kind === 'conflict' ? [{ value: 'force' as const, label: tr('それでも上書き') }] : []),
@@ -965,6 +967,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
         return;
       }
       if (answer !== 'force') return;
+      // 最後の回は、選んだ操作を実行せず（取り直しても、また変えられている）、下の通知へ
+      if (attempt === 2) break;
       // 今の中身を取り直して、その上に上書きする（前の版には、先に変えられた版が残る）
       const fresh = await invoke('library.get', { id: link.id });
       if (!fresh) {

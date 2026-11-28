@@ -53,6 +53,8 @@ export const en: Readonly<Record<string, string>> = {
   'リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます': 'Shows how the icon looks on an Excel-like ribbon at actual size (16 / 32 pixels) and at 125% / 150% scaling.',
   'リボンでの見え方を開けませんでした：{message}': 'Could not open the ribbon preview: {message}',
   'ほかで何度も変更されたため、「{name}」を上書きできませんでした。ライブラリのアイコンは変えていません': '"{name}" could not be overwritten because it was changed elsewhere again and again. The library icon was not changed.',
+  '保存先に書き込めず、前回の保存が途中で止まったままです。次にこのアイコンを開くとき、自動で回復を試みます。別のアイコンとして保存できます。': 'Could not write to the location, and the last save is still stopped halfway. It will be recovered automatically the next time this icon is opened. You can save it as a new icon.',
+  '「{name}」の前回の保存が途中で止まったままです。回復できていないので、中身が古い可能性があります。': 'The last save of "{name}" is still stopped halfway and could not be recovered, so the contents may be out of date.',
   '一覧を開いたあとに変更されています': 'Changed since this list was opened',
   '「{name}」は、この一覧を開いたあとに、ほかで変更されました。それでも前の版に戻すと、今の版が前の版になります。': '"{name}" was changed elsewhere after this list was opened. If you restore the previous version anyway, the current version becomes the previous one.',
 };

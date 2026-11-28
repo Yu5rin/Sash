@@ -1,0 +1,458 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Sash.Core.Library;
+using Xunit.Abstractions;
+
+namespace Sash.Core.Tests;
+
+/// <summary>
+/// ライブラリの上書き・前の版への復元（SPEC §26.1）の失敗注入。
+/// 不変条件：どの段階で I/O が失敗しても、プロセスが落ちても、操作の前の現在の版 A の完全な複製が、本体・前の版・退避のどれかに残り、
+/// 成功すれば 本体＝B・前の版＝A、失敗すれば 本体＝A・前の版＝呼ぶ前の P。ロールバックも失敗したときは、次の入口で自動回復して、同じ状態になる。
+/// 混ざった組が、有効に見えることはない。全ステップについて、単一の失敗・二重の失敗（ロールバックの各ステップでも失敗）・落ちた（新しいインスタンスで開き直す）を試す。
+/// </summary>
+public class IconLibraryFaultTests(ITestOutputHelper output)
+{
+    private sealed class Crash : Exception;
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+    }
+
+    private static readonly byte[] Png1 = [0x89, 0x50, 1];
+    private static readonly byte[] Png2 = [0x89, 0x50, 2];
+    private static readonly byte[] Png3 = [0x89, 0x50, 3, 3];
+
+    private sealed record Snap(byte[]? Json, byte[]? Png, byte[]? Source)
+    {
+        public bool Same(Snap o) => Eq(Json, o.Json) && Eq(Png, o.Png) && Eq(Source, o.Source);
+
+        private static bool Eq(byte[]? a, byte[]? b) => (a ?? []).AsSpan().SequenceEqual((b ?? []).AsSpan());
+    }
+
+    private sealed class Scenario : IDisposable
+    {
+        public required string Root { get; init; }
+
+        public required IconLibrary Lib { get; init; }
+
+        public required string Id { get; init; }
+
+        public required Snap A { get; init; }
+
+        public required Snap P { get; init; }
+
+        public required string RevA { get; init; }
+
+        public static Scenario Create()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "sash-fault-" + Guid.NewGuid().ToString("N"));
+            var lib = new IconLibrary(root);
+            var icon = lib.Add("請求書", ["経理"], Png1, [1, 2, 3], "a.svg", "image/svg+xml", new JsonObject { ["padding"] = 8 }, new FixedTime());
+            var r = lib.Replace(icon.Id, lib.Revision(icon.Id), Png2, [2, 2], "v2", "x", new JsonObject { ["v"] = 2 }, null, null);
+            Assert.True(r.Ok && !r.Pending);
+            var sc = new Scenario { Root = root, Lib = lib, Id = icon.Id, A = Live(root, icon.Id), P = Prev(root, icon.Id), RevA = r.Revision! };
+            return sc;
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Root, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 試験の後片づけ
+            }
+        }
+    }
+
+    private static byte[]? Rd(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
+
+    private static Snap Live(string root, string id) => new(Rd(Path.Combine(root, id + ".json")), Rd(Path.Combine(root, id + ".png")), Rd(Path.Combine(root, id + ".source")));
+
+    private static Snap Prev(string root, string id) => new(Rd(Path.Combine(root, ".previous", id + ".json")), Rd(Path.Combine(root, ".previous", id + ".png")), Rd(Path.Combine(root, ".previous", id + ".source")));
+
+    private static Snap Next(string root, string id) => new(Rd(Path.Combine(root, ".previous", ".next", id + ".json")), Rd(Path.Combine(root, ".previous", ".next", id + ".png")), Rd(Path.Combine(root, ".previous", ".next", id + ".source")));
+
+    private static bool Journal(string root, string id) => File.Exists(Path.Combine(root, ".previous", ".next", id + ".journal"));
+
+    private static Func<IconLibrary, string, string, ReplaceResult> Op(string op) => op == "replace"
+        ? (lib, id, rev) => lib.Replace(id, rev, Png3, [3], "v3", "x", new JsonObject { ["v"] = 3 }, null, null)
+        : (lib, id, rev) => lib.RestorePrevious(id, rev);
+
+    /// <summary>失敗なしで 1 回動かして、段階の並びと、成功後の本体（B）を得る。</summary>
+    private static (List<string> Steps, Snap B) Discover(string op)
+    {
+        using var sc = Scenario.Create();
+        var steps = new List<string>();
+        sc.Lib.Fault = steps.Add;
+        var r = Op(op)(sc.Lib, sc.Id, sc.RevA);
+        Assert.True(r.Ok && !r.Pending);
+        sc.Lib.Fault = null;
+        var b = Live(sc.Root, sc.Id);
+        // 成功したら：本体＝B・前の版＝A・退避と journal は残らない
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+        return (steps, b);
+    }
+
+    private static bool HasCompleteCopy(Scenario sc, Snap a) =>
+        Live(sc.Root, sc.Id).Same(a) || Prev(sc.Root, sc.Id).Same(a) || Next(sc.Root, sc.Id).Same(a);
+
+    private enum Kind
+    {
+        Single,
+        Double,
+        Crash,
+    }
+
+    /// <summary>1 つの失敗の組み合わせを動かして、不変条件を調べる。違反があれば、説明を返す（なければ null）。</summary>
+    private static string? RunCase(string op, List<string> steps, Snap b, Kind kind, int k, string? second)
+    {
+        using var sc = Scenario.Create();
+        var name = $"{op}/{kind}/step#{k}:{steps[k]}{(second is null ? "" : "+" + second)}";
+        var call = 0;
+        var secondFired = false;
+        sc.Lib.Fault = step =>
+        {
+            var n = call++;
+            if (n == k)
+            {
+                throw kind == Kind.Crash ? new Crash() : new IOException("inject");
+            }
+
+            if (second is not null && n > k && step == second && !secondFired)
+            {
+                secondFired = true;
+                throw new IOException("inject2");
+            }
+        };
+
+        ReplaceResult? res = null;
+        var crashed = false;
+        try
+        {
+            res = Op(op)(sc.Lib, sc.Id, sc.RevA);
+        }
+        catch (Crash)
+        {
+            crashed = true;
+        }
+
+        sc.Lib.Fault = null;
+
+        // 失敗の直後（回復の前）：A の完全な複製が、どこかに残っている
+        if (!HasCompleteCopy(sc, sc.A))
+        {
+            return $"{name}: 回復の前に、A の完全な複製がどこにもない";
+        }
+
+        if (res is { Ok: true, Pending: false } && !(Live(sc.Root, sc.Id).Same(b) && Prev(sc.Root, sc.Id).Same(sc.A)))
+        {
+            return $"{name}: 成功なのに、本体＝B・前の版＝A になっていない";
+        }
+
+        if (res is { Ok: false, Pending: false } && !(Live(sc.Root, sc.Id).Same(sc.A) && Prev(sc.Root, sc.Id).Same(sc.P)))
+        {
+            return $"{name}: 失敗なのに、本体＝A・前の版＝P のままでない";
+        }
+
+        if (res is { Ok: true, Pending: true } && !Live(sc.Root, sc.Id).Same(b))
+        {
+            return $"{name}: 成功（回復待ち）なのに、本体が B でない";
+        }
+
+        // 落ちた場合は、回復の途中でも失敗させてみる（回復は、失敗しても A を失わず、次の回復でやり直せる）
+        if (crashed || res is { Pending: true })
+        {
+            var flaky = new IconLibrary(sc.Root);
+            var failed = false;
+            flaky.Fault = step =>
+            {
+                if (!failed && (step.StartsWith("rb.", StringComparison.Ordinal) || step.StartsWith("prev.", StringComparison.Ordinal)))
+                {
+                    failed = true;
+                    throw new IOException("inject-recovery");
+                }
+            };
+            try
+            {
+                flaky.ReadDetail(sc.Id);
+            }
+            catch (IOException)
+            {
+                // ReadDetail は、回復の失敗を例外にしない
+            }
+
+            if (!HasCompleteCopy(sc, sc.A))
+            {
+                return $"{name}: 回復の失敗のあとに、A の完全な複製がない";
+            }
+        }
+
+        // 新しいインスタンスで開き直す（入口で自動回復する）
+        var lib2 = new IconLibrary(sc.Root);
+        var d = lib2.ReadDetail(sc.Id);
+        if (d is null || d.Pending)
+        {
+            return $"{name}: 開き直しても回復できない";
+        }
+
+        var live = Live(sc.Root, sc.Id);
+        var stateA = live.Same(sc.A);
+        var stateB = live.Same(b);
+        if (!stateA && !stateB)
+        {
+            return $"{name}: 回復のあと、本体が A でも B でもない（混ざった組）";
+        }
+
+        if (res is { Ok: true } && !stateB)
+        {
+            return $"{name}: 成功だったのに、回復のあと B でない";
+        }
+
+        if (res is { Ok: false } && !stateA)
+        {
+            return $"{name}: 失敗だったのに、回復のあと A でない";
+        }
+
+        var prev = Prev(sc.Root, sc.Id);
+        if (stateA && !prev.Same(sc.P))
+        {
+            return $"{name}: 本体が A なのに、前の版が P でない";
+        }
+
+        if (stateB && !prev.Same(sc.A))
+        {
+            return $"{name}: 本体が B なのに、前の版が A でない";
+        }
+
+        if (!d.HasPrevious)
+        {
+            return $"{name}: 回復のあと、前の版が有効に見えない";
+        }
+
+        if (Journal(sc.Root, sc.Id))
+        {
+            return $"{name}: 回復のあとも journal が残っている";
+        }
+
+        // 回復のあとも、一覧・取得・上書き・戻すが動く
+        if (!lib2.List().Any(i => i.Id == sc.Id) || lib2.Get(sc.Id) is null)
+        {
+            return $"{name}: 回復のあと、一覧か取得が動かない";
+        }
+
+        var again = lib2.Replace(sc.Id, d.Revision, [9, 9], null, null, null, null, null, null);
+        if (!again.Ok || !Prev(sc.Root, sc.Id).Same(live) || !lib2.RestorePrevious(sc.Id, again.Revision!).Ok || !Live(sc.Root, sc.Id).Same(live))
+        {
+            return $"{name}: 回復のあと、上書き・戻すが期待どおりでない";
+        }
+
+        return null;
+    }
+
+    private void RunAll(string op, Kind kind)
+    {
+        var (steps, b) = Discover(op);
+        var failures = new List<string>();
+        var count = 0;
+        var rollbackSteps = new[] { "rb.png", "rb.source", "rb.json" };
+        for (var k = 0; k < steps.Count; k++)
+        {
+            if (kind == Kind.Double)
+            {
+                // 二重の失敗は、本体の入れ替えの段階での失敗に、ロールバックの各段階の失敗を重ねる
+                if (!steps[k].StartsWith("live.", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                foreach (var rb in rollbackSteps)
+                {
+                    count++;
+                    var f = RunCase(op, steps, b, kind, k, rb);
+                    if (f is not null)
+                    {
+                        failures.Add(f);
+                    }
+                }
+            }
+            else
+            {
+                count++;
+                var f = RunCase(op, steps, b, kind, k, null);
+                if (f is not null)
+                {
+                    failures.Add(f);
+                }
+            }
+        }
+
+        output.WriteLine($"{op}/{kind}: 段階 {steps.Count} 個（{string.Join(" ", steps)}）、試した組み合わせ {count} 件、違反 {failures.Count} 件");
+        Assert.Empty(failures);
+        Assert.True(count >= steps.Count / 2);
+    }
+
+    [Fact]
+    public void 上書き_全段階で1つずつ失敗させても不変条件が保たれる() => RunAll("replace", Kind.Single);
+
+    [Fact]
+    public void 上書き_本体の入れ替えの失敗とロールバックの各段階の失敗が重なっても不変条件が保たれる() => RunAll("replace", Kind.Double);
+
+    [Fact]
+    public void 上書き_全段階の直前で落ちても開き直して不変条件が保たれる() => RunAll("replace", Kind.Crash);
+
+    [Fact]
+    public void 戻す_全段階で1つずつ失敗させても不変条件が保たれる() => RunAll("restore", Kind.Single);
+
+    [Fact]
+    public void 戻す_本体の入れ替えの失敗とロールバックの各段階の失敗が重なっても不変条件が保たれる() => RunAll("restore", Kind.Double);
+
+    [Fact]
+    public void 戻す_全段階の直前で落ちても開き直して不変条件が保たれる() => RunAll("restore", Kind.Crash);
+
+    // ---- 旧版（0.4.1）との共存：旧版の IconLibrary の、一覧・名前の変更・削除の動きを、型付きの record で写したもの ----
+
+    private static readonly JsonSerializerOptions OldJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private static List<string> OldList(string root) =>
+        Directory.EnumerateFiles(root, "*.json").Select(f => JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(f), OldJson)!).Where(i => File.Exists(Path.Combine(root, i.Id + ".png"))).Select(i => i.Id).ToList();
+
+    private static void OldUpdate(string root, string id, string name)
+    {
+        var icon = JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(Path.Combine(root, id + ".json")), OldJson)!;
+        File.WriteAllText(Path.Combine(root, id + ".json"), JsonSerializer.Serialize(icon with { Name = name }, OldJson));
+    }
+
+    private static void OldDelete(string root, string id)
+    {
+        foreach (var ext in new[] { ".json", ".png", ".source" })
+        {
+            File.Delete(Path.Combine(root, id + ext));
+        }
+    }
+
+    [Fact]
+    public void 旧版の一覧には退避と_journal_と前の版が出ない()
+    {
+        using var sc = Scenario.Create();
+        // 本体の入れ替えの途中で落ちた状態（退避と journal が残る）
+        var n = 0;
+        sc.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } n++; };
+        Assert.Throws<Crash>(() => Op("replace")(sc.Lib, sc.Id, sc.RevA));
+
+        Assert.True(Journal(sc.Root, sc.Id));
+        Assert.Equal([sc.Id], OldList(sc.Root));
+        Assert.Single(Directory.EnumerateFiles(sc.Root, "*.json"));
+    }
+
+    [Fact]
+    public void 旧版の名前の変更のあとも前の版は有効で_古い_revision_の上書きは衝突になる()
+    {
+        using var sc = Scenario.Create();
+        OldUpdate(sc.Root, sc.Id, "旧版で変えた名前");
+
+        Assert.True(sc.Lib.HasPrevious(sc.Id));
+        Assert.Equal(ReplaceReason.Conflict, sc.Lib.Replace(sc.Id, sc.RevA, Png3, null, null, null, null, null, null).Reason);
+        Assert.True(sc.Lib.Replace(sc.Id, sc.Lib.Revision(sc.Id), Png3, null, null, null, null, null, null).Ok);
+    }
+
+    [Fact]
+    public void 止まった操作のあとに旧版で削除して同じ名前で作り直しても_消えたアイコンは復活しない()
+    {
+        using var sc = Scenario.Create();
+        sc.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } };
+        Assert.Throws<Crash>(() => Op("replace")(sc.Lib, sc.Id, sc.RevA));
+        OldDelete(sc.Root, sc.Id);
+
+        // 回復が先に走っても、消されたアイコンを退避から復活させない
+        var lib = new IconLibrary(sc.Root);
+        Assert.Empty(lib.List());
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.False(File.Exists(Path.Combine(sc.Root, sc.Id + ".png")));
+        Assert.False(lib.HasPrevious(sc.Id));
+
+        // 作り直したアイコンにも、前の版・退避がくっつかない
+        var again = lib.Add("請求書", [], [5], null, null, null, null);
+        Assert.Equal(sc.Id, again.Id);
+        Assert.False(lib.HasPrevious(again.Id));
+        Assert.Equal([5], lib.ReadPng(again.Id));
+    }
+
+    [Fact]
+    public void 止まった操作のまま旧版で作り直された場合も_新しい版の_Add_が退避と_journal_を消す()
+    {
+        using var sc = Scenario.Create();
+        sc.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } };
+        Assert.Throws<Crash>(() => Op("replace")(sc.Lib, sc.Id, sc.RevA));
+        OldDelete(sc.Root, sc.Id);
+
+        var again = new IconLibrary(sc.Root).Add("請求書", [], [6], null, null, null, null);
+
+        Assert.False(Journal(sc.Root, again.Id));
+        Assert.Equal([6], new IconLibrary(sc.Root).ReadDetail(again.Id)!.Png);
+    }
+
+    [Fact]
+    public void 回復待ちの間は_更新を断り_回復できれば更新できる()
+    {
+        using var sc = Scenario.Create();
+        sc.Lib.Fault = s => { if (s == "live.json" || s == "rb.png") { throw new IOException("inject"); } };
+        var r = Op("replace")(sc.Lib, sc.Id, sc.RevA);
+        Assert.False(r.Ok);
+        Assert.True(r.Pending);
+
+        // 障害が続くあいだ：回復できないので、更新は断り、開くと回復待ちと分かる
+        var flaky = new IconLibrary(sc.Root) { Fault = s => { if (s == "rb.png") { throw new IOException("inject"); } } };
+        Assert.Throws<IOException>(() => flaky.Update(sc.Id, "新しい名前", null));
+        Assert.True(flaky.ReadDetail(sc.Id)!.Pending);
+        Assert.True(HasCompleteCopy(sc, sc.A));
+
+        // 障害がなくなれば、入口で回復して、更新できる
+        var clean = new IconLibrary(sc.Root);
+        Assert.Equal("新しい名前", clean.Update(sc.Id, "新しい名前", null).Name);
+        Assert.True(Live(sc.Root, sc.Id).Png!.SequenceEqual(sc.A.Png!));
+    }
+
+    [Fact]
+    public void 同時の上書きと更新と戻すでも_勝つ操作が1つずつで本体が混ざらない()
+    {
+        using var sc = Scenario.Create();
+        var results = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 6, new ParallelOptions { MaxDegreeOfParallelism = 6 }, i =>
+        {
+            var lib = new IconLibrary(sc.Root);
+            try
+            {
+                if (i % 3 == 0)
+                {
+                    results.Add(lib.Replace(sc.Id, sc.RevA, [(byte)i, 7], null, null, null, null, null, null).Ok ? "replace" : "x");
+                }
+                else if (i % 3 == 1)
+                {
+                    results.Add(lib.RestorePrevious(sc.Id, sc.RevA).Ok ? "restore" : "x");
+                }
+                else
+                {
+                    lib.Update(sc.Id, "名前" + i, null);
+                    results.Add("update");
+                }
+            }
+            catch (IOException)
+            {
+                results.Add("busy");
+            }
+        });
+
+        // 同じ revision で入れ替えられたのは、多くても 1 つ
+        Assert.True(results.Count(r => r is "replace" or "restore") <= 1);
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+        Assert.False(d.Pending);
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(d.Png.Length > 0);
+    }
+}

@@ -30,7 +30,7 @@ public sealed record LibraryIcon
 /// <param name="Ok">成功したか。</param>
 /// <param name="Revision">成功したときの、書き込んだあとの revision。</param>
 /// <param name="Reason">失敗の理由（<see cref="ReplaceReason"/>）。</param>
-public sealed record ReplaceResult(bool Ok, string? Revision, string? Reason);
+public sealed record ReplaceResult(bool Ok, string? Revision, string? Reason, bool Pending = false);
 
 /// <summary>失敗の理由の文字列（UI と共通）。</summary>
 public static class ReplaceReason
@@ -52,10 +52,13 @@ public static class ReplaceReason
 
     /// <summary>パスが長すぎる（Windows の既定の上限）。</summary>
     public const string PathTooLong = "pathTooLong";
+
+    /// <summary>前に止まった操作を回復できない（次の入口で、もう一度回復を試みる）。</summary>
+    public const string Pending = "pending";
 }
 
 /// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
-public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious);
+public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious, bool Pending = false);
 
 /// <summary>保存先の状態（書き込めるか・共有フォルダか）。</summary>
 public sealed record LibraryProbe(string Root, bool Exists, bool Writable, bool Network);
@@ -71,7 +74,36 @@ public sealed partial class IconLibrary(string root)
 
     public string Root { get; } = root;
 
-    public IReadOnlyList<LibraryIcon> List() => Enumerate().OrderByDescending(i => i.CreatedAt).ToList();
+    public IReadOnlyList<LibraryIcon> List()
+    {
+        RecoverAll();
+        return Enumerate().OrderByDescending(i => i.CreatedAt).ToList();
+    }
+
+    /// <summary>途中で止まった操作（journal）が残っているアイコンを、すべて回復する（一覧を開くとき）。</summary>
+    private void RecoverAll()
+    {
+        if (!Directory.Exists(NextDir))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(NextDir, "*.journal").ToList())
+            {
+                var id = Path.GetFileNameWithoutExtension(f);
+                if (IsValidId(id))
+                {
+                    EnsureRecovered(id);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 数えられなければ、回復は次の入口に回す
+        }
+    }
 
     /// <summary>登録されているアイコンの数（List と同じ数え方。PNG の中身は読まない）。UI が「空か」だけを知りたいときに使う。</summary>
     public int Count() => Enumerate().Count();
@@ -104,7 +136,17 @@ public sealed partial class IconLibrary(string root)
         }
     }
 
-    public LibraryIcon? Get(string id) => IsValidId(id) && File.Exists(MetaPath(id))
+    public LibraryIcon? Get(string id)
+    {
+        if (IsValidId(id))
+        {
+            EnsureRecovered(id);
+        }
+
+        return GetRaw(id);
+    }
+
+    private LibraryIcon? GetRaw(string id) => IsValidId(id) && File.Exists(MetaPath(id))
         ? JsonSerializer.Deserialize<LibraryIcon>(File.ReadAllText(MetaPath(id)), Json)
         : null;
 
@@ -157,7 +199,12 @@ public sealed partial class IconLibrary(string root)
     {
         // 新しい版の Replace・RestorePrevious と同じ錠を取る（読んでから書くまでの間に、上書きが入って消えないように）。旧版の Update は錠を取らない
         using var guard = TakeLockIfPresent(id);
-        var icon = Get(id) ?? throw new FileNotFoundException(L($"アイコン {id} が見つかりません。", $"Icon {id} was not found."));
+        if (guard is not null && RecoverLocked(id) == Recovery.Pending)
+        {
+            throw new IOException(L($"アイコン {id} の前回の保存が途中で止まっていて、回復できません。", $"The last save of icon {id} stopped halfway and could not be recovered."));
+        }
+
+        var icon = GetRaw(id) ?? throw new FileNotFoundException(L($"アイコン {id} が見つかりません。", $"Icon {id} was not found."));
         var next = icon with
         {
             Name = string.IsNullOrWhiteSpace(name) ? icon.Name : name.Trim(),
@@ -197,7 +244,7 @@ public sealed partial class IconLibrary(string root)
 
     private void DeletePreviousFiles(string id, bool includeLock = true)
     {
-        var paths = new List<string> { PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id) };
+        var paths = new List<string> { PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id), NextPath(id, ".json"), NextPath(id, ".png"), NextPath(id, ".source"), NextPath(id, ".gen"), NextPath(id, ".journal") };
         if (includeLock)
         {
             paths.Add(LockPath(id));
@@ -232,9 +279,23 @@ public sealed partial class IconLibrary(string root)
     }
 
     // ---- 上書き保存（SPEC §26.1） ----
+    //
+    // 不変条件：どの段階で I/O が失敗しても、プロセスが落ちても、「操作の前の現在の版 A」の完全な複製が、本体か、退避（.previous\.next）か、
+    // 前の版のどれかに必ず残る。成功すれば 本体＝新しい版 B・前の版＝A、失敗すれば 本体＝A・前の版＝呼ぶ前の P。ロールバック自体が失敗したときは、
+    // 回復に必要な退避と journal を消さずに残し、次の入口（開く・一覧・上書き・戻す・更新）で自動回復する。混ざった組が、有効に見えることはない。
+    //   1. 退避：.previous\.next\<id>.* に A の完全な複製を書く（印を最後に）。前の版 P には触らない。
+    //   2. journal：.previous\.next\<id>.journal に「操作・A の revision・B の revision」を書く。
+    //   3. 本体の入れ替え（png → source → json）。失敗したら、A から本体を戻す。戻せたら退避と journal を消して失敗として返す。戻せなければ残す。
+    //   4. 成功したら、退避を前の版へ昇格する（3 ファイルを書いてから、印を最後に）。失敗しても退避と journal は残り、次の入口で昇格をやり直す。
+    //   5. 退避と journal を消す。
 
     /// <summary>1 つのアイコンの 3 つのファイルの中身（ないものは null）。</summary>
     private sealed record Snapshot(byte[]? Json, byte[]? Png, byte[]? Source);
+
+    /// <summary>テスト用：I/O の各段階の直前に呼ばれる。IOException を投げるとその段階の失敗、それ以外の例外を投げると、その段階の前でプロセスが落ちたことを再現できる。</summary>
+    internal Action<string>? Fault { get; set; }
+
+    private void Step(string name) => Fault?.Invoke(name);
 
     /// <summary>
     /// json・png・source の 3 つのファイルの中身から作る SHA-256（16 進）。ないファイルは空として数える。
@@ -254,10 +315,11 @@ public sealed partial class IconLibrary(string root)
     public bool HasPrevious(string id)
     {
         Checked(id);
+        EnsureRecovered(id);
         LibraryIcon? live;
         try
         {
-            live = Get(id);
+            live = GetRaw(id);
         }
         catch (JsonException)
         {
@@ -317,29 +379,33 @@ public sealed partial class IconLibrary(string root)
 
     private static string CreatedText(DateTimeOffset createdAt) => createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>世代の印：1 行目＝前の版の 3 ファイルの revision、2 行目＝そのアイコンの作った日。</summary>
-    private static string GenText(Snapshot s, DateTimeOffset createdAt) => $"{RevisionOf(s)}\n{CreatedText(createdAt)}";
+    /// <summary>世代の印：1 行目＝その版の 3 ファイルの revision、2 行目＝そのアイコンの作った日、3 行目＝世代番号（前の版を書くたびに 1 増える）。</summary>
+    private static string GenText(Snapshot s, DateTimeOffset createdAt, long number) => $"{RevisionOf(s)}\n{CreatedText(createdAt)}\n{number}";
 
-    private static (string Revision, string CreatedAt)? ParseGen(string? text)
+    private readonly record struct Gen(string Revision, string CreatedAt, long Number);
+
+    private static Gen? ParseGen(string? text)
     {
         var lines = (text ?? string.Empty).Split('\n');
-        return lines.Length == 2 && lines[0].Length == 64 && lines[1].Length > 0 ? (lines[0], lines[1].TrimEnd('\r')) : null;
+        return lines.Length == 3 && lines[0].Length == 64 && lines[1].Length > 0 && long.TryParse(lines[2].Trim(), out var n) ? new Gen(lines[0], lines[1].TrimEnd('\r'), n) : null;
     }
 
-    /// <summary>使える前の版（なければ null）。3 ファイルのハッシュが世代の印と一致し、作った日が本体のものと同じときだけ。</summary>
-    private Snapshot? ValidPrevious(string id, DateTimeOffset liveCreatedAt)
+    private Gen? ReadGen(string path)
     {
-        string? text;
         try
         {
-            text = File.Exists(GenPath(id)) ? File.ReadAllText(GenPath(id)) : null;
+            return File.Exists(path) ? ParseGen(File.ReadAllText(path)) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
 
-        var gen = ParseGen(text);
+    /// <summary>使える前の版（なければ null）。3 ファイルのハッシュが世代の印と一致し、作った日が本体のものと同じときだけ。</summary>
+    private Snapshot? ValidPrevious(string id, DateTimeOffset liveCreatedAt)
+    {
+        var gen = ReadGen(GenPath(id));
         if (gen is null || gen.Value.CreatedAt != CreatedText(liveCreatedAt))
         {
             return null;
@@ -349,10 +415,24 @@ public sealed partial class IconLibrary(string root)
         return prev.Json is not null && prev.Png is not null && RevisionOf(prev) == gen.Value.Revision ? prev : null;
     }
 
-    /// <summary>開いたときの中身と revision を、同じ 1 回の読み取りから作る（中身と revision が別の時点のものにならない）。ないときは null。</summary>
+    /// <summary>退避が完全か（3 ファイルのハッシュが印と一致）。完全なら、その中身と印。</summary>
+    private (Snapshot Snap, Gen Gen)? ValidNext(string id)
+    {
+        var gen = ReadGen(NextPath(id, ".gen"));
+        if (gen is null)
+        {
+            return null;
+        }
+
+        var snap = Read(NextPaths(id));
+        return snap.Json is not null && snap.Png is not null && RevisionOf(snap) == gen.Value.Revision ? (snap, gen.Value) : null;
+    }
+
+    /// <summary>開いたときの中身と revision を、同じ 1 回の読み取りから作る（中身と revision が別の時点のものにならない）。ないときは null。回復が必要で、できなければ Pending。</summary>
     public LibraryDetail? ReadDetail(string id)
     {
         Checked(id);
+        var recovery = EnsureRecovered(id);
         var snap = Read(LivePaths(id));
         if (snap.Json is null)
         {
@@ -366,24 +446,18 @@ public sealed partial class IconLibrary(string root)
         }
 
         var png = snap.Png ?? throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found."));
-        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), ValidPrevious(id, icon.CreatedAt) is not null);
+        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery != Recovery.Pending && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending);
     }
 
     /// <summary>
     /// 上書きする。expectedRevision（開いたときの <see cref="Revision"/>）が今と違えば、何も書かずに conflict を返す。
-    /// 手順：錠 → revision の確認 → 今の版を .previous に 1 つ残す → png・source を一時ファイル経由で入れ替え → json を最後に入れ替え。
-    /// 途中で失敗したら元の版へ戻し、理由を返す。Id と CreatedAt は変えない（一覧の並びは作った日のまま）。
-    /// 名前とタグは、渡されたときだけ変える。
+    /// 手順は上の不変条件のとおり。Ok でないときは、本体も前の版も呼ぶ前のまま（ロールバックまで失敗したときは Pending＝次の入口で自動回復）。
+    /// Id と CreatedAt は変えない（一覧の並びは作った日のまま）。名前とタグは、渡されたときだけ変える。
     /// </summary>
     public ReplaceResult Replace(string id, string expectedRevision, byte[] png, byte[]? source, string? sourceName, string? sourceContentType, JsonObject? options, string? name, IReadOnlyList<string>? tags)
     {
         return Guarded(id, () =>
         {
-            if (!File.Exists(MetaPath(id)))
-            {
-                return Fail(ReplaceReason.NotFound);
-            }
-
             var current = Read(LivePaths(id));
             if (!string.Equals(RevisionOf(current), expectedRevision, StringComparison.Ordinal))
             {
@@ -414,39 +488,18 @@ public sealed partial class IconLibrary(string root)
                 Options = options,
             };
             var after = new Snapshot(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(next, Json)), png, source);
-
-            // 前の版を残す。書く前の前の版を取っておき、前の版の書き込みか本体の書き込みが失敗したら、本体も前の版も元に戻す
-            // （「Ok でなければ何も書き換えていない」）。前の版は、世代の印を最後に書くので、途中で失敗した組は「前の版なし」になる
-            var oldPrevious = ReadPrevious(id);
-            try
-            {
-                WritePrevious(id, new PreviousState(current, GenText(current, icon.CreatedAt)));
-                Write(LivePaths(id), after);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                TryRollback(id, current);
-                TryRestorePrevious(id, oldPrevious);
-                throw;
-            }
-
-            return new ReplaceResult(true, RevisionOf(after), null);
+            return Swap(id, "replace", current, icon.CreatedAt, after);
         });
     }
 
     /// <summary>
     /// 前の版に戻す。今の版と前の版を入れ替えるので、もう一度呼ぶと、戻す前の版に戻る。
-    /// expectedRevision は <see cref="Replace"/> と同じ。
+    /// expectedRevision は <see cref="Replace"/> と同じ。上書きと同じ手順（退避・journal・昇格）で行う。
     /// </summary>
     public ReplaceResult RestorePrevious(string id, string expectedRevision)
     {
         return Guarded(id, () =>
         {
-            if (!File.Exists(MetaPath(id)))
-            {
-                return Fail(ReplaceReason.NotFound);
-            }
-
             var current = Read(LivePaths(id));
             if (!string.Equals(RevisionOf(current), expectedRevision, StringComparison.Ordinal))
             {
@@ -475,33 +528,227 @@ public sealed partial class IconLibrary(string root)
                 return Fail(ReplaceReason.NotFound);
             }
 
-            var oldPrevious = ReadPrevious(id);
-            try
-            {
-                Write(LivePaths(id), previous);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                TryRollback(id, current);
-                TryRestorePrevious(id, oldPrevious);
-                throw;
-            }
-
-            // 戻す前の版を前の版として残す（もう一度戻せる）。失敗しても、戻すこと自体は済んでいる（前の版は、元のままに戻す）
-            try
-            {
-                WritePrevious(id, new PreviousState(current, GenText(current, liveIcon.CreatedAt)));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                TryRestorePrevious(id, oldPrevious);
-            }
-
-            return new ReplaceResult(true, RevisionOf(previous), null);
+            return Swap(id, "restore", current, liveIcon.CreatedAt, previous);
         });
     }
 
-    private static ReplaceResult Fail(string reason) => new(false, null, reason);
+    /// <summary>本体を A（current）から B（after）へ入れ替え、成功したら A を前の版にする（手順は上のとおり）。</summary>
+    private ReplaceResult Swap(string id, string op, Snapshot a, DateTimeOffset createdAt, Snapshot b)
+    {
+        var number = (ReadGen(GenPath(id))?.Number ?? 0) + 1;
+        var genText = GenText(a, createdAt, number);
+
+        // 1・2. 退避と journal（本体・前の版には触らない。失敗したら、退避を片づけて中止）
+        try
+        {
+            Step("next.dir");
+            Directory.CreateDirectory(NextDir);
+            PutSet("next", NextPaths(id), a);
+            Put("next.gen", NextPath(id, ".gen"), System.Text.Encoding.UTF8.GetBytes(genText));
+            Put("journal.write", NextPath(id, ".journal"), System.Text.Encoding.UTF8.GetBytes($"{op}\n{RevisionOf(a)}\n{RevisionOf(b)}"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DropStaging(id);
+            throw;
+        }
+
+        // 3. 本体の入れ替え
+        try
+        {
+            PutSet("live", LivePaths(id), b);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (RollbackLive(id, a))
+            {
+                DropStaging(id);
+                throw;
+            }
+
+            // 戻せなかった：退避と journal を残し（A の完全な複製）、次の入口で自動回復する。前の版には触らない
+            throw new RecoveryPendingException(ex);
+        }
+
+        // 4・5. 昇格と片づけ。失敗しても、本体は B になっていて、A は退避に残る（成功として返し、次の入口で昇格をやり直す）
+        var pending = false;
+        try
+        {
+            PromoteFrom(id, a, genText);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            pending = true;
+        }
+
+        return new ReplaceResult(true, RevisionOf(b), null, pending);
+    }
+
+    /// <summary>退避（A）を前の版にする：3 ファイルを書いてから、印を最後に書く。そのあと退避と journal を消す（消せなくても、次の回復で片づく）。</summary>
+    private void PromoteFrom(string id, Snapshot a, string genText)
+    {
+        PutSet("prev", PreviousPaths(id), a);
+        Put("prev.gen", GenPath(id), System.Text.Encoding.UTF8.GetBytes(genText));
+        DropStaging(id);
+    }
+
+    /// <summary>失敗した入れ替えを、A から本体を書き戻して元に戻す。戻せたか。</summary>
+    private bool RollbackLive(string id, Snapshot a)
+    {
+        try
+        {
+            PutSet("rb", LivePaths(id), a);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>退避と journal を消す（best effort。journal は最後）。</summary>
+    private void DropStaging(string id)
+    {
+        foreach (var (step, path) in new[] { ("cleanup.png", NextPath(id, ".png")), ("cleanup.source", NextPath(id, ".source")), ("cleanup.json", NextPath(id, ".json")), ("cleanup.gen", NextPath(id, ".gen")), ("journal.delete", NextPath(id, ".journal")) })
+        {
+            try
+            {
+                Step(step);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 消せなくても、journal が残れば、次の入口の回復が片づける
+            }
+        }
+    }
+
+    // ---- 回復 ----
+
+    private enum Recovery
+    {
+        None,
+        Recovered,
+        Pending,
+    }
+
+    /// <summary>回復が要るか（journal があるか）。あれば錠を取って回復する。錠が取れない（別の書き込みの最中）・回復できなければ Pending。</summary>
+    private Recovery EnsureRecovered(string id)
+    {
+        if (!File.Exists(NextPath(id, ".journal")))
+        {
+            return Recovery.None;
+        }
+
+        try
+        {
+            using var guard = AcquireLock(id);
+            return guard is null ? Recovery.Pending : RecoverLocked(id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Recovery.Pending;
+        }
+    }
+
+    /// <summary>
+    /// journal から、途中で止まった操作を片づける（錠を取った中で）。本体の revision が A なら入れ替え前（または戻し済み）なので退避を消すだけ、
+    /// B なら昇格をやり直し、どちらでもなければ（混ざっている）退避の A から本体を戻す。退避が完全でなければ、回復できない（Pending）。
+    /// </summary>
+    private Recovery RecoverLocked(string id)
+    {
+        var journalPath = NextPath(id, ".journal");
+        if (!File.Exists(journalPath))
+        {
+            return Recovery.None;
+        }
+
+        string[] j;
+        try
+        {
+            j = File.ReadAllText(journalPath).Split('\n');
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Recovery.Pending;
+        }
+
+        if (j.Length != 3)
+        {
+            // journal が読めない（書きかけは tmp 経由なので、ここには来ない）：本体が完全に読めるなら、退避を消して終える
+            DropStaging(id);
+            return Recovery.Recovered;
+        }
+
+        var live = Read(LivePaths(id));
+        if (live.Json is null)
+        {
+            // 本体の json は、入れ替えの間もなくならない。ないのは、旧版の Delete など、別の手で消されたとき：復活させず、前の版と退避も片づける
+            DeletePreviousFiles(id, includeLock: false);
+            return Recovery.Recovered;
+        }
+
+        var r = RevisionOf(live);
+        try
+        {
+            if (r == j[1] && r != j[2])
+            {
+                DropStaging(id);
+                return Recovery.Recovered;
+            }
+
+            var next = ValidNext(id);
+            if (r == j[2])
+            {
+                // 本体は B。前の版がすでに A になっていれば昇格は済んでいる。そうでなければ、退避から昇格をやり直す
+                var gen = ReadGen(GenPath(id));
+                var prev = Read(PreviousPaths(id));
+                var promoted = gen is not null && gen.Value.Revision == j[1] && prev.Json is not null && prev.Png is not null && RevisionOf(prev) == gen.Value.Revision;
+                if (!promoted)
+                {
+                    if (next is null || next.Value.Gen.Revision != j[1])
+                    {
+                        return Recovery.Pending;
+                    }
+
+                    PromoteFrom(id, next.Value.Snap, GenText(next.Value.Snap, DateTimeOffset.Parse(next.Value.Gen.CreatedAt, System.Globalization.CultureInfo.InvariantCulture), next.Value.Gen.Number));
+                    return Recovery.Recovered;
+                }
+
+                DropStaging(id);
+                return Recovery.Recovered;
+            }
+
+            // 本体が混ざっている：退避の A から戻す
+            if (next is null || next.Value.Gen.Revision != j[1])
+            {
+                return Recovery.Pending;
+            }
+
+            PutSet("rb", LivePaths(id), next.Value.Snap);
+            DropStaging(id);
+            return Recovery.Recovered;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return Recovery.Pending;
+        }
+    }
+
+    private static ReplaceResult Fail(string reason, bool pending = false) => new(false, null, reason, pending);
+
+    private static string ReasonOf(Exception e) => e switch
+    {
+        PathTooLongException => ReplaceReason.PathTooLong,
+        UnauthorizedAccessException => ReplaceReason.Denied,
+        _ => ReplaceReason.Unreachable,
+    };
+
+    /// <summary>本体の入れ替えのロールバックも失敗した（退避と journal を残してある）。</summary>
+    private sealed class RecoveryPendingException(Exception inner) : Exception(inner.Message, inner);
 
     /// <summary>錠を取り、IO の失敗を理由に直す。錠は同じアイコンへの同時の書き込みを 1 つずつにするためのもの（異なる窓・異なる人でも効く）。</summary>
     private ReplaceResult Guarded(string id, Func<ReplaceResult> body)
@@ -523,19 +770,21 @@ public sealed partial class IconLibrary(string root)
                 return Fail(ReplaceReason.Conflict);
             }
 
+            // 前に止まった操作があれば、先に回復する（回復できなければ、何も書かない）
+            if (RecoverLocked(id) == Recovery.Pending)
+            {
+                return Fail(ReplaceReason.Pending, pending: true);
+            }
+
             return body();
         }
-        catch (PathTooLongException)
+        catch (RecoveryPendingException ex)
         {
-            return Fail(ReplaceReason.PathTooLong);
+            return Fail(ReasonOf(ex.InnerException!), pending: true);
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Fail(ReplaceReason.Denied);
-        }
-        catch (IOException)
-        {
-            return Fail(ReplaceReason.Unreachable);
+            return Fail(ReasonOf(ex));
         }
     }
 
@@ -560,18 +809,31 @@ public sealed partial class IconLibrary(string root)
 
     private (string Json, string Png, string Source) PreviousPaths(string id) => (PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"));
 
+    private (string Json, string Png, string Source) NextPaths(string id) => (NextPath(id, ".json"), NextPath(id, ".png"), NextPath(id, ".source"));
+
+    private string NextDir => Path.Combine(PreviousDir, ".next");
+
+    private string NextPath(string id, string ext) => Path.Combine(NextDir, id + ext);
+
     private static Snapshot Read((string Json, string Png, string Source) p) => new(ReadOrNull(p.Json), ReadOrNull(p.Png), ReadOrNull(p.Source));
 
     private static byte[]? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
 
-    /// <summary>3 つのファイルを書く。一時ファイルに書いてから入れ替え、画像を先に、json を最後にする（途中で失敗しても、一覧には新旧どちらかの完全な json だけが出る）。</summary>
-    private static void Write((string Json, string Png, string Source) p, Snapshot s)
+    /// <summary>3 つのファイルを書く（png → source → json の順。段階の名前は prefix.png・prefix.source・prefix.json）。</summary>
+    private void PutSet(string prefix, (string Json, string Png, string Source) p, Snapshot s)
     {
-        WriteOne(p.Png, s.Png);
-        WriteOne(p.Source, s.Source);
-        WriteOne(p.Json, s.Json);
+        Put(prefix + ".png", p.Png, s.Png);
+        Put(prefix + ".source", p.Source, s.Source);
+        Put(prefix + ".json", p.Json, s.Json);
     }
 
+    private void Put(string step, string path, byte[]? bytes)
+    {
+        Step(step);
+        WriteOne(path, bytes);
+    }
+
+    /// <summary>1 つのファイルを、一時ファイルに書いてから入れ替える（null なら消す）。失敗したら、書きかけの一時ファイルを消す。</summary>
     private static void WriteOne(string path, byte[]? bytes)
     {
         if (bytes is null)
@@ -606,47 +868,6 @@ public sealed partial class IconLibrary(string root)
             }
 
             throw;
-        }
-    }
-
-    /// <summary>前の版の 3 ファイルと世代の印。</summary>
-    private sealed record PreviousState(Snapshot Files, string? Gen);
-
-    private PreviousState ReadPrevious(string id) => new(Read(PreviousPaths(id)), ReadOrNull(GenPath(id)) is { } g ? System.Text.Encoding.UTF8.GetString(g) : null);
-
-    /// <summary>
-    /// 前の版を書く。まず世代の印を消し（途中で失敗した組は「前の版なし」になる）、3 ファイルを書いてから、印を最後に書く。
-    /// </summary>
-    private void WritePrevious(string id, PreviousState s)
-    {
-        WriteOne(GenPath(id), null);
-        Write(PreviousPaths(id), s.Files);
-        WriteOne(GenPath(id), s.Gen is null ? null : System.Text.Encoding.UTF8.GetBytes(s.Gen));
-    }
-
-    /// <summary>失敗した書き込みの前の、前の版へ戻す（戻せなければ、印がないので「前の版なし」になる）。</summary>
-    private void TryRestorePrevious(string id, PreviousState old)
-    {
-        try
-        {
-            WritePrevious(id, old);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 戻せなかったら、前の版はなし（食い違った組を使わない）
-        }
-    }
-
-    /// <summary>失敗した書き込みを、直前の版へ戻す（戻せなくても、元の例外のほうを優先して投げるので握りつぶす）。</summary>
-    private void TryRollback(string id, Snapshot original)
-    {
-        try
-        {
-            Write(LivePaths(id), original);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 戻せなかったら、.previous に前の版が残っているので、そこから戻せる
         }
     }
 

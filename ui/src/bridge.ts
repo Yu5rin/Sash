@@ -137,6 +137,8 @@ export interface LibraryReplaceResult {
   ok: boolean;
   revision?: string | null;
   reason?: string | null;
+  /** 前回の保存が途中で止まっていて、まだ回復できない（次に開くとき・次の操作で、自動で回復を試みる）。 */
+  pending?: boolean;
 }
 
 /** 保存先の状態（上書きの既定を決めるのに使う）。 */
@@ -160,6 +162,8 @@ export interface LibraryIconDetail {
   /** json・png・source の中身の指紋。上書きのとき、開いたあとに変えられていないかを見るために送り返す（中身は意味を持たない文字列として扱う）。 */
   revision: string;
   hasPrevious: boolean;
+  /** 前回の保存が途中で止まっていて、回復できていない。 */
+  pending?: boolean;
 }
 
 /** バックアップ 1 つ分（backup.list）。 */

@@ -586,48 +586,6 @@ public class IconLibraryTests
     }
 
     [Fact]
-    public void 前の版の書き込みが途中で失敗しても食い違った組を作らず前の版なしになる()
-    {
-        using var book = new TestWorkbook();
-        var (lib, root, id, rev2) = WithPrevious(book);
-        // 前の版の json だけが書けない（png・source は先に書ける）
-        Directory.CreateDirectory(Prev(root, id, ".json.tmp"));
-
-        var r = lib.Replace(id, rev2, [3, 3, 3], [3], "v3", "x", null, null, null);
-
-        Assert.False(r.Ok);
-        Assert.Equal(ReplaceReason.Denied, r.Reason);
-        // 本体は v2 のまま
-        Assert.Equal(rev2, lib.Revision(id));
-        // 前の版は、新旧の混ざった組を使わない：なし。戻そうとしても、断る（本体に食い違ったアイコンを入れない）
-        Assert.False(lib.HasPrevious(id));
-        Assert.DoesNotContain(id, lib.PreviousIds(lib.List()));
-        var restore = lib.RestorePrevious(id, rev2);
-        Assert.Equal(ReplaceReason.NotFound, restore.Reason);
-        Assert.Equal(rev2, lib.Revision(id));
-        // 障害がなくなれば、また上書きでき、前の版（v2）ができる
-        Directory.Delete(Prev(root, id, ".json.tmp"));
-        Assert.True(lib.Replace(id, rev2, [3, 3, 3], [3], "v3", "x", null, null, null).Ok);
-        Assert.True(lib.HasPrevious(id));
-        Assert.True(lib.RestorePrevious(id, lib.Revision(id)).Ok);
-        Assert.Equal(Png2, lib.ReadPng(id));
-    }
-
-    [Fact]
-    public void 世代の印の書き込みに失敗しても本体は変わらず前の版なしになる()
-    {
-        using var book = new TestWorkbook();
-        var (lib, root, id, rev2) = WithPrevious(book);
-        Directory.CreateDirectory(Prev(root, id, ".gen.tmp"));
-
-        var r = lib.Replace(id, rev2, [3], null, null, null, null, null, null);
-
-        Assert.False(r.Ok);
-        Assert.Equal(rev2, lib.Revision(id));
-        Assert.False(lib.HasPrevious(id));
-    }
-
-    [Fact]
     public void 本体の書き込みが失敗したら本体も前の版も元に戻る()
     {
         using var book = new TestWorkbook();
@@ -734,22 +692,6 @@ public class IconLibraryTests
     }
 
     [Fact]
-    public void 書き込みに失敗した一時ファイルは残さない()
-    {
-        using var book = new TestWorkbook();
-        var (lib, root, id, rev2) = WithPrevious(book);
-        // 前の版の source の場所が空でないディレクトリ：一時ファイルは書けるが、入れ替えで失敗する
-        File.Delete(Prev(root, id, ".source"));
-        Directory.CreateDirectory(Prev(root, id, ".source"));
-        File.WriteAllText(Path.Combine(Prev(root, id, ".source"), "x"), "x");
-
-        var r = lib.Replace(id, rev2, [3], [3], "v3", "x", null, null, null);
-
-        Assert.False(r.Ok);
-        Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, ".previous"), "*.tmp"));
-    }
-
-    [Fact]
     public void 保存先の確認は消えたルートを作り直さない()
     {
         using var book = new TestWorkbook();
@@ -813,5 +755,47 @@ public class IconLibraryTests
         // 印の作った日が本体と違えば（別のアイコンになった）、なし
         File.WriteAllText(Prev(root, id, ".gen"), new string('a', 64) + "\n2000-01-01T00:00:00.0000000+00:00");
         Assert.DoesNotContain(id, lib.PreviousIds(lib.List()));
+    }
+
+    // 前の版への昇格（成功のあと）が失敗しても、本体は新しい版になり、上書き前の版は退避に残る。止まった昇格は、障害がなくなったあとの次の入口で完了する。
+
+    [Theory]
+    [InlineData(".json.tmp")]
+    [InlineData(".gen.tmp")]
+    public void 昇格に失敗しても本体は新しい版で前の版は退避に残り次の入口で回復する(string blocker)
+    {
+        using var book = new TestWorkbook();
+        var (lib, root, id, rev2) = WithPrevious(book);
+        Directory.CreateDirectory(Prev(root, id, blocker));
+
+        var r = lib.Replace(id, rev2, [3, 3, 3], [3], "v3", "x", null, null, null);
+
+        Assert.True(r.Ok);
+        Assert.True(r.Pending);
+        Assert.Equal(lib.Revision(id), r.Revision);
+        // 昇格が止まっている間、混ざった前の版は使われない
+        Assert.False(lib.HasPrevious(id));
+        // 障害が続くかぎり、次の操作は、何も書かずに断る（本体も退避も動かさない）
+        Assert.Equal(ReplaceReason.Pending, lib.RestorePrevious(id, r.Revision!).Reason);
+        Directory.Delete(Prev(root, id, blocker));
+        Assert.True(lib.HasPrevious(id));
+        Assert.True(lib.RestorePrevious(id, lib.Revision(id)).Ok);
+        Assert.Equal(Png2, lib.ReadPng(id));
+    }
+
+    [Fact]
+    public void 書き込みに失敗した一時ファイルは残さない()
+    {
+        using var book = new TestWorkbook();
+        var (lib, root, id, rev2) = WithPrevious(book);
+        // 前の版の source の場所が空でないディレクトリ：一時ファイルは書けるが、入れ替えで失敗する
+        File.Delete(Prev(root, id, ".source"));
+        Directory.CreateDirectory(Prev(root, id, ".source"));
+        File.WriteAllText(Path.Combine(Prev(root, id, ".source"), "x"), "x");
+
+        var r = lib.Replace(id, rev2, [3], [3], "v3", "x", null, null, null);
+
+        Assert.True(r.Pending);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, ".previous"), "*.tmp"));
     }
 }

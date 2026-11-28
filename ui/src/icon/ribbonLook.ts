@@ -125,14 +125,15 @@ export function openRibbonLook(o: RibbonLookOptions): ModalHandle {
   const controls = h('div', { class: 'rl-controls' },
     h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('リボンのテーマ') }, themeButtons),
     h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('拡大率') }, scaleButtons));
-  /** ラジオの矢印キー：← ↑ で前、→ ↓ で次（端では回る）。移ると、そのボタンを選んで、フォーカスも移す。 */
+  /** ラジオの矢印キー：← ↑ で前、→ ↓ で次（端では回る）、Home・End で最初・最後。移ると、そのボタンを選んで、フォーカスも移す。 */
   const arrows = (buttons: HTMLButtonElement[]) => (e: KeyboardEvent) => {
-    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (d === 0 || i < 0) return;
+    if (i < 0) return;
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (d === 0 && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     e.stopPropagation();
-    const next = buttons[(i + d + buttons.length) % buttons.length]!;
+    const next = e.key === 'Home' ? buttons[0]! : e.key === 'End' ? buttons.at(-1)! : buttons[(i + d + buttons.length) % buttons.length]!;
     next.click();
     next.focus();
   };

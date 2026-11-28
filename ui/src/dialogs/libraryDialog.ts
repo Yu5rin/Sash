@@ -73,6 +73,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       if (!onPick) return;
       const detail = await invoke('library.get', { id: icon.id });
       if (!detail) return;
+      if (detail.pending) toast?.(tr('「{name}」の前回の保存が途中で止まったままです。回復できていないので、中身が古い可能性があります。', { name: detail.name }), 'warning');
       picked = true;
       modal.close();
       onPick(detail);

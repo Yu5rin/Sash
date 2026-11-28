@@ -1918,6 +1918,11 @@ async function ribbonPixelCheck(page) {
   const afterArrow = await page.evaluate(() => ({ checked: document.querySelector('.rl-theme-btn[aria-checked=true]').dataset.theme, focus: document.activeElement.dataset.theme }));
   check('矢印キーでテーマを移せる（選択とフォーカスが一緒に動く）', afterArrow.checked === 'colorful' && afterArrow.focus === 'colorful', JSON.stringify(afterArrow));
   await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('End');
+  const endT = await page.evaluate(() => document.querySelector('.rl-theme-btn[aria-checked=true]').dataset.theme);
+  await page.keyboard.press('Home');
+  const homeT = await page.evaluate(() => document.querySelector('.rl-theme-btn[aria-checked=true]').dataset.theme);
+  check('Home・End で、最初・最後のテーマへ移れる', endT === 'black' && homeT === 'white', `${endT} ${homeT}`);
   await page.screenshot({ path: `${SHOTS}/60-ribbon-light.png` });
   const sizes = async () => page.evaluate(() => [...document.querySelectorAll('.rl-icon')].map((c) => `${c.dataset.kind}:${c.width}`));
   check('100%：小さいボタンは 16 画素、大きいボタンは 32 画素の canvas', JSON.stringify(await sizes()) === JSON.stringify(['large:32', 'small:16']), JSON.stringify(await sizes()));

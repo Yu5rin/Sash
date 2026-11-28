@@ -552,6 +552,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
             options = d.Icon.Options,
             revision = d.Revision,
             hasPrevious = d.HasPrevious,
+            // 前回の保存が途中で止まっていて、回復できない（次に開くとき、もう一度回復を試みる）
+            pending = d.Pending,
         };
     }
 
@@ -571,13 +573,13 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
     {
         var r = Library().Replace(req.Id, req.Revision, Convert.FromBase64String(req.Png),
             string.IsNullOrEmpty(req.Source) ? null : Convert.FromBase64String(req.Source), req.SourceName, req.SourceContentType, ToJsonObject(req.Options), req.Name, req.Tags);
-        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason };
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
     }
 
     private object LibraryRestorePrevious(LibraryRestoreRequest req)
     {
         var r = Library().RestorePrevious(req.Id, req.Revision);
-        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason };
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
     }
 
     private object LibraryProbe()
