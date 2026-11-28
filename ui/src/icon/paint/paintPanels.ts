@@ -224,13 +224,16 @@ const STAB_TIP: Record<StabilizerLevel, () => string> = {
  * 「なめらか」（縁のぼやけ）とは別の設定。強いほど線はポインタより遅れるが、離したときは、離した位置まで引く。
  */
 function stabilizerControl(session: PaintSession): Panel {
-  const buttons = STABILIZER_LEVELS.map((lv) => h('button', { type: 'button', class: 'paint-stab-btn', dataset: { stabilizer: String(lv) }, 'aria-pressed': 'false',
-    title: t('手ぶれ補正：{name}。{tip}', { name: SMOOTH_NAME[lv](), tip: STAB_TIP[lv]() }), onclick: () => session.setSettings({ stabilizer: lv }) }, SMOOTH_NAME[lv]()) as HTMLButtonElement);
+  // 道具の行が 1 行に収まるよう、4 つのボタンではなく選択欄にする（ブラシの行は、太さ・硬さ・なめらか・不透明度で、すでに幅がいっぱい）
+  const select = h('select', { class: 'paint-stab', 'aria-label': t('手ぶれ補正の段階'), dataset: { stabilizerSelect: '' },
+    onchange: () => session.setSettings({ stabilizer: Number(select.value) as StabilizerLevel }) },
+  STABILIZER_LEVELS.map((lv) => h('option', { value: String(lv), title: STAB_TIP[lv]() }, SMOOTH_NAME[lv]()))) as HTMLSelectElement;
   return {
-    el: h('div', { class: 'paint-smooth paint-stab', title: t('線のふらつきを抑えます。強いほどなめらかになり、ポインタより少し遅れて線が付いてきます。離すと、離した位置まで引きます') },
-      h('span', { class: 'paint-size-label' }, t('手ぶれ補正')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('手ぶれ補正の段階') }, buttons)),
+    el: h('label', { class: 'paint-smooth', title: t('線のふらつきを抑えます。強いほどなめらかになり、ポインタより少し遅れて線が付いてきます。離すと、離した位置まで引きます') },
+      h('span', { class: 'paint-size-label' }, t('手ぶれ補正')), select),
     sync() {
-      for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset['stabilizer']) === session.settings.stabilizer));
+      select.value = String(session.settings.stabilizer);
+      select.title = t('手ぶれ補正：{name}。{tip}', { name: SMOOTH_NAME[session.settings.stabilizer](), tip: STAB_TIP[session.settings.stabilizer]() });
     },
   };
 }
@@ -248,8 +251,10 @@ const MIRROR_TIP: Record<MirrorMode, () => string> = {
  * 軸は 0.5 刻みの数値で動かす（キャンバスの上でドラッグはしない。描く操作とぶつかるため）。軸はキャンバスに点線で出る。
  */
 export function buildMirrorControl(session: PaintSession): Panel {
-  const buttons = MIRROR_MODES.map((m) => h('button', { type: 'button', class: 'paint-mirror-btn', dataset: { mirror: m }, 'aria-pressed': 'false',
-    title: `${t('対称')}：${MIRROR_NAME[m]()}。${MIRROR_TIP[m]()}${m === 'off' ? '' : ' (Y)'}`, onclick: () => session.setMirror(m) }, MIRROR_NAME[m]()) as HTMLButtonElement);
+  // 上の行が、軸の入力欄が出ても 1 行に収まるよう、選択欄にする（Y キーでも切り替わる）
+  const select = h('select', { class: 'paint-mirror-select', 'aria-label': t('対称の向き'), dataset: { mirrorSelect: '' },
+    onchange: () => session.setMirror(select.value as MirrorMode) },
+  MIRROR_MODES.map((m) => h('option', { value: m, title: MIRROR_TIP[m]() }, MIRROR_NAME[m]()))) as HTMLSelectElement;
   const axisInput = (label: string, key: 'x2' | 'y2') => {
     const input = h('input', { type: 'number', class: 'paint-num paint-axis', step: 0.5, min: 0.5, 'aria-label': label, title: `${label}（0.5 ${t('刻み')}）` }) as HTMLInputElement;
     input.addEventListener('input', () => {
@@ -268,11 +273,12 @@ export function buildMirrorControl(session: PaintSession): Panel {
   const reset = h('button', { type: 'button', class: 'small paint-axis-reset', title: t('軸を中央に戻します'), onclick: () => session.resetMirrorAxis() }, t('中央')) as HTMLButtonElement;
   const axisBox = h('span', { class: 'paint-axis', hidden: true }, h('span', { class: 'muted small' }, t('軸')), xLabel, yLabel, reset);
   return {
-    el: h('div', { class: 'paint-mirror', role: 'group', 'aria-label': t('対称（ミラー）') },
-      h('span', { class: 'paint-size-label' }, t('対称')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('対称の向き') }, buttons), axisBox),
+    el: h('div', { class: 'paint-mirror', role: 'group', 'aria-label': t('対称（ミラー）'), title: t('対称：なし・左右・上下・両方（Y キーでも切り替わります）') },
+      h('span', { class: 'paint-size-label' }, t('対称')), select, axisBox),
     sync() {
       const m = session.mirror;
-      for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset['mirror'] === m));
+      select.value = m;
+      select.title = `${t('対称')}：${MIRROR_NAME[m]()}。${MIRROR_TIP[m]()}`;
       axisBox.hidden = m === 'off';
       xLabel.hidden = m === 'v';
       yLabel.hidden = m === 'h';

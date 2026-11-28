@@ -1643,9 +1643,9 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
   await drawNew(page, 32);
   const S = 32;
   await setPrimary(page, '#ff0000');
-  check('対称の切り替え（なし・左右・上下・両方）が出て、既定はなし', (await page.locator('.paint-mirror-btn').count()) === 4 && (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'off');
+  check('対称の切り替え（なし・左右・上下・両方）が出て、既定はなし', (await page.locator('.paint-mirror-select option').count()) === 4 && (await page.locator('.paint-mirror-select').inputValue()) === 'off');
   await page.keyboard.press('p');
-  await page.locator('[data-mirror=h]').click();
+  await page.locator('.paint-mirror-select').selectOption('h');
   await page.locator('.paint-stage').focus();
   await drag(page, S, [[3, 5], [8, 5]]);
   await away(page);
@@ -1678,7 +1678,7 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
   check('1 回のストロークは 1 つの履歴（元に戻すと両側とも消える）', !isRed(await seen(page, S, 3, 5)) && !isRed(await seen(page, S, 28, 5)));
 
   // 上下
-  await page.locator('[data-mirror=v]').click();
+  await page.locator('.paint-mirror-select').selectOption('v');
   await page.locator('.paint-stage').focus();
   await drag(page, S, [[4, 3], [4, 9]]);
   await away(page);
@@ -1686,7 +1686,7 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
   await page.keyboard.press('Control+z');
 
   // 4 方向：ブラシ（不透明度 50）で軸をまたぐ。軸の上が濃くならない
-  await page.locator('[data-mirror=both]').click();
+  await page.locator('.paint-mirror-select').selectOption('both');
   await page.locator('.paint-stage').focus();
   await page.keyboard.press('r');
   await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
@@ -1699,14 +1699,14 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
   await page.keyboard.press('Control+z');
 
   // 塗りつぶし：壁（中央の 2 列）で左右に分かれた空の絵。左を塗ると、右も塗られる
-  await page.locator('[data-mirror=off]').click();
+  await page.locator('.paint-mirror-select').selectOption('off');
   await page.locator('.paint-stage').focus();
   await page.keyboard.press('r');
   await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
   await setPrimary(page, '#000000');
   await drag(page, S, [[15, 0], [16, 31]]);
   await setPrimary(page, '#ff0000');
-  await page.locator('[data-mirror=h]').click();
+  await page.locator('.paint-mirror-select').selectOption('h');
   await page.locator('.paint-stage').focus();
   await page.keyboard.press('g');
   await click(page, S, 5, 5);
@@ -1718,14 +1718,14 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
   // キーボード：Y で切り替え、読み上げ。切り替えても、カーソルは消えない
   await page.keyboard.press('ArrowRight');
   const cur0 = await page.locator('.paint-stage').getAttribute('data-cursor');
-  await page.locator('[data-mirror=off]').click();
+  await page.locator('.paint-mirror-select').selectOption('off');
   await page.locator('.paint-stage').focus();
   await page.keyboard.press('y');
-  check('Y で、なし → 左右 になる', (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'h');
+  check('Y で、なし → 左右 になる', (await page.locator('.paint-mirror-select').inputValue()) === 'h');
   await page.keyboard.press('y');
   await page.keyboard.press('y');
   await page.keyboard.press('y');
-  check('Y を 4 回で、なしに戻る', (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'off');
+  check('Y を 4 回で、なしに戻る', (await page.locator('.paint-mirror-select').inputValue()) === 'off');
   check('対称の切り替えで、キーボードのカーソルは変わらない（出ているなら、そのまま）', (await page.locator('.paint-stage').getAttribute('data-cursor')) === cur0 || cur0 === '', `${cur0} → ${await page.locator('.paint-stage').getAttribute('data-cursor')}`);
 
   // キーボードのカーソルで描いても対称（左右）
@@ -1767,9 +1767,18 @@ console.log('== 26. 左右対称・上下対称（ミラー）');
     const p = await newPage(o);
     await openIconEditor(p);
     await drawNew(p, 32);
-    await p.locator('[data-mirror=both]').click();
+    const stageTop = () => p.evaluate(() => Math.round(document.querySelector('.paint-stage').getBoundingClientRect().top * 100) / 100);
+    const top0 = await stageTop();
+    await p.locator('.paint-mirror-select').selectOption('both');
     await p.keyboard.press('p');
     await p.locator('.paint-stage').focus();
+    const tops = [top0, await stageTop()];
+    for (const k of ['b', 'e', 'l', 'g']) {
+      await p.keyboard.press(k);
+      tops.push(await stageTop());
+    }
+    await p.keyboard.press('p');
+    check(`対称・手ぶれ補正を出し入れしても、ツールを替えても、キャンバスが動かない（${o.dark ? 'ダーク 768' : 'English 700'}）`, new Set(tops).size === 1, tops.join(' '));
     await drag(p, 32, [[3, 4], [9, 4]]);
     await away(p);
     const m = await p.evaluate(() => {
@@ -1792,11 +1801,11 @@ console.log('== 27. 手ぶれ補正');
   const S = 32;
   await setPrimary(page, '#ff0000');
   await page.keyboard.press('p');
-  check('手ぶれ補正の切り替え（なし・弱・中・強）が出て、既定はなし', (await page.locator('.paint-stab-btn').count()) === 4 && (await page.locator('.paint-stab-btn[aria-pressed=true]').getAttribute('data-stabilizer')) === '0');
+  check('手ぶれ補正の切り替え（なし・弱・中・強）が出て、既定はなし', (await page.locator('.paint-stab option').count()) === 4 && (await page.locator('.paint-stab').inputValue()) === '0');
   // 同じ揺れ（±0.9 画素のジグザグ）を、なし（y＝8）と強（y＝20）で描く
   const zig = (y) => Array.from({ length: 26 }, (_, i) => [3 + i * 0.9, y + (i % 2 === 0 ? -0.9 : 0.9)]);
   await dragF(page, S, zig(8.5));
-  await page.locator('.paint-stab-btn[data-stabilizer="3"]').click();
+  await page.locator('.paint-stab').selectOption('3');
   await page.locator('.paint-stage').focus();
   await dragF(page, S, zig(20.5));
   await away(page);
@@ -1805,7 +1814,7 @@ console.log('== 27. 手ぶれ補正');
   const strong = await rowsUsed(20);
   check('強では、同じ揺れでも、なしより途中の線が細い（使う行が少ない）', off >= 3 && strong < off && strong <= 2, `なし ${off} 行／強 ${strong} 行`);
   // 終点：ドラッグを終えた位置の画素まで線が届く
-  await page.locator('.paint-stab-btn[data-stabilizer="2"]').click();
+  await page.locator('.paint-stab').selectOption('2');
   await page.locator('.paint-stage').focus();
   await page.keyboard.press('Control+z');
   await dragF(page, S, [[3, 28], [10, 28], [14, 28], [20.5, 28.5]]);
@@ -1815,7 +1824,7 @@ console.log('== 27. 手ぶれ補正');
   // 設定の切り替えは履歴を作らない・カーソルを消さない
   await page.keyboard.press('ArrowRight');
   const cur = await page.locator('.paint-stage').getAttribute('data-cursor');
-  await page.locator('.paint-stab-btn[data-stabilizer="1"]').click();
+  await page.locator('.paint-stab').selectOption('1');
   check('手ぶれ補正の切り替えで、キーボードのカーソルは消えない', (await page.locator('.paint-stage').getAttribute('data-cursor')) === cur && cur !== '');
   await page.locator('.paint-stage').focus();
   await page.screenshot({ path: `${SHOTS}/54-stabilizer.png` });

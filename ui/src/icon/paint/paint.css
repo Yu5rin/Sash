@@ -104,8 +104,8 @@
 .paint-size-label { font-size: var(--fs-xs); color: var(--text-subtle); }
 .paint-presets { display: flex; flex-wrap: wrap; gap: 2px; }
 .paint-preset { min-width: 26px; height: var(--ctl-h); padding: 0 var(--sp-1); font-size: var(--fs-sm); }
-.paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-stab-btn[aria-pressed="true"], .paint-mirror-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
-.paint-preset:focus-visible, .paint-smooth-btn:focus-visible, .paint-stab-btn:focus-visible, .paint-mirror-btn:focus-visible, .paint-lock:focus-visible, .paint-step:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.paint-preset:focus-visible, .paint-smooth-btn:focus-visible, .paint-lock:focus-visible, .paint-step:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .paint-size-fine { display: flex; align-items: center; gap: 2px; }
 .paint-size-fine input[type="range"] { width: 56px; }
 .paint-top .paint-settings input[type="range"] { width: 80px; }
@@ -115,13 +115,12 @@
 .paint-smooth { display: flex; align-items: center; gap: var(--sp-2); }
 .paint-smooth .segmented button { min-width: 36px; border-radius: 0; }
 .paint-mirror { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
-.paint-mirror .segmented button { min-width: 36px; border-radius: 0; }
 .paint-axis { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .paint-axis-field { display: inline-flex; align-items: center; gap: 2px; }
 .paint-axis-field input { width: 56px; }
 .paint-lock { white-space: nowrap; }
 @media (forced-colors: active) {
-  .paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-stab-btn[aria-pressed="true"], .paint-mirror-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 /* ツールを替えても、上の帯の高さが変わらないようにする（キャンバスが上下に動かないため）。設定の行は、いつも 2 段目に置く */
