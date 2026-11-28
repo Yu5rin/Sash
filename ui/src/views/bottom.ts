@@ -2,6 +2,7 @@
 
 import '../styles-views.css';
 import { app } from '../app';
+import { editImageById } from '../icon/editIcon';
 import { copyText } from '../clipboard';
 import type { Severity } from '../lint';
 import { revealLine } from './xmlEditor';
@@ -276,13 +277,27 @@ function renderBottom(tabsHost: HTMLElement, body: HTMLElement, toast: (msg: str
               : null,
             images.map((img) => {
               const users = uses.get(img.id) ?? [];
+              const editNow = (e: Event) => {
+                e.stopPropagation();
+                // 選んでいる要素がこの画像を使っているなら、別の名前で保存したときにその要素だけ付け替える
+                const sel = store.selection;
+                const target = sel && elementAt(store.doc, sel)?.getAttribute('image') === img.id ? sel : null;
+                editImageById(img.id, target);
+              };
               return h(
                 'li',
                 { class: 'image-row', onclick: () => users[0] && store.select(pathOf(users[0]), 'other') },
-                h('img', { src: img.dataUrl, width: 32, height: 32, alt: '' }),
+                h('img', { src: img.dataUrl, width: 32, height: 32, alt: '', title: t('押すと、このアイコンを描いて編集します'), onclick: editNow }),
                 h('code', null, img.id),
                 h('span', { class: 'where' }, users.length ? users.map((u) => u.getAttribute('id') ?? u.localName).join(', ') : t('未使用')),
                 img.isNew ? h('span', { class: 'tag' }, t('未保存')) : null,
+                h('button', {
+                  type: 'button',
+                  class: 'small',
+                  dataset: { act: 'paint-edit' },
+                  title: t('今の絵を、ペイント画面で直接描き直します。保存すると同じ画像を上書きします（使っている要素が複数なら確認します）'),
+                  onclick: editNow,
+                }, t('描いて編集…')),
                 img.edit
                   ? h('button', {
                       type: 'button',

@@ -36,7 +36,7 @@ export interface PaintDialogOptions {
   /** 画像の名前（見出しに出す）。 */
   name: string;
   /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
-  onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void;
+  onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void | boolean | Promise<void | boolean>;
   /** 閉じたとき（完了でも取り消しでも）。 */
   onClose: () => void;
 }
@@ -856,7 +856,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       else return;
     }
     // 浮いた選択も重ねた、見たままの絵を返す
-    o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
+    // onDone が false を返したら（確認で「戻る」・断られた）、描いた絵を残して画面を開いたままにする
+    const accepted = await o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
+    if (accepted === false) return;
     modal.close();
   }
 

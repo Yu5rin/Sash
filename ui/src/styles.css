@@ -1021,3 +1021,6 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .history-row.undone .history-label { text-decoration: line-through; text-decoration-color: var(--border-strong); }
 .history-num { min-width: 2.5em; color: var(--text-subtle); font-variant-numeric: tabular-nums; text-align: right; }
 .history-row .badge-soft { margin-left: auto; }
+.insp-thumb-btn { padding: 0; min-width: 0; min-height: 0; border: none; background: none; line-height: 0; cursor: pointer; border-radius: var(--radius-xs); }
+.insp-thumb-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.insp-thumb-btn:hover .insp-thumb { border-color: var(--border-strong); }
