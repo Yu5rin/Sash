@@ -500,8 +500,9 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
         var favorites = settings.Load().IconFavorites.ToHashSet(StringComparer.Ordinal);
         var icons = new List<object>();
         // 前の版があるか（［前の版に戻す］の出し分け）は、共有フォルダでアイコンごとに問い合わせず、1 回の列挙で調べる
-        var previous = lib.PreviousIds();
-        foreach (var i in lib.List())
+        var all = lib.List();
+        var previous = lib.PreviousIds(all);
+        foreach (var i in all)
         {
             byte[] png;
             try
@@ -532,27 +533,25 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
 
     private object? LibraryGet(IdRequest req)
     {
-        var lib = Library();
-        var icon = lib.Get(req.Id);
-        if (icon is null)
+        // 中身と revision は、同じ 1 回の読み取りから作る（別々に読むと、間にほかの人が上書きしたとき、古い中身に新しい revision が付く）
+        var d = Library().ReadDetail(req.Id);
+        if (d is null)
         {
             return null;
         }
 
-        var source = lib.ReadSource(icon.Id);
         return new
         {
-            id = icon.Id,
-            name = icon.Name,
-            tags = icon.Tags,
-            png = Convert.ToBase64String(lib.ReadPng(icon.Id)),
-            source = source is null ? null : Convert.ToBase64String(source),
-            sourceName = icon.SourceName,
-            sourceContentType = icon.SourceContentType,
-            options = icon.Options,
-            // 開いたときの中身の指紋。上書きのとき、そのあとに変えられていないかを見るために送り返す
-            revision = lib.Revision(icon.Id),
-            hasPrevious = lib.HasPrevious(icon.Id),
+            id = d.Icon.Id,
+            name = d.Icon.Name,
+            tags = d.Icon.Tags,
+            png = Convert.ToBase64String(d.Png),
+            source = d.Source is null ? null : Convert.ToBase64String(d.Source),
+            sourceName = d.Icon.SourceName,
+            sourceContentType = d.Icon.SourceContentType,
+            options = d.Icon.Options,
+            revision = d.Revision,
+            hasPrevious = d.HasPrevious,
         };
     }
 

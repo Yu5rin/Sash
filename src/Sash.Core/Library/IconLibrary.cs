@@ -54,6 +54,9 @@ public static class ReplaceReason
     public const string PathTooLong = "pathTooLong";
 }
 
+/// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
+public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious);
+
 /// <summary>保存先の状態（書き込めるか・共有フォルダか）。</summary>
 public sealed record LibraryProbe(string Root, bool Exists, bool Writable, bool Network);
 
@@ -135,6 +138,10 @@ public sealed partial class IconLibrary(string root)
             Options = options,
         };
 
+        // 同じ名前で作り直したアイコンに、消えたアイコンの前の版がくっつかないよう、その id の前の版と錠を消す
+        // （旧版の Delete は本体の 3 ファイルしか消さないので、残っていることがある。残っていても、作った日が違うので、前の版としては使わない）
+        DeletePreviousFiles(id);
+
         // 画像を先に書き、最後に目録（json）を書く。途中で失敗しても一覧には出ない
         File.WriteAllBytes(PngPath(id), png);
         if (source is not null)
@@ -148,6 +155,8 @@ public sealed partial class IconLibrary(string root)
 
     public LibraryIcon Update(string id, string? name, IReadOnlyList<string>? tags)
     {
+        // 新しい版の Replace・RestorePrevious と同じ錠を取る（読んでから書くまでの間に、上書きが入って消えないように）。旧版の Update は錠を取らない
+        using var guard = TakeLockIfPresent(id);
         var icon = Get(id) ?? throw new FileNotFoundException(L($"アイコン {id} が見つかりません。", $"Icon {id} was not found."));
         var next = icon with
         {
@@ -161,16 +170,40 @@ public sealed partial class IconLibrary(string root)
     public void Delete(string id)
     {
         Checked(id);
-        foreach (var p in new[] { MetaPath(id), PngPath(id), SourcePath(id) })
+        using (TakeLockIfPresent(id))
         {
-            if (File.Exists(p))
+            foreach (var p in new[] { MetaPath(id), PngPath(id), SourcePath(id) })
             {
-                File.Delete(p);
+                if (File.Exists(p))
+                {
+                    File.Delete(p);
+                }
             }
+
+            // 上書き前の版も消す（旧版の Delete はここまで消さないが、残っても一覧には出ない）
+            DeletePreviousFiles(id, includeLock: false);
         }
 
-        // 上書き前の版と錠も消す（旧版の Delete はここまで消さないが、残っても一覧には出ない）
-        foreach (var p in new[] { PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), LockPath(id) })
+        // 錠は、使い終えたあとで消す（アイコンがなくなったので、取り合う相手もいない）
+        try
+        {
+            File.Delete(LockPath(id));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 錠が消せなくても、一覧には出ない
+        }
+    }
+
+    private void DeletePreviousFiles(string id, bool includeLock = true)
+    {
+        var paths = new List<string> { PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id) };
+        if (includeLock)
+        {
+            paths.Add(LockPath(id));
+        }
+
+        foreach (var p in paths)
         {
             try
             {
@@ -181,9 +214,21 @@ public sealed partial class IconLibrary(string root)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // 前の版が消せなくても、アイコン本体は消せている
+                // 前の版が消せなくても、アイコン本体の操作は続ける
             }
         }
+    }
+
+    /// <summary>前の版のフォルダがあるときだけ錠を取る（Update・Delete 用。ないなら、上書きが走っていない）。取れなければ、書き込み中として例外。</summary>
+    private FileStream? TakeLockIfPresent(string id)
+    {
+        Checked(id);
+        if (!Directory.Exists(PreviousDir))
+        {
+            return null;
+        }
+
+        return AcquireLock(id) ?? throw new IOException(L($"アイコン {id} は、ほかで書き込み中です。しばらくしてからやり直してください。", $"Icon {id} is being written elsewhere. Try again in a moment."));
     }
 
     // ---- 上書き保存（SPEC §26.1） ----
@@ -202,36 +247,126 @@ public sealed partial class IconLibrary(string root)
 
     private static string Sha(byte[]? b) => Convert.ToHexString(SHA256.HashData(b ?? [])).ToLowerInvariant();
 
-    /// <summary>上書き前の版が残っているか。</summary>
-    public bool HasPrevious(string id) => File.Exists(PrevPath(Checked(id), ".json")) && File.Exists(PrevPath(id, ".png"));
+    /// <summary>
+    /// 上書き前の版が、今のアイコンの前の版として使えるか：3 ファイルがそろい、同じ世代の印（<c>.gen</c>）と一致し、本体と同じアイコンのもの
+    /// （作った日が同じ）であること。書き込みの途中で失敗した版・消したアイコンの前の版・作り直したアイコンの前の版は「なし」になる。
+    /// </summary>
+    public bool HasPrevious(string id)
+    {
+        Checked(id);
+        LibraryIcon? live;
+        try
+        {
+            live = Get(id);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
 
-    /// <summary>上書き前の版がある id の集まり（一覧用。共有フォルダでアイコンごとに問い合わせずに済むよう、1 回の列挙で返す）。</summary>
-    public HashSet<string> PreviousIds()
+        return live is not null && ValidPrevious(id, live.CreatedAt) is not null;
+    }
+
+    /// <summary>
+    /// 前の版が使える id の集まり（一覧用）。共有フォルダでアイコンごとに問い合わせずに済むよう、.previous を 1 回列挙して、世代の印のあるものだけ、
+    /// 印の中の作った日を一覧の icons と照らす（3 ファイルのハッシュ照合は、実際に戻すときに行う）。
+    /// </summary>
+    public HashSet<string> PreviousIds(IEnumerable<LibraryIcon> icons)
     {
         var set = new HashSet<string>(StringComparer.Ordinal);
-        var dir = PreviousDir;
-        if (!Directory.Exists(dir))
+        if (!Directory.Exists(PreviousDir))
         {
             return set;
         }
 
+        HashSet<string> gens;
         try
         {
-            foreach (var f in Directory.EnumerateFiles(dir, "*.json"))
-            {
-                var id = Path.GetFileNameWithoutExtension(f);
-                if (IsValidId(id) && File.Exists(PrevPath(id, ".png")))
-                {
-                    set.Add(id);
-                }
-            }
+            gens = Directory.EnumerateFiles(PreviousDir, "*.gen").Select(f => Path.GetFileNameWithoutExtension(f)).ToHashSet(StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 数えられなければ、前の版はないものとして扱う
+            return set;
+        }
+
+        foreach (var icon in icons)
+        {
+            if (!gens.Contains(icon.Id) || !IsValidId(icon.Id))
+            {
+                continue;
+            }
+
+            try
+            {
+                var gen = ParseGen(File.ReadAllText(GenPath(icon.Id)));
+                if (gen is not null && gen.Value.CreatedAt == CreatedText(icon.CreatedAt) && File.Exists(PrevPath(icon.Id, ".json")) && File.Exists(PrevPath(icon.Id, ".png")))
+                {
+                    set.Add(icon.Id);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 読めなければ、前の版はないものとして扱う
+            }
         }
 
         return set;
+    }
+
+    private string GenPath(string id) => PrevPath(id, ".gen");
+
+    private static string CreatedText(DateTimeOffset createdAt) => createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>世代の印：1 行目＝前の版の 3 ファイルの revision、2 行目＝そのアイコンの作った日。</summary>
+    private static string GenText(Snapshot s, DateTimeOffset createdAt) => $"{RevisionOf(s)}\n{CreatedText(createdAt)}";
+
+    private static (string Revision, string CreatedAt)? ParseGen(string? text)
+    {
+        var lines = (text ?? string.Empty).Split('\n');
+        return lines.Length == 2 && lines[0].Length == 64 && lines[1].Length > 0 ? (lines[0], lines[1].TrimEnd('\r')) : null;
+    }
+
+    /// <summary>使える前の版（なければ null）。3 ファイルのハッシュが世代の印と一致し、作った日が本体のものと同じときだけ。</summary>
+    private Snapshot? ValidPrevious(string id, DateTimeOffset liveCreatedAt)
+    {
+        string? text;
+        try
+        {
+            text = File.Exists(GenPath(id)) ? File.ReadAllText(GenPath(id)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        var gen = ParseGen(text);
+        if (gen is null || gen.Value.CreatedAt != CreatedText(liveCreatedAt))
+        {
+            return null;
+        }
+
+        var prev = Read(PreviousPaths(id));
+        return prev.Json is not null && prev.Png is not null && RevisionOf(prev) == gen.Value.Revision ? prev : null;
+    }
+
+    /// <summary>開いたときの中身と revision を、同じ 1 回の読み取りから作る（中身と revision が別の時点のものにならない）。ないときは null。</summary>
+    public LibraryDetail? ReadDetail(string id)
+    {
+        Checked(id);
+        var snap = Read(LivePaths(id));
+        if (snap.Json is null)
+        {
+            return null;
+        }
+
+        var icon = JsonSerializer.Deserialize<LibraryIcon>(snap.Json, Json);
+        if (icon is null || !IsValidId(icon.Id))
+        {
+            return null;
+        }
+
+        var png = snap.Png ?? throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found."));
+        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), ValidPrevious(id, icon.CreatedAt) is not null);
     }
 
     /// <summary>
@@ -280,15 +415,18 @@ public sealed partial class IconLibrary(string root)
             };
             var after = new Snapshot(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(next, Json)), png, source);
 
-            // 前の版を残す（失敗したら、ここで止まって元は変わらない）
-            Write(PreviousPaths(id), current);
+            // 前の版を残す。書く前の前の版を取っておき、前の版の書き込みか本体の書き込みが失敗したら、本体も前の版も元に戻す
+            // （「Ok でなければ何も書き換えていない」）。前の版は、世代の印を最後に書くので、途中で失敗した組は「前の版なし」になる
+            var oldPrevious = ReadPrevious(id);
             try
             {
+                WritePrevious(id, new PreviousState(current, GenText(current, icon.CreatedAt)));
                 Write(LivePaths(id), after);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 TryRollback(id, current);
+                TryRestorePrevious(id, oldPrevious);
                 throw;
             }
 
@@ -315,21 +453,29 @@ public sealed partial class IconLibrary(string root)
                 return Fail(ReplaceReason.Conflict);
             }
 
-            var previous = Read(PreviousPaths(id));
-            if (previous.Json is null || previous.Png is null)
-            {
-                return Fail(ReplaceReason.NotFound);
-            }
-
+            LibraryIcon? liveIcon;
             try
             {
-                using var _ = JsonDocument.Parse(previous.Json);
+                liveIcon = JsonSerializer.Deserialize<LibraryIcon>(current.Json ?? [], Json);
             }
             catch (JsonException)
+            {
+                liveIcon = null;
+            }
+
+            if (liveIcon is null)
             {
                 return Fail(ReplaceReason.Broken);
             }
 
+            // 前の版は、3 ファイルが同じ世代で、本体と同じアイコンのものだけ使う（食い違った組・消したアイコンの前の版を、本体に入れない）
+            var previous = ValidPrevious(id, liveIcon.CreatedAt);
+            if (previous is null)
+            {
+                return Fail(ReplaceReason.NotFound);
+            }
+
+            var oldPrevious = ReadPrevious(id);
             try
             {
                 Write(LivePaths(id), previous);
@@ -337,17 +483,18 @@ public sealed partial class IconLibrary(string root)
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 TryRollback(id, current);
+                TryRestorePrevious(id, oldPrevious);
                 throw;
             }
 
-            // 戻す前の版を前の版として残す（もう一度戻せる）。失敗しても、戻すこと自体は済んでいる
+            // 戻す前の版を前の版として残す（もう一度戻せる）。失敗しても、戻すこと自体は済んでいる（前の版は、元のままに戻す）
             try
             {
-                Write(PreviousPaths(id), current);
+                WritePrevious(id, new PreviousState(current, GenText(current, liveIcon.CreatedAt)));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // 前の版が入れ替わらなかっただけ
+                TryRestorePrevious(id, oldPrevious);
             }
 
             return new ReplaceResult(true, RevisionOf(previous), null);
@@ -438,8 +585,56 @@ public sealed partial class IconLibrary(string root)
         }
 
         var temp = path + ".tmp";
-        File.WriteAllBytes(temp, bytes);
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 書きかけの一時ファイルを残さない（ディレクトリが置かれているなど、消せなければそのまま）
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (Exception inner) when (inner is IOException or UnauthorizedAccessException)
+            {
+                // 元の例外のほうを投げる
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>前の版の 3 ファイルと世代の印。</summary>
+    private sealed record PreviousState(Snapshot Files, string? Gen);
+
+    private PreviousState ReadPrevious(string id) => new(Read(PreviousPaths(id)), ReadOrNull(GenPath(id)) is { } g ? System.Text.Encoding.UTF8.GetString(g) : null);
+
+    /// <summary>
+    /// 前の版を書く。まず世代の印を消し（途中で失敗した組は「前の版なし」になる）、3 ファイルを書いてから、印を最後に書く。
+    /// </summary>
+    private void WritePrevious(string id, PreviousState s)
+    {
+        WriteOne(GenPath(id), null);
+        Write(PreviousPaths(id), s.Files);
+        WriteOne(GenPath(id), s.Gen is null ? null : System.Text.Encoding.UTF8.GetBytes(s.Gen));
+    }
+
+    /// <summary>失敗した書き込みの前の、前の版へ戻す（戻せなければ、印がないので「前の版なし」になる）。</summary>
+    private void TryRestorePrevious(string id, PreviousState old)
+    {
+        try
+        {
+            WritePrevious(id, old);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 戻せなかったら、前の版はなし（食い違った組を使わない）
+        }
     }
 
     /// <summary>失敗した書き込みを、直前の版へ戻す（戻せなくても、元の例外のほうを優先して投げるので握りつぶす）。</summary>
@@ -463,11 +658,16 @@ public sealed partial class IconLibrary(string root)
     /// </summary>
     public LibraryProbe Probe()
     {
+        // ないルートは作らない（作るのは Add だけ。消えた共有フォルダの場所を、確かめるだけで作り直さない）。ないなら書けない扱い
         var exists = Directory.Exists(Root);
         var writable = false;
         try
         {
-            Directory.CreateDirectory(Root);
+            if (!exists)
+            {
+                return new LibraryProbe(Root, false, false, IsNetworkPath(Root));
+            }
+
             var probe = Path.Combine(Root, $".probe-{Guid.NewGuid():N}.tmp");
             File.WriteAllBytes(probe, [0]);
             File.Delete(probe);
