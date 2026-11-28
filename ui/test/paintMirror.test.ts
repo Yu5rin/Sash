@@ -339,6 +339,43 @@ describe('セッション：設定としての扱い', () => {
     s.resizeCanvas(32, 'nearest');
     expect(s.mirrorAxis).toEqual(centerAxis(32));
   });
+  it('キャンバスの大きさの変更を元に戻しても、やり直しても、軸は、そのときの大きさの中央になる', () => {
+    const s = fresh(16, 'h');
+    s.resizeCanvas(32, 'nearest');
+    expect(s.mirrorAxis).toEqual(centerAxis(32));
+    s.undo();
+    expect(s.doc.size).toBe(16);
+    expect(s.mirrorAxis).toEqual(centerAxis(16));
+    s.redo();
+    expect(s.doc.size).toBe(32);
+    expect(s.mirrorAxis).toEqual(centerAxis(32));
+    s.undo();
+    // 戻した大きさで、左右対称が、その大きさの反対側に写る
+    s.setTool('pencil');
+    drag(s, [[0, 0]]);
+    expect(getPixel(s.doc.pixels, 15, 0).a).toBe(255);
+  });
+  it('64 から 16 への変更を元に戻すと、軸は 64 の中央。動かしてあった軸も、大きさが変われば中央に戻る', () => {
+    const s = fresh(64, 'both');
+    s.setMirrorAxis({ x2: 50, y2: 20 });
+    s.resizeCanvas(16, 'nearest');
+    expect(s.mirrorAxis).toEqual(centerAxis(16));
+    s.setMirrorAxis({ x2: 9 });
+    s.undo();
+    expect(s.doc.size).toBe(64);
+    expect(s.mirrorAxis).toEqual(centerAxis(64));
+    s.redo();
+    expect(s.mirrorAxis).toEqual(centerAxis(16));
+  });
+  it('大きさが同じ元に戻す・やり直しでは、動かした軸はそのまま', () => {
+    const s = fresh(16, 'h');
+    s.setTool('pencil');
+    drag(s, [[1, 1]]);
+    s.setMirrorAxis({ x2: 10 });
+    s.undo();
+    s.redo();
+    expect(s.mirrorAxis.x2).toBe(10);
+  });
   it('キーボードのカーソルで描いても、対称が効く', () => {
     const s = fresh(16, 'h');
     s.setTool('pencil');

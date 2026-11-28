@@ -112,6 +112,8 @@ export class PaintSession {
   /** 対称の向き（なし／左右／上下／両方）と軸の位置。設定だけで、履歴にも、キーボードのカーソルにも触らない（SPEC §26.2）。 */
   mirror: MirrorMode = 'off';
   mirrorAxis: MirrorAxis;
+  /** 軸を決めたときのキャンバスの大きさ（元に戻す・やり直しで大きさが変わったことに気づくため）。 */
+  private axisFor: number;
   /** アプリの中のクリップボード。 */
   clipboard: Pixels | null = null;
   /** この画面の中でコピーしたばかりか（OS のクリップボードの画像より先に使う）。 */
@@ -154,6 +156,7 @@ export class PaintSession {
   constructor(size: CanvasSize, pixels?: Pixels, opts: SessionOptions = {}) {
     this.doc = createDoc(size, pixels);
     this.mirrorAxis = centerAxis(size);
+    this.axisFor = size;
     this.initial = clonePixels(this.doc.pixels);
     this.now = opts.now ?? (() => Date.now());
   }
@@ -213,9 +216,22 @@ export class PaintSession {
       return false;
     }
     restoreDoc(this.doc, e.before);
+    this.syncSize();
     this.onAnnounce(t('元に戻しました：{label}', { label: e.label }));
     this.onChange();
     return true;
+  }
+
+  /**
+   * 元に戻す・やり直しでキャンバスの大きさが変わったら、対称の軸（と、大きさに依存する設定）を新しい大きさに合わせる。
+   * 動かしてあった軸は、大きさが変わったら中央に戻す（resizeCanvas と同じ）。大きさが同じなら、軸には触らない。
+   */
+  private syncSize(): void {
+    if (this.axisFor === this.doc.size) return;
+    this.mirrorAxis = centerAxis(this.doc.size);
+    this.axisFor = this.doc.size;
+    this.setSettings({});
+    this.lastCursor = null;
   }
 
   redo(): boolean {
@@ -229,6 +245,7 @@ export class PaintSession {
       return false;
     }
     restoreDoc(this.doc, e.after);
+    this.syncSize();
     this.onAnnounce(t('やり直しました：{label}', { label: e.label }));
     this.onChange();
     return true;
@@ -711,6 +728,7 @@ export class PaintSession {
       this.lastCursor = null;
       // 対称の軸も、新しい大きさの中央へ
       this.mirrorAxis = centerAxis(size);
+      this.axisFor = size;
     });
   }
 

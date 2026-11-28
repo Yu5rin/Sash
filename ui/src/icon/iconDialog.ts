@@ -973,6 +973,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       }
       revision = fresh.revision;
     }
+    // 3 回とも、上書きの直前にまた変えられた：何も書かずに、知らせる
+    notify({ kind: 'warning', message: tr('ほかで何度も変更されたため、「{name}」を上書きできませんでした。ライブラリのアイコンは変えていません', { name: link.name }) });
   }
 
   // ---- 起動時の読み込み ----

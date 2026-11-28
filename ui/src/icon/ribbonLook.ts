@@ -118,13 +118,25 @@ export function openRibbonLook(o: RibbonLookOptions): ModalHandle {
   let scaleChoice: RibbonScale | 'all' = 100;
   const label = o.label?.trim() || t('ボタン');
 
-  const themeButtons = THEMES.map((th) => h('button', { type: 'button', class: 'rl-theme-btn', dataset: { theme: th.id }, 'aria-pressed': 'false', onclick: () => { themeId = th.id; update(); } },
+  const themeButtons = THEMES.map((th) => h('button', { type: 'button', role: 'radio', class: 'rl-theme-btn', dataset: { theme: th.id }, 'aria-checked': 'false', onclick: () => { themeId = th.id; update(); } },
     themeName(th.id), themeSinks(stats, th) ? h('span', { class: 'sink-mark', title: t('背景に沈む'), 'aria-label': t('背景に沈む') }, ' !') : null) as HTMLButtonElement);
-  const scaleButtons = ([...SCALES, 'all'] as const).map((s) => h('button', { type: 'button', class: 'rl-scale-btn', dataset: { scale: String(s) }, 'aria-pressed': 'false', onclick: () => { scaleChoice = s; update(); } },
+  const scaleButtons = ([...SCALES, 'all'] as const).map((s) => h('button', { type: 'button', role: 'radio', class: 'rl-scale-btn', dataset: { scale: String(s) }, 'aria-checked': 'false', onclick: () => { scaleChoice = s; update(); } },
     s === 'all' ? t('並べる') : `${s}%`) as HTMLButtonElement);
   const controls = h('div', { class: 'rl-controls' },
     h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('リボンのテーマ') }, themeButtons),
     h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('拡大率') }, scaleButtons));
+  /** ラジオの矢印キー：← ↑ で前、→ ↓ で次（端では回る）。移ると、そのボタンを選んで、フォーカスも移す。 */
+  const arrows = (buttons: HTMLButtonElement[]) => (e: KeyboardEvent) => {
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (d === 0 || i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const next = buttons[(i + d + buttons.length) % buttons.length]!;
+    next.click();
+    next.focus();
+  };
+  for (const [grp, btns] of [[controls.children[0]!, themeButtons], [controls.children[1]!, scaleButtons]] as const) grp.addEventListener('keydown', arrows(btns as HTMLButtonElement[]) as EventListener);
   const sinkNote = h('p', { class: 'rl-sink', role: 'status', hidden: true });
   const stage = h('div', { class: 'rl-stack' });
   const dprNote = h('p', { class: 'muted small rl-note' });
@@ -186,8 +198,17 @@ export function openRibbonLook(o: RibbonLookOptions): ModalHandle {
   function update(): void {
     const dpr = window.devicePixelRatio || 1;
     const th = THEMES.find((x) => x.id === themeId)!;
-    for (const b of themeButtons) b.setAttribute('aria-pressed', String(b.dataset['theme'] === themeId));
-    for (const b of scaleButtons) b.setAttribute('aria-pressed', String(b.dataset['scale'] === String(scaleChoice)));
+    // ラジオとして：選ばれたものだけ Tab で止まり、矢印キーで移る
+    for (const b of themeButtons) {
+      const on = b.dataset['theme'] === themeId;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    for (const b of scaleButtons) {
+      const on = b.dataset['scale'] === String(scaleChoice);
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
     const scales = scaleChoice === 'all' ? SCALES : [scaleChoice];
     stage.replaceChildren(...scales.map((s) => h('div', null, scaleChoice === 'all' ? h('p', { class: 'rl-scale-label' }, `${s}%`) : null, mock(th, s, dpr))));
     const sinks = themeSinks(stats, th);

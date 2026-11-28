@@ -52,4 +52,7 @@ export const en: Readonly<Record<string, string>> = {
   'リボンで確かめる…': 'Check on ribbon…',
   'リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます': 'Shows how the icon looks on an Excel-like ribbon at actual size (16 / 32 pixels) and at 125% / 150% scaling.',
   'リボンでの見え方を開けませんでした：{message}': 'Could not open the ribbon preview: {message}',
+  'ほかで何度も変更されたため、「{name}」を上書きできませんでした。ライブラリのアイコンは変えていません': '"{name}" could not be overwritten because it was changed elsewhere again and again. The library icon was not changed.',
+  '一覧を開いたあとに変更されています': 'Changed since this list was opened',
+  '「{name}」は、この一覧を開いたあとに、ほかで変更されました。それでも前の版に戻すと、今の版が前の版になります。': '"{name}" was changed elsewhere after this list was opened. If you restore the previous version anyway, the current version becomes the previous one.',
 };

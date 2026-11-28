@@ -113,6 +113,14 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
         toast?.(tr('アイコン「{name}」が見つかりません', { name: icon.name }), 'error');
         return;
       }
+      // 一覧を開いたあとに、ほかの人が変えていたら、知らせて確かめる（一覧の画像・名前・タグと、今のものを比べる。revision は、今のものを使う）
+      if (now.png !== icon.png || now.name !== icon.name || now.tags.join('\n') !== icon.tags.join('\n')) {
+        const again = await ask(tr('一覧を開いたあとに変更されています'), tr('「{name}」は、この一覧を開いたあとに、ほかで変更されました。それでも前の版に戻すと、今の版が前の版になります。', { name: icon.name }), [
+          { value: 'ok', label: tr('前の版に戻す'), primary: true },
+          { value: 'cancel', label: tr('キャンセル') },
+        ]);
+        if (again !== 'ok') return;
+      }
       const res = await invoke('library.restorePrevious', { id: icon.id, revision: now.revision });
       if (!res.ok) {
         toast?.(res.reason === 'conflict' ? tr('ほかで先に変更されたため、戻せませんでした。一覧を開き直してください') : tr('前の版に戻せませんでした（書き込めない、または前の版がありません）'), 'error');

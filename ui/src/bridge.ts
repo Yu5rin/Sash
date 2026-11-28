@@ -542,7 +542,8 @@ const mockLibrary = new Map<string, MockLibraryEntry>();
 const mockRevision = (e: MockLibraryEntry) => `r${e.rev}`;
 const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null });
 // 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
-if (typeof window !== 'undefined' && !window.chrome?.webview) {
+// 開発時（vite dev）だけ。製品のビルドからは外れる
+if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webview) {
   (window as unknown as { __sashMockLibrary: unknown }).__sashMockLibrary = {
     touch: (id: string) => {
       const e = mockLibrary.get(id);

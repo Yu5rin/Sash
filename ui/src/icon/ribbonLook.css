@@ -1,7 +1,7 @@
 /* リボンでの見え方（SPEC §26.4）。色は TS の表（ribbonLook.ts の THEMES）がカスタムプロパティで渡す。 */
 .rl-controls { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: center; margin: 0 0 var(--sp-3); }
 .rl-controls .segmented button { min-width: 64px; }
-.rl-controls .segmented button[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.rl-controls .segmented button[aria-checked="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
 .rl-controls .segmented button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .rl-controls .sink-mark { color: var(--warning); margin-left: 2px; }
 .rl-sink { margin: 0 0 var(--sp-2); color: var(--warning); font-size: var(--fs-sm); }
@@ -25,5 +25,5 @@
 .rl-sample { color: var(--rl-text); }
 .rl-note { margin: var(--sp-3) 0 0; }
 @media (forced-colors: active) {
-  .rl-controls .segmented button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .rl-controls .segmented button[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
