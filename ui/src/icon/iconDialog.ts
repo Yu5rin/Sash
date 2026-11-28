@@ -197,6 +197,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   const sourceView = h('canvas', { class: 'icon-source', title: tr('ドラッグで正方形に切り抜き、クリックで透過する色を選びます') });
   const sourceHint = h('div', { class: 'muted small' });
   const paintButton = h('button', { type: 'button', class: 'icon-paint-edit', hidden: true, title: tr('今の見た目を下絵にして、鉛筆や塗りつぶしで直します'), onclick: () => void editInPaint().catch(reportError) }, tr('描いて編集…'));
+  const ribbonButton = h('button', { type: 'button', class: 'icon-ribbon-look', hidden: true, title: tr('リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます'), onclick: () => void openRibbonLook() }, tr('リボンで確かめる…'));
   const icoList = h('div', { class: 'segmented wrap ico-sizes' });
   const exeList = h('div', { class: 'exe-icons' });
   const previews = h('div', { class: 'icon-previews' });
@@ -411,7 +412,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   );
 
   // 左の列は、結果（プレビュー）を一番上に置く。設定を変える右の列から目が離れないように
-  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right' }, controls));
+  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right' }, controls));
   const title = target ? tr('アイコンを作る：{name}', { name: el!.getAttribute('id') ?? el!.localName }) : tr('アイコンを作る');
   const modal = openModal(title, content, {
     wide: true,
@@ -649,12 +650,24 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     render();
   }
 
+  /** リボンでの見え方（動的 import の塊）。加工のあとの出力（余白・角丸・バッジ込み）で見せる。 */
+  async function openRibbonLook(): Promise<void> {
+    if (!source) return;
+    try {
+      const m = await import('./ribbonLook');
+      m.openRibbonLook({ name, label: el?.getAttribute('label') ?? undefined, canvas: output, processed: true });
+    } catch (e) {
+      notify({ kind: 'error', message: tr('リボンでの見え方を開けませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) });
+    }
+  }
+
   async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined): Promise<void> {
     if (paintOpen) return;
     paintOpen = true;
     try {
       const { openPaintDialog } = await import('./paint/paintDialog');
       openPaintDialog({
+        controlLabel: el?.getAttribute('label') ?? undefined,
         canvas,
         pixels,
         outputSize: opts.size,
@@ -853,6 +866,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     cropReset.hidden = !opts.crop;
     sourceHint.textContent = source.paint ? tr('描いた絵（{canvas} × {canvas}）', { canvas: source.paint.canvas }) : tr('{name}（{width} × {height}）', { name: source.name, width: source.width, height: source.height });
     paintButton.hidden = false;
+    ribbonButton.hidden = false;
 
     process(source, opts, output);
     const url = output.toDataURL('image/png');

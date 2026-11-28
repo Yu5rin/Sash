@@ -879,6 +879,8 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .icon-sources button { width: 100%; min-height: var(--ctl-h-lg); padding: 0 var(--sp-2); }
 .icon-paint-edit { align-self: stretch; }
 .icon-paint-edit[hidden] { display: none; }
+.icon-ribbon-look { align-self: stretch; }
+.icon-ribbon-look[hidden] { display: none; }
 .icon-options { gap: 4px; }
 .icon-opt-section { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
 .library-mode { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-1) var(--sp-4); }

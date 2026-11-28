@@ -1,0 +1,29 @@
+/* リボンでの見え方（SPEC §26.4）。色は TS の表（ribbonLook.ts の THEMES）がカスタムプロパティで渡す。 */
+.rl-controls { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: center; margin: 0 0 var(--sp-3); }
+.rl-controls .segmented button { min-width: 64px; }
+.rl-controls .segmented button[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.rl-controls .segmented button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.rl-controls .sink-mark { color: var(--warning); margin-left: 2px; }
+.rl-sink { margin: 0 0 var(--sp-2); color: var(--warning); font-size: var(--fs-sm); }
+.rl-stack { display: flex; flex-direction: column; gap: var(--sp-3); }
+.rl-scale-label { margin: 0 0 var(--sp-1); font-size: var(--fs-xs); color: var(--text-subtle); }
+.rl-ribbon { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--rl-ribbon); color: var(--rl-text); font-size: var(--fs-sm); line-height: 1.25; user-select: none; }
+.rl-tabs { display: flex; gap: var(--sp-4); padding: 0 var(--sp-3); background: var(--rl-tab); color: var(--rl-tab-text); }
+.rl-tab { padding: 6px 2px 5px; border-bottom: 2px solid transparent; }
+.rl-tab.on { border-bottom-color: var(--rl-accent); font-weight: 600; }
+.rl-body { display: flex; align-items: stretch; background: var(--rl-ribbon); padding: var(--sp-2) var(--sp-3) 0; min-height: 96px; }
+.rl-group { display: flex; flex-direction: column; padding: 0 var(--sp-3); border-right: 1px solid var(--rl-border); }
+.rl-group:first-child { padding-left: 0; }
+.rl-group-row { display: flex; align-items: flex-start; gap: var(--sp-2); flex: 1; }
+.rl-group-label { text-align: center; padding: 4px 0 5px; color: var(--rl-subtle); font-size: var(--fs-xs); }
+.rl-large { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 52px; padding: 2px 4px; text-align: center; }
+.rl-col { display: flex; flex-direction: column; gap: 1px; }
+.rl-small { display: flex; align-items: center; gap: 5px; padding: 1px 4px; white-space: nowrap; }
+.rl-icon, .rl-sample { flex: none; display: block; }
+/* 画面の拡大率が 125%・150% のとき、箱の大きさに端数が出ても、画素をにじませず、そのまま 1 画素ずつ出す */
+.rl-icon { image-rendering: pixelated; }
+.rl-sample { color: var(--rl-text); }
+.rl-note { margin: var(--sp-3) 0 0; }
+@media (forced-colors: active) {
+  .rl-controls .segmented button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

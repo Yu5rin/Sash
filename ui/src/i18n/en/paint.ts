@@ -281,4 +281,7 @@ export const en: Readonly<Record<string, string>> = {
   '対称（ミラー）': 'Symmetry (mirror)',
   '対称の向き': 'Symmetry direction',
   '対称：{name}': 'Symmetry: {name}',
+  'リボンで確かめる…': 'Check on ribbon…',
+  'リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます': 'Shows how the icon looks on an Excel-like ribbon at actual size (16 / 32 pixels) and at 125% / 150% scaling.',
+  'リボンでの見え方を開けませんでした：{message}': 'Could not open the ribbon preview: {message}',
 };

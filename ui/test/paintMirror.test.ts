@@ -336,7 +336,7 @@ describe('セッション：設定としての扱い', () => {
   it('キャンバスの大きさを変えると、軸は新しい中央に戻る', () => {
     const s = fresh(16, 'h');
     s.setMirrorAxis({ x2: 10 });
-    s.resizeCanvas(32, 'pixel');
+    s.resizeCanvas(32, 'nearest');
     expect(s.mirrorAxis).toEqual(centerAxis(32));
   });
   it('キーボードのカーソルで描いても、対称が効く', () => {

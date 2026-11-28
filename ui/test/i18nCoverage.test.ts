@@ -22,10 +22,13 @@ const FILES = [
   '../src/icon/paint/paintDialog.ts',
   '../src/icon/paint/session.ts',
   '../src/icon/paint/paintPanels.ts',
+  // 0.5.0：リボンでの見え方（動的 import の塊。訳はその塊の中で足される）
+  '../src/icon/ribbonLook.ts',
 ];
 
 // ペイント画面の英語の訳は、画面の塊を読み込んだときに足される（起動時の辞書に入れない）。その経路のまま確かめる
 await import('../src/icon/paint/paintDialog');
+await import('../src/icon/ribbonLook');
 
 const sources = import.meta.glob(['../src/**/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 

@@ -36,6 +36,8 @@ export interface PaintDialogOptions {
   outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
+  /** コントロールの表示名（リボンでの見え方に出す）。 */
+  controlLabel?: string;
   /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
   onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void | boolean | Promise<void | boolean>;
   /** 閉じたとき（完了でも取り消しでも）。 */
@@ -366,7 +368,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     h('section', { class: 'paint-section paint-preview-section' },
       h('h3', null, t('プレビュー（実寸）')),
       previews,
-      bgNote));
+      bgNote,
+      h('button', { type: 'button', class: 'small paint-ribbon-look', title: t('リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます'), onclick: () => void openRibbon() }, t('リボンで確かめる…'))));
 
   // 初めて開いたときだけ出す手引き
   let guide: HTMLElement | null = null;
@@ -474,9 +477,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     }, 60);
   }
 
-  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
-  function renderPreviews(): void {
-    const px = session.displayPixels();
+  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）の canvas。プレビューとリボンでの見え方が使う。 */
+  function makeOutput(px: Pixels): HTMLCanvasElement {
     const outSize = o.outputSize ?? canvasSize();
     const k = sourceScale(canvasSize(), outSize);
     const big = upscaleNearest(px, k);
@@ -490,6 +492,23 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const octx = out.getContext('2d')!;
     octx.imageSmoothingQuality = 'high';
     octx.drawImage(src, 0, 0, outSize, outSize);
+    return out;
+  }
+
+  /** リボンでの見え方（動的 import の塊）。開いた時点の絵で見せる。ペイント画面は、そのあいだ操作できない（上に重なる）。 */
+  async function openRibbon(): Promise<void> {
+    try {
+      const m = await import('../ribbonLook');
+      m.openRibbonLook({ name: o.name, label: o.controlLabel, canvas: makeOutput(session.displayPixels()), processed: false });
+    } catch (e) {
+      notify({ kind: 'error', message: t('リボンでの見え方を開けませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) });
+    }
+  }
+
+  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
+  function renderPreviews(): void {
+    const px = session.displayPixels();
+    const out = makeOutput(px);
     const url = out.toDataURL('image/png');
     const one = (bg: string, size: number) => h('div', { class: `icon-preview ${bg}` }, h('img', { src: url, width: size, height: size, alt: '' }), h('span', null, size === 16 ? t('小') : t('大')));
     previews.replaceChildren(one('light', 16), one('light', 32), one('dark', 16), one('dark', 32));

@@ -1826,6 +1826,187 @@ console.log('== 27. 手ぶれ補正');
   await drawNew(again, 32);
   await again.close();
 }
+// ---------------------------------------------------------------------------------------------
+console.log('== 28. リボンでの見え方（4 つのテーマ・100/125/150%・実寸・沈む印）');
+/**
+ * スクリーンショット（デバイスの画素）の中の、各アイコン（.rl-icon）の範囲が、canvas の画素と一致するか（不透明な画素だけ比べる）。
+ * exact＝置いた位置どおりで一致、best＝縦横 ±1 画素の中で最も合うずれでの不一致数（0 ならにじんでいない。ずれているだけ）。
+ */
+async function ribbonPixelCheck(page) {
+  const shot = (await page.screenshot()).toString('base64');
+  return page.evaluate(async (shot) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${shot}`;
+    await img.decode();
+    const sc = document.createElement('canvas');
+    sc.width = img.naturalWidth;
+    sc.height = img.naturalHeight;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(img, 0, 0);
+    const dpr = window.devicePixelRatio;
+    const out = [];
+    for (const c of document.querySelectorAll('.rl-icon')) {
+      const r = c.getBoundingClientRect();
+      const left = Math.round(r.left * dpr);
+      const top = Math.round(r.top * dpr);
+      const w = c.width;
+      const mine = c.getContext('2d').getImageData(0, 0, w, w).data;
+      const badAt = (dx, dy) => {
+        const seen = sctx.getImageData(left + dx, top + dy, w, w).data;
+        let bad = 0;
+        for (let i = 0; i < w * w; i++) {
+          if (mine[i * 4 + 3] !== 255) continue;
+          if (Math.abs(mine[i * 4] - seen[i * 4]) > 1 || Math.abs(mine[i * 4 + 1] - seen[i * 4 + 1]) > 1 || Math.abs(mine[i * 4 + 2] - seen[i * 4 + 2]) > 1) bad++;
+        }
+        return bad;
+      };
+      let best = Infinity;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) best = Math.min(best, badAt(dx, dy));
+      let compared = 0;
+      for (let i = 0; i < w * w; i++) if (mine[i * 4 + 3] === 255) compared++;
+      out.push({ kind: c.dataset.kind, px: w, devW: Math.round(r.width * dpr * 100) / 100, exact: badAt(0, 0) === 0, best, compared });
+    }
+    return out;
+  }, shot);
+}
+
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  await setPrimary(page, '#c42b1c');
+  await page.keyboard.press('r');
+  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
+  await drag(page, 32, [[4, 4], [27, 27]]);
+  await setPrimary(page, '#ffffff');
+  await drag(page, 32, [[10, 10], [21, 21]]);
+  const before = await page.evaluate(() => document.querySelectorAll('.modal-backdrop').length);
+  await page.locator('.paint-ribbon-look').click();
+  await page.waitForSelector('.rl-ribbon');
+  await page.waitForTimeout(400);
+  check('ペイント画面から［リボンで確かめる…］が開く（上に重なる）', (await page.evaluate(() => document.querySelectorAll('.modal-backdrop').length)) === before + 1);
+  await page.screenshot({ path: `${SHOTS}/60-ribbon-light.png` });
+  const sizes = async () => page.evaluate(() => [...document.querySelectorAll('.rl-icon')].map((c) => `${c.dataset.kind}:${c.width}`));
+  check('100%：小さいボタンは 16 画素、大きいボタンは 32 画素の canvas', JSON.stringify(await sizes()) === JSON.stringify(['large:32', 'small:16']), JSON.stringify(await sizes()));
+  await page.locator('.rl-scale-btn[data-scale="125"]').click();
+  await page.waitForTimeout(200);
+  check('125%：20 画素と 40 画素', JSON.stringify(await sizes()) === JSON.stringify(['large:40', 'small:20']), JSON.stringify(await sizes()));
+  await page.locator('.rl-scale-btn[data-scale="150"]').click();
+  await page.waitForTimeout(200);
+  check('150%：24 画素と 48 画素', JSON.stringify(await sizes()) === JSON.stringify(['large:48', 'small:24']), JSON.stringify(await sizes()));
+  await page.locator('.rl-scale-btn[data-scale="all"]').click();
+  await page.waitForTimeout(200);
+  check('並べる：3 つの見本（16・20・24 と 32・40・48）', JSON.stringify((await sizes()).sort()) === JSON.stringify(['large:32', 'large:40', 'large:48', 'small:16', 'small:20', 'small:24']), JSON.stringify(await sizes()));
+  await page.screenshot({ path: `${SHOTS}/61-ribbon-all.png` });
+  // テーマの背景色
+  const bgOf = () => page.evaluate(() => getComputedStyle(document.querySelector('.rl-ribbon')).backgroundColor);
+  await page.locator('.rl-scale-btn[data-scale="100"]').click();
+  const want = { white: 'rgb(255, 255, 255)', colorful: 'rgb(243, 243, 243)', darkgray: 'rgb(68, 68, 68)', black: 'rgb(38, 38, 38)' };
+  for (const [id, rgb] of Object.entries(want)) {
+    await page.locator(`.rl-theme-btn[data-theme="${id}"]`).click();
+    await page.waitForTimeout(100);
+    check(`テーマ ${id} の背景が ${rgb}`, (await bgOf()) === rgb, await bgOf());
+    await page.screenshot({ path: `${SHOTS}/62-ribbon-${id}.png` });
+  }
+  check('赤いアイコンは、どのテーマでも沈まない（注意が出ない）', await page.evaluate(() => document.querySelector('.rl-sink').hidden));
+  check('見出しに名前・ボタンの表示名が出る', (await page.locator('.rl-tab.on').textContent()) === 'img_btnSummary');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('Esc で閉じて、ペイント画面は操作できる', (await page.locator('.rl-ribbon').count()) === 0 && (await page.locator('.paint-canvas').count()) === 1);
+  // 暗い単色のアイコン：暗いテーマで沈む印
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await setPrimary(page, '#1a1a1a');
+  await page.keyboard.press('Control+d');
+  await page.keyboard.press('r');
+  await drag(page, 32, [[4, 4], [27, 27]]);
+  await page.locator('.paint-ribbon-look').click();
+  await page.waitForSelector('.rl-ribbon');
+  await page.locator('.rl-theme-btn[data-theme="black"]').click();
+  await page.waitForTimeout(150);
+  const sink = await page.evaluate(() => ({ hidden: document.querySelector('.rl-sink').hidden, text: document.querySelector('.rl-sink').textContent, marks: [...document.querySelectorAll('.rl-theme-btn')].map((b) => `${b.dataset.theme}:${!!b.querySelector('.sink-mark')}`).join(',') }));
+  check('暗い単色のアイコンは、黒のテーマで「背景に沈む」と出て、テーマの切り替えにも印が付く', !sink.hidden && /沈んで/.test(sink.text) && sink.marks === 'white:false,colorful:false,darkgray:true,black:true', JSON.stringify(sink));
+  await page.screenshot({ path: `${SHOTS}/63-ribbon-sink.png` });
+  await page.locator('.rl-theme-btn[data-theme="white"]').click();
+  check('白のテーマでは、暗い単色でも沈む注意は出ない', await page.evaluate(() => document.querySelector('.rl-sink').hidden));
+  await page.close();
+
+  // アイコンエディタの［リボンで確かめる…］（加工のあとの出力）
+  const p2 = await newPage();
+  await openIconEditor(p2);
+  await drawNew(p2, 16);
+  await setPrimary(p2, '#2255cc');
+  await drag(p2, 16, [[2, 2], [12, 12]]);
+  await finishPaint(p2);
+  await p2.locator('.icon-ribbon-look').click();
+  await p2.waitForSelector('.rl-ribbon');
+  await p2.waitForTimeout(300);
+  check('アイコンエディタからも開く（加工のあとの出力で見せる）', (await p2.locator('.rl-icon').count()) === 2 && (await p2.locator('.rl-note').allTextContents()).every((t) => !/かかっていません/.test(t)));
+  await p2.screenshot({ path: `${SHOTS}/64-ribbon-from-editor.png` });
+  await p2.close();
+}
+
+// 実寸：画面の拡大率（deviceScaleFactor）1・1.25・1.5 で、置く位置がデバイスの画素にそろい、canvas の画素のとおりに出ること
+for (const dsf of [1, 1.25, 1.5]) {
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 700 }, deviceScaleFactor: dsf });
+  await ctx.addInitScript(() => {
+    window.__mod = (name) => import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/' + name)) ?? '/src/' + name);
+    localStorage.setItem('sash.paint.guide', '1');
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); failures++; });
+  await page.goto(`${BASE}/?sample`);
+  await page.waitForTimeout(2200);
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  await setPrimary(page, '#c42b1c');
+  await page.keyboard.press('r');
+  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
+  await drag(page, 32, [[4, 4], [27, 27]]);
+  await setPrimary(page, '#2255cc');
+  await drag(page, 32, [[10, 10], [21, 21]]);
+  await page.locator('.paint-ribbon-look').click();
+  await page.waitForSelector('.rl-ribbon');
+  await page.waitForTimeout(500);
+  let exactTotal = 0;
+  let iconTotal = 0;
+  for (const theme of ['white', 'black']) {
+    await page.locator(`.rl-theme-btn[data-theme="${theme}"]`).click();
+    for (const scale of ['100', '125', '150']) {
+      await page.locator(`.rl-scale-btn[data-scale="${scale}"]`).click();
+      await page.waitForTimeout(250);
+      const r = await ribbonPixelCheck(page);
+      const sizesOk = r.every((x) => x.px === Math.round((x.kind === 'small' ? 16 : 32) * Number(scale) / 100) && Math.abs(x.devW - x.px) < 0.05);
+      const noBlur = r.every((x) => x.best === 0 && x.compared > 100);
+      const exact = r.filter((x) => x.exact).length;
+      exactTotal += exact;
+      iconTotal += r.length;
+      check(`実寸 devicePixelRatio ${dsf}・${theme}・${scale}%：画素数 ${r.map((x) => x.px).join('・')} が、にじまずデバイスの画素のとおりに出る（置いた位置で一致 ${exact}/${r.length}）`, r.length === 2 && sizesOk && noBlur && (dsf !== 1 || exact === r.length), JSON.stringify(r));
+    }
+  }
+  console.log(`      devicePixelRatio ${dsf}：置いた位置のまま完全に一致したアイコン ${exactTotal}/${iconTotal}（残りは、縦か横に 1 画素ずれているだけで、にじんではいない）`);
+  await page.screenshot({ path: `${SHOTS}/65-ribbon-dpr-${dsf}.png` });
+  await ctx.close();
+}
+
+// 見た目（ダーク・英語・1366×768）
+for (const o of [{ dark: true, height: 768 }, { en: true, height: 700 }]) {
+  const p = await newPage(o);
+  await openIconEditor(p);
+  await drawNew(p, 32);
+  await p.keyboard.press('p');
+  await p.locator('.paint-stage').focus();
+  await drag(p, 32, [[3, 4], [20, 12]]);
+  await p.locator('.paint-ribbon-look').click();
+  await p.waitForSelector('.rl-ribbon');
+  await p.locator('.rl-theme-btn[data-theme="colorful"]').click();
+  await p.locator('.rl-scale-btn[data-scale="all"]').click();
+  await p.waitForTimeout(400);
+  const m = await p.evaluate(() => { const d = [...document.querySelectorAll('.modal')].at(-1).getBoundingClientRect(); return { within: d.bottom <= innerHeight + 1 && d.right <= innerWidth + 1, hScroll: document.querySelector('.rl-look').scrollWidth > document.querySelector('.rl-look').clientWidth + 1 }; });
+  check(`リボンで確かめる：画面に収まる（${o.dark ? 'ダーク 768' : 'English 700'}）`, m.within && !m.hScroll, JSON.stringify(m));
+  await p.screenshot({ path: `${SHOTS}/66-ribbon-${o.dark ? 'dark' : 'en'}.png` });
+  await p.close();
+}
 
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);

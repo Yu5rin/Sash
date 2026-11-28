@@ -49,4 +49,7 @@ export const en: Readonly<Record<string, string>> = {
   'ほかで先に変更されたため、戻せませんでした。一覧を開き直してください': 'It was changed elsewhere first, so it could not be restored. Reopen the list.',
   '前の版に戻せませんでした（書き込めない、または前の版がありません）': 'Could not restore the previous version (not writable, or there is no previous version).',
   '「{name}」を前の版に戻しました': 'Restored "{name}" to the previous version',
+  'リボンで確かめる…': 'Check on ribbon…',
+  'リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます': 'Shows how the icon looks on an Excel-like ribbon at actual size (16 / 32 pixels) and at 125% / 150% scaling.',
+  'リボンでの見え方を開けませんでした：{message}': 'Could not open the ribbon preview: {message}',
 };
