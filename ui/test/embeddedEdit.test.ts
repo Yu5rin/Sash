@@ -109,7 +109,7 @@ describe('埋め込み画像の保存', () => {
   });
 
   beforeEach(() => {
-    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', dataUrl: url(pic(16, 16)), isNew: false }] }] });
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
   });
 
   it('上書き：同じ id の画像が置き換わり、1 回の元に戻すで前の絵に戻る（使う要素はそのまま）', () => {
@@ -164,7 +164,7 @@ describe('埋め込み画像の保存', () => {
 
 describe('編集の入口', () => {
   beforeEach(() => {
-    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', dataUrl: url(pic(16, 16)), isNew: false }] }] });
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
     app.info = { ...app.info, excelInstalled: false };
   });
   const at = (id: string) => pathOf(app.store!.doc.querySelector(`[id="${id}"]`)!);
@@ -198,7 +198,7 @@ describe('インスペクタの［描いて編集…］', () => {
   });
   afterEach(() => localStorage.clear());
   beforeEach(() => {
-    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', dataUrl: url(pic(16, 16)), isNew: false }] }] });
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
   });
   const select = (id: string) => app.store!.select(pathOf(app.store!.doc.querySelector(`[id="${id}"]`)!), 'canvas');
 

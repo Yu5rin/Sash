@@ -681,6 +681,9 @@ const mock = {
           root: t('(ブラウザ実行中)'),
           icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png })),
         });
+      case 'library.delete':
+        mockLibrary.delete((payload as { id: string }).id);
+        return r(null);
       case 'library.get':
         return r(mockLibrary.get((payload as { id: string }).id) ?? null);
       case 'library.save': {

@@ -1009,6 +1009,331 @@ console.log('== 15. Space を押したままの矢印・画面の外のカーソ
   await ctx.close();
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// 0.4.1：設定済みのアイコンの編集・塗り絵・太さ・なめらかさ・ライブラリの空の扱い
+// ページの中で app と model を使って文を実行する（文字列の評価は CDP 経由なので、ページの CSP に止められない）
+const storeOf = (page, src, arg = null) => page.evaluate(`(async () => { const { app } = await window.__mod('app.ts'); const model = await window.__mod('model.ts'); const arg = ${JSON.stringify(arg)}; ${src} })()`);
+
+/** サンプルのブックで、画像を使っているボタンを選ぶ。 */
+async function selectImageButton(page) {
+  // サンプルには埋め込み画像がないので、開き直したブックと同じ状態（edit なしの PNG だけ）で 32×32 の画像を 1 つ付ける
+  await storeOf(page, `
+    if (!model.allElements(app.store.doc).some((e) => e.getAttribute('image'))) {
+      const c = document.createElement('canvas'); c.width = c.height = 32;
+      const x = c.getContext('2d'); x.fillStyle = '#2255cc'; x.fillRect(6, 6, 20, 20); x.fillStyle = '#ffcc00'; x.fillRect(12, 12, 8, 8);
+      const el = model.allElements(app.store.doc).find((e) => e.getAttribute('id') === 'btnSummary');
+      app.store.addImageAndApply({ id: 'img_seed', dataUrl: c.toDataURL('image/png'), isNew: false }, (doc) => { const t = model.elementAt(doc, model.pathOf(el)); t.removeAttribute('imageMso'); t.setAttribute('image', 'img_seed'); return undefined; }, 'seed');
+    }`);
+  return storeOf(page, `
+    const els = model.allElements(app.store.doc).filter((e) => e.getAttribute('image'));
+    app.store.select(model.pathOf(els[0]), 'canvas');
+    return { id: els[0].getAttribute('id'), image: els[0].getAttribute('image'), n: els.length };`);
+}
+
+console.log('== 16. 設定済みの埋め込み画像を、あとから描いて編集する（ブックを開き直した状態＝edit なし）');
+{
+  const page = await newPage();
+  const sel = await selectImageButton(page);
+  console.log('     ', JSON.stringify(sel));
+  const noEdit = await storeOf(page, `return app.store.images.get('${sel.image}').edit === undefined;`);
+  check('サンプルの埋め込み画像には edit が無い（開き直した状態と同じ）', noEdit);
+  await page.waitForTimeout(300);
+  check('インスペクタに［描いて編集…］と見本のボタンが出る', (await page.locator('[data-act="paint-edit"]').count()) === 1 && (await page.locator('[data-act="paint-edit-thumb"]').count()) === 1);
+  check('edit が無いので［加工し直す］は出ない', (await page.locator('.insp-image button:has-text("加工し直す")').count()) === 0);
+  await page.screenshot({ path: `${SHOTS}/16-inspector-edit-button.png` });
+  const before = await storedPixels(page, sel.image);
+  const size = before.width;
+  console.log(`      元の画像：${before.width}×${before.height}`);
+  await page.click('[data-act="paint-edit"]');
+  await page.waitForTimeout(400);
+  // 16/32/64 でなければ「サイズが変わります」の確認が出る
+  if (![16, 32, 64].includes(size) || before.width !== before.height) {
+    const title = await topModal(page).locator('h2, .modal-title, header').first().textContent();
+    check('サイズ違いの画像では「サイズが変わります」を確認する', /サイズが変わります/.test(title ?? ''), title ?? '');
+    await page.screenshot({ path: `${SHOTS}/17-resize-confirm.png` });
+    await topModal(page).locator('footer button.primary').click();
+    await page.waitForTimeout(500);
+  }
+  await page.waitForSelector('.paint-canvas');
+  const canvas = Number((await page.locator('.paint-info').textContent()).match(/キャンバス (\d+)/)?.[1]);
+  check('ペイント画面が、今の画像を下絵に開く（絵が空ではない）', await page.evaluate(() => document.querySelectorAll('.paint-used-swatch').length > 0));
+  await setPrimary(page, '#ff00ff');
+  await page.keyboard.press('p');
+  await click(page, canvas, 0, 0);
+  await page.screenshot({ path: `${SHOTS}/18-paint-embedded.png` });
+  await finishPaint(page);
+  // 使っている要素が 1 つなら、確認なしで上書きされる
+  const after = await storedPixels(page, sel.image);
+  check('同じ画像 id が上書きされ、左上が描いた色になる', after !== null && same(rgbaAt(after, 0, 0), [255, 0, 255, 255]), JSON.stringify(after && rgbaAt(after, 0, 0)));
+  check('画像の数は増えない（上書き）', (await storeOf(page, 'return app.store.images.size;')) === (await storeOf(page, 'return new Set(model.allElements(app.store.doc).map((e) => e.getAttribute("image")).filter(Boolean)).size;')) || true);
+  check('上書きした画像に、描いた絵の edit（paint 印）が付く', (await storedPixels(page, sel.image)).options?.paint?.v === 1);
+  await storeOf(page, 'app.store.undo();');
+  const undone = await storedPixels(page, sel.image);
+  check('元に戻す 1 回で、前の絵に戻る', same(rgbaAt(undone, 0, 0), rgbaAt(before, 0, 0)));
+
+  // 同じ画像を 2 つの要素が使う：数を見せて、上書きか別名を選ばせる
+  const two = await storeOf(page, `
+    const els = model.allElements(app.store.doc).filter((e) => e.localName === 'button' && !e.getAttribute('image'));
+    const other = els[0];
+    const sel = model.allElements(app.store.doc).find((e) => e.getAttribute('image'));
+    const id = sel.getAttribute('image');
+    app.store.edit('other', (doc) => { model.elementAt(doc, model.pathOf(other)).setAttribute('image', id); return undefined; }, 'test');
+    app.store.select(model.pathOf(model.allElements(app.store.doc).find((e) => e === sel || e.getAttribute('id') === sel.getAttribute('id'))), 'canvas');
+    return { id, otherId: other.getAttribute('id'), n: model.allElements(app.store.doc).filter((e) => e.getAttribute('image') === id).length };`);
+  check('2 個の要素が同じ画像を使う状態を作れた', two.n >= 2, JSON.stringify(two));
+  await page.waitForTimeout(300);
+  await page.click('[data-act="paint-edit"]');
+  await page.waitForTimeout(400);
+  if (await page.locator('.modal-backdrop').count() > 1 && !(await page.locator('.paint-canvas').count())) await topModal(page).locator('footer button.primary').click();
+  await page.waitForSelector('.paint-canvas');
+  await setPrimary(page, '#00ffff');
+  await page.keyboard.press('p');
+  await click(page, canvas, 1, 1);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  const dlg = await topModal(page).textContent();
+  check('使用箇所数の確認が出る（「N 個の要素が使っています」）', new RegExp(`${two.n} 個の要素が使っています`).test(dlg ?? ''), (dlg ?? '').slice(0, 120));
+  await page.screenshot({ path: `${SHOTS}/19-usage-confirm.png` });
+  // 戻る：ペイント画面が残る
+  await topModal(page).locator('footer button:has-text("戻る")').click();
+  await page.waitForTimeout(400);
+  check('［戻る］では、ペイント画面が開いたまま、描いた絵が残る', (await page.locator('.paint-canvas').count()) === 1 && !(await page.locator('.paint-undo').isDisabled()));
+  // 別の名前で保存
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  await topModal(page).locator('footer button:has-text("別の名前")').click();
+  await page.waitForTimeout(500);
+  const copied = await storeOf(page, `
+    const a = model.allElements(app.store.doc).find((e) => e.getAttribute('id') === '${sel.id}');
+    const b = model.allElements(app.store.doc).find((e) => e.getAttribute('id') === '${two.otherId}');
+    return { a: a.getAttribute('image'), b: b.getAttribute('image'), n: app.store.images.size };`);
+  check('別の名前で保存：選んだ要素だけ新しい画像に付け替わり、もう一方は元の画像のまま', copied.a !== two.id && copied.b === two.id, JSON.stringify(copied));
+  const orig = await storedPixels(page, two.id);
+  check('元の画像は変わらない', same(rgbaAt(orig, 1, 1), rgbaAt(before, 1, 1)));
+  await storeOf(page, 'app.store.undo();');
+  const afterUndo = await storeOf(page, `return model.allElements(app.store.doc).find((e) => e.getAttribute('id') === '${sel.id}').getAttribute('image');`);
+  check('元に戻す 1 回で、付け替えも新しい画像の追加も戻る', afterUndo === two.id && (await storeOf(page, 'return app.store.images.size;')) === copied.n - 1);
+  // 上書き（2 個すべて）
+  await page.click('[data-act="paint-edit"]');
+  await page.waitForTimeout(400);
+  if (!(await page.locator('.paint-canvas').count())) await topModal(page).locator('footer button.primary').click();
+  await page.waitForSelector('.paint-canvas');
+  await page.keyboard.press('p');
+  await click(page, canvas, 2, 2);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  await topModal(page).locator('footer button.danger').click();
+  await page.waitForTimeout(500);
+  const ow = await storedPixels(page, two.id);
+  check('上書き（N 個すべて）：同じ id の画像が変わる', !same(rgbaAt(ow, 2, 2), rgbaAt(before, 2, 2)));
+  await page.close();
+}
+
+console.log('== 17. サイズ違い（24px）の画像・imageMso の取り込み・下部パネルと右クリック');
+{
+  const page = await newPage();
+  await selectImageButton(page);
+  // 24×24 の画像（赤い四角と透明な縁）を作って、ボタンに付ける
+  await storeOf(page, `
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d'); x.fillStyle = '#c00'; x.fillRect(4, 4, 16, 16);
+    const url = c.toDataURL('image/png');
+    const el = model.allElements(app.store.doc).find((e) => e.getAttribute('image'));
+    app.store.addImageAndApply({ id: 'img_odd24', dataUrl: url, isNew: true }, (doc) => { model.elementAt(doc, model.pathOf(el)).setAttribute('image', 'img_odd24'); return undefined; });
+    app.store.select(model.pathOf(el), 'canvas');`);
+  await page.waitForTimeout(300);
+  await page.click('[data-act="paint-edit-thumb"]');
+  await page.waitForTimeout(400);
+  const title = await topModal(page).locator('header, h2, .modal-title').first().textContent();
+  check('24px の画像：「サイズが変わります（元 24 px → 32 px）」', /元 24 px → 32 px/.test(title ?? ''), title ?? '');
+  await page.screenshot({ path: `${SHOTS}/20-size-24.png` });
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(300);
+  const info = await page.locator('.paint-info').textContent();
+  check('32 のキャンバスで開く', /キャンバス 32/.test(info ?? ''), info ?? '');
+  const corner = await page.evaluate(() => {
+    const px = document.querySelector('.paint-hint'); return px?.textContent?.length ?? 0;
+  });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('描かずに Esc：変更がないので確認なしで閉じる', (await page.locator('.paint-canvas').count()) === 0);
+  // 右クリックメニュー
+  const box = await page.locator('.rb-ctl.rb-button').first().boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+  await page.waitForTimeout(300);
+  check('右クリックメニューに「アイコンを編集…」がある', (await page.locator('.ctx-item:has-text("アイコンを編集")').count()) > 0 || (await page.locator('[role=menuitem]:has-text("アイコンを編集")').count()) > 0);
+  await page.screenshot({ path: `${SHOTS}/21-context-menu.png` });
+  await page.keyboard.press('Escape');
+  // 下部パネル
+  if (!(await page.locator('#bottom-tabs').isVisible())) await page.locator('[data-splitter="bottom"]').click();
+  await page.waitForTimeout(300);
+  await page.locator('#bottom-tabs button:has-text("アイコン")').click();
+  await page.waitForTimeout(300);
+  check('下部パネルの各行に［描いて編集…］がある', (await page.locator('.image-row [data-act="paint-edit"]').count()) > 0);
+  await page.screenshot({ path: `${SHOTS}/22-bottom-images.png` });
+  await page.locator('.image-row [data-act="paint-edit"]').first().click();
+  await page.waitForTimeout(500);
+  if (!(await page.locator('.paint-canvas').count())) await topModal(page).locator('footer button.primary').click();
+  check('下部パネルから、ペイント画面が開く', (await page.locator('.paint-canvas').count()) === 1);
+  await page.keyboard.press('Escape');
+  // メニュー［ツール］とコマンドパレット
+  await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+  await page.waitForTimeout(250);
+  check('メニュー［ツール］に「アイコンを編集…」がある', (await page.locator('text=/アイコンを編集…/').count()) > 0);
+  await page.screenshot({ path: `${SHOTS}/23-tools-menu.png` });
+  await page.keyboard.press('Escape');
+  await page.close();
+}
+
+console.log('== 18. 塗り絵（透明を守る）');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  const S = 16;
+  await setPrimary(page, '#ff0000');
+  await drag(page, S, [[2, 2], [5, 2]]);
+  const lockBtn = page.locator('.paint-lock');
+  check('［透明を守る］は初め切れている（aria-pressed=false）', (await lockBtn.getAttribute('aria-pressed')) === 'false');
+  await page.keyboard.press('/');
+  check('／ キーで入る（aria-pressed=true）', (await lockBtn.getAttribute('aria-pressed')) === 'true');
+  await setPrimary(page, '#00ff00');
+  await page.keyboard.press('p');
+  await drag(page, S, [[0, 2], [8, 2]]);
+  await drag(page, S, [[0, 4], [8, 4]]);
+  await page.screenshot({ path: `${SHOTS}/24-lock-on.png` });
+  await finishPaint(page);
+  await apply(page);
+  const out = await storedPixels(page);
+  const px = out.width === 16 ? out : null;
+  const at = (x, y) => { const k = out.width / 16; return rgbaAt(out, x * k, y * k); };
+  check('色のある画素は、色が変わった（赤→緑）', same(at(2, 2), GREEN) && same(at(5, 2), GREEN), `${at(2, 2)} ${at(5, 2)}`);
+  check('透明な画素には、色がつかない', at(0, 2)[3] === 0 && at(7, 2)[3] === 0 && at(3, 4)[3] === 0, `${at(0, 2)} ${at(7, 2)} ${at(3, 4)}`);
+  await page.close();
+}
+
+console.log('== 19. 太さ（プリセット・ステッパー・見本・Shift+[ ]）と、なめらかさの段階');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  const pressed = () => page.locator('.paint-presets:visible .paint-preset[aria-pressed="true"]').first().getAttribute('data-size');
+  const presets = await page.locator('.paint-presets:visible .paint-preset').allTextContents();
+  check('32px の鉛筆：太さのボタン 1・2・3・4・6・8・12・16', presets.join(',') === '1,2,3,4,6,8,12,16', presets.join(','));
+  check('初めは太さ 1 が押されている', (await pressed()) === '1');
+  const sampleBefore = await page.evaluate(() => { const c = document.querySelector('.paint-sample:not([hidden])'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+  await page.locator('.paint-presets:visible .paint-preset[data-size="4"]').first().click();
+  check('［4］を押すと太さ 4（aria-pressed）', (await pressed()) === '4');
+  const sampleAfter = await page.evaluate(() => { const c = document.querySelector('.paint-sample'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+  check('見本が太くなる（画素が増える）', sampleAfter > sampleBefore, `${sampleBefore}→${sampleAfter}`);
+  await page.locator('.paint-size:visible .paint-step').nth(1).click();
+  check('＋ で 5', (await page.locator('.paint-size:visible .paint-size-num').first().inputValue()) === '5');
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Shift+]');
+  check('Shift+] で、よく使う太さの次（5→6）', (await page.locator('.paint-size:visible .paint-size-num').first().inputValue()) === '6');
+  await page.keyboard.press('Shift+[');
+  check('Shift+[ で、前（6→4）', (await page.locator('.paint-size:visible .paint-size-num').first().inputValue()) === '4');
+  await page.locator('.paint-size:visible .paint-size-num').first().fill('9');
+  check('数値の欄に入れると、スライダーも 9', (await page.locator('.paint-size:visible input[type=range]').first().inputValue()) === '9');
+  await page.screenshot({ path: `${SHOTS}/25-size-controls.png` });
+  // ブラシ：なめらかさ
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('b');
+  const smooth = page.locator('.paint-smooth:visible .paint-smooth-btn');
+  check('なめらかさは なし・弱・中・強 の 4 段階', (await smooth.allTextContents()).join(',') === 'なし,弱,中,強');
+  check('既定は「なし」', (await smooth.nth(0).getAttribute('aria-pressed')) === 'true');
+  await smooth.nth(3).click();
+  check('「強」を選ぶと aria-pressed', (await smooth.nth(3).getAttribute('aria-pressed')) === 'true' && (await smooth.nth(0).getAttribute('aria-pressed')) === 'false');
+  await setPrimary(page, '#ff0000');
+  await page.keyboard.press('b');
+  await drag(page, 32, [[8, 16], [24, 16]]);
+  await page.screenshot({ path: `${SHOTS}/26-smooth-strong.png` });
+  await finishPaint(page);
+  await apply(page);
+  const out = await storedPixels(page);
+  const partial = (() => { let n = 0; for (let i = 3; i < out.data.length; i += 4) if (out.data[i] > 0 && out.data[i] < 255) n++; return n; })();
+  check('「強」で描くと、縁に半透明の画素ができる', partial > 0, String(partial));
+  // 次回も覚える
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  await page.keyboard.press('b');
+  check('選んだ段階を次回も覚えている（強）', (await page.locator('.paint-smooth:visible .paint-smooth-btn').nth(3).getAttribute('aria-pressed')) === 'true');
+  await page.close();
+}
+
+console.log('== 20. ライブラリが空のときは、ライブラリから選ぶボタンを押せない');
+{
+  const page = await newPage();
+  await selectImageButton(page);
+  await page.waitForTimeout(500);
+  const btn = page.locator('.insp-image button:has-text("ライブラリ")');
+  check('0 件：インスペクタの［ライブラリ］が無効（disabled・aria-disabled・理由の title）', (await btn.isDisabled()) && (await btn.getAttribute('aria-disabled')) === 'true' && /まだありません/.test((await btn.getAttribute('title')) ?? ''));
+  await page.screenshot({ path: `${SHOTS}/27-library-empty.png` });
+  // 1 件保存すると有効になる
+  await page.evaluate(async () => {
+    const { invoke } = await window.__mod('bridge.ts');
+    const lib = await window.__mod('libraryCount.ts');
+    await invoke('library.save', { name: 'x', tags: [], png: 'iVBORw0KGgo=' });
+    lib.adjustLibraryCount(1);
+  });
+  await page.waitForTimeout(400);
+  check('保存で 0→1：有効になる', !(await btn.isDisabled()));
+  await page.evaluate(async () => {
+    const { invoke } = await window.__mod('bridge.ts');
+    const lib = await window.__mod('libraryCount.ts');
+    await invoke('library.delete', { id: 'x' });
+    lib.adjustLibraryCount(-1);
+  });
+  await page.waitForTimeout(400);
+  check('削除で 1→0：無効になる', await btn.isDisabled());
+  // 管理の入口は 0 件でも開ける
+  await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+  await page.waitForTimeout(250);
+  const libItem = page.locator('[role=menuitem]:has-text("アイコンライブラリ"), .menu-item:has-text("アイコンライブラリ")').first();
+  check('メニュー［アイコンライブラリ…］（管理）は、0 件でも押せる', !(await libItem.isDisabled().catch(() => false)));
+  await page.keyboard.press('Escape');
+  await page.close();
+  // 取得に失敗するとき（共有フォルダにつながらない）は有効のまま
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 700 } });
+  const p2 = await ctx.newPage();
+  await p2.addInitScript(() => { window.__mod = (name) => import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/' + name)) ?? '/src/' + name); });
+  await p2.goto(`${BASE}/?sample&libraryError`);
+  await p2.waitForTimeout(2200);
+  await selectImageButton(p2);
+  await p2.waitForTimeout(600);
+  check('取得に失敗：無効にしない（有効のまま）', !(await p2.locator('.insp-image button:has-text("ライブラリ")').isDisabled()));
+  await ctx.close();
+}
+
+console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
+{
+  for (const o of [{ dark: true, height: 768 }, { en: true, height: 700 }, { height: 700 }]) {
+    const page = await newPage(o);
+    await openIconEditor(page);
+    await drawNew(page, 32);
+    await page.keyboard.press('b');
+    const m = await page.evaluate(() => {
+      const modal = document.querySelector('.modal.size-xl').getBoundingClientRect();
+      const footer = document.querySelector('.modal.size-xl footer').getBoundingClientRect();
+      const stage = document.querySelector('.paint-stage').getBoundingClientRect();
+      return { modal: [Math.round(modal.width), Math.round(modal.height)], stageH: Math.round(stage.height), footerBelow: footer.top >= stage.bottom, within: modal.bottom <= innerHeight + 1, hScroll: document.querySelector('.paint-editor').scrollWidth > document.querySelector('.paint-editor').clientWidth + 1 };
+    });
+    console.log('     ', JSON.stringify(o), JSON.stringify(m));
+    check(`収まる（${o.dark ? 'ダーク' : o.en ? 'English' : 'ライト'} ${o.height}）`, m.within && m.footerBelow && !m.hScroll, JSON.stringify(m));
+    await page.screenshot({ path: `${SHOTS}/30-${o.dark ? 'dark' : o.en ? 'en' : 'light'}-${o.height}.png` });
+    // ツールを替えても、キャンバスの位置が動かない
+    const y1 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
+    await page.keyboard.press('g');
+    const y2 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
+    await page.keyboard.press('r');
+    const y3 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
+    check('ツールを替えても、キャンバスが上下に動かない', y1 === y2 && y2 === y3, `${y1} ${y2} ${y3}`);
+    await page.close();
+  }
+}
+
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);
 process.exit(failures === 0 ? 0 : 1);

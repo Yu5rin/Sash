@@ -9,7 +9,7 @@ import {
 } from './stroke';
 
 /** 見本の一辺（画素）。 */
-export const SAMPLE_SIZE = 40;
+export const SAMPLE_SIZE = 24;
 
 /** そのツールの見本。大きさを持たないツールは null。 */
 export function strokeSample(tool: ToolId, s: ToolSettings, color: Rgba): Pixels | null {
@@ -19,7 +19,7 @@ export function strokeSample(tool: ToolId, s: ToolSettings, color: Rgba): Pixels
   const lock = false;
   if (tool === 'pencil' || tool === 'eraser' || tool === 'brush') {
     const cov = newCoverage(n);
-    const pts: [number, number][] = [[6, 28], [14, 12], [24, 26], [34, 14]];
+    const pts: [number, number][] = [[4, 18], [9, 7], [15, 17], [20, 8]];
     for (let i = 1; i < pts.length; i++) {
       const [x0, y0] = pts[i - 1]!;
       const [x1, y1] = pts[i]!;
@@ -30,11 +30,11 @@ export function strokeSample(tool: ToolId, s: ToolSettings, color: Rgba): Pixels
     return px;
   }
   if (tool === 'line') {
-    renderCoverage(px, lineCoverage(n, 6, 30, 34, 10, s.shapeWidth, s.smooth), color, opacity, null, lock);
+    renderCoverage(px, lineCoverage(n, 4, 19, 20, 5, s.shapeWidth, s.smooth), color, opacity, null, lock);
     return px;
   }
   if (tool === 'rect' || tool === 'ellipse') {
-    const cov = tool === 'rect' ? rectCoverage(n, 6, 8, 33, 31, s.shapeWidth, s.smooth) : ellipseCoverage(n, 6, 8, 33, 31, s.shapeWidth, s.smooth);
+    const cov = tool === 'rect' ? rectCoverage(n, 4, 4, 19, 19, s.shapeWidth, s.smooth) : ellipseCoverage(n, 4, 4, 19, 19, s.shapeWidth, s.smooth);
     if (s.shapeFill !== 'outline') renderCoverage(px, cov.fill, s.shapeFill === 'fill' ? color : { ...color, a: Math.round(color.a * 0.35) }, opacity, null, lock);
     if (s.shapeFill !== 'fill') renderCoverage(px, cov.outline, color, opacity, null, lock);
     return px;
