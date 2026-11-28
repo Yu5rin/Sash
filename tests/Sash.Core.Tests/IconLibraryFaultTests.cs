@@ -474,6 +474,15 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         File.WriteAllBytes(Path.Combine(root, id + ".png"), png);
     }
 
+    /// <summary>json の options の版（v=2・v=3・padding=8）と、png の版が一致するか（B の json に A の画像、またはその逆、になっていないか）。</summary>
+    private static bool Coherent(Snap live)
+    {
+        var icon = JsonSerializer.Deserialize<LibraryIcon>(live.Json!, OldJson)!;
+        var o = icon.Options!;
+        byte[] expected = o.ContainsKey("v") ? (o["v"]!.GetValue<int>() == 2 ? Png2 : Png3) : Png1;
+        return (live.Png ?? []).SequenceEqual(expected);
+    }
+
     private static string JournalPath(Scenario sc) => Path.Combine(sc.Root, ".previous", ".next", sc.Id + ".journal");
 
     [Theory]
@@ -627,12 +636,12 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
             Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
             Assert.Contains("99", File.ReadAllText(Path.Combine(sc.Root, sc.Id + ".json")));
 
-            // json が A でも B でもなく（旧版が変えた）、画像は A と B で同じ：決められないので、何もせず回復待ち
+            // json が A のもの（旧版が名前だけ変えた）で、画像は A と B で同じ：入れ替えは始まっていない。名前を保ち、退避だけ消す
             using var sc2 = Scenario.Create();
             sc2.Lib.Fault = s => { if (s == "live.json") { throw new Crash(); } };
             Assert.Throws<Crash>(() => sc2.Lib.Replace(sc2.Id, sc2.RevA, Png2, [2, 2], "v2", "x", new JsonObject { ["v"] = 99 }, null, null));
             OldUpdate(sc2.Root, sc2.Id, "旧版");
-            Assert.True(new IconLibrary(sc2.Root).ReadDetail(sc2.Id)!.Pending);
+            Assert.False(new IconLibrary(sc2.Root).ReadDetail(sc2.Id)!.Pending);
             Assert.Equal("旧版", NameOf(sc2.Root, sc2.Id));
         }
     }
@@ -849,6 +858,11 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
                     return $"{name}: 画像が A でも B でもない（混ざった組）";
                 }
 
+                if (!Coherent(after))
+                {
+                    return $"{name}: json の版と画像の版が一致しない（B の json に A の画像、またはその逆）";
+                }
+
                 if (Journal(sc.Root, sc.Id))
                 {
                     return $"{name}: journal が残った";
@@ -881,5 +895,198 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
 
         output.WriteLine($"{op}/旧版の割り込み: {count} 件、違反 {failures.Count} 件");
         Assert.Empty(failures);
+    }
+
+    // ---- 旧版が名前を変えた A の json と B の画像、B の json と A の画像（巻き戻しの途中）など、json の版と画像の版が食い違う状態 ----
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void S1_Bの画像にAのjson旧版の名前変更つきは_画像をAへ戻し名前を保ち_Bのjsonを混ぜない(string op)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, op, "live.json");
+        OldUpdate(sc.Root, sc.Id, "旧版で変えた名前");
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        var live = Live(sc.Root, sc.Id);
+        Assert.True(Coherent(live));
+        Assert.True((live.Png ?? []).SequenceEqual(sc.A.Png!));
+        Assert.Equal("旧版で変えた名前", NameOf(sc.Root, sc.Id));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(d.HasPrevious);
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("restore")]
+    public void S2_戻している途中で落ちて_Aの画像にBのjsonが残っても_Aから戻しきる(string op)
+    {
+        // 入れ替えが済んだ B の本体に、A の画像だけを書き戻したところで止まった状態（json が最後なので、json はまだ B）
+        using var sc = Scenario.Create();
+        CrashAt(sc, op, "prev.png");
+        File.WriteAllBytes(Path.Combine(sc.Root, sc.Id + ".png"), sc.A.Png!);
+        if (sc.A.Source is not null)
+        {
+            File.WriteAllBytes(Path.Combine(sc.Root, sc.Id + ".source"), sc.A.Source);
+        }
+
+        Assert.False(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(HasCompleteCopy(sc, sc.A));
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Coherent(Live(sc.Root, sc.Id)));
+    }
+
+    [Fact]
+    public void S2b_出口で戻している途中の_json_が最後に残っても_次の出口で戻しきる()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "prev.png");
+        File.WriteAllText(JournalPath(sc), "repl");
+        sc.Lib.Fault = s => { if (s == "rb.json") { throw new Crash(); } };
+        Assert.Throws<Crash>(() => sc.Lib.Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved));
+        sc.Lib.Fault = null;
+        Assert.True(HasCompleteCopy(sc, sc.A));
+        Assert.True(new IconLibrary(sc.Root).ReadDetail(sc.Id)!.Pending);
+
+        Assert.True(new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved).Ok);
+
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void S3_書き込み失敗とロールバックの失敗が重なっても_回復でAに戻りBのjsonとAの画像の組にならない()
+    {
+        using var sc = Scenario.Create();
+        sc.Lib.Fault = s => { if (s is "live.json" or "rb.png") { throw new IOException("inject"); } };
+        var r = Op("replace")(sc.Lib, sc.Id, sc.RevA);
+        Assert.True(r.Pending && !r.Ok);
+
+        Assert.False(new IconLibrary(sc.Root).ReadDetail(sc.Id)!.Pending);
+
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Coherent(Live(sc.Root, sc.Id)));
+    }
+
+    [Fact]
+    public void S6_現在の本体の判定では_名前とタグだけを変えた旧版のjsonでも_AかBかを見分ける()
+    {
+        // A と B で options が違う（v=2 と v=3）ので、名前を変えても、json の版は分かる
+        using var sc = Scenario.Create();
+        var (_, b) = Discover("replace");
+        CrashAt(sc, "replace", "prev.png");
+        OldUpdate(sc.Root, sc.Id, "旧版");
+        Assert.False(new IconLibrary(sc.Root).ReadDetail(sc.Id)!.Pending);
+        Assert.True(Coherent(Live(sc.Root, sc.Id)));
+        Assert.True((Live(sc.Root, sc.Id).Png ?? []).SequenceEqual(b.Png!));
+        Assert.Contains("\"v\": 3", File.ReadAllText(Path.Combine(sc.Root, sc.Id + ".json")));
+    }
+
+    [Fact]
+    public void S8_退避が別の操作の完全な版でも_journalのAと違えば_戻さない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        // 退避を、前の版 P の完全な複製に差し替える（ハッシュは自分の印と合うが、この journal の A ではない）
+        var nextDir = Path.Combine(sc.Root, ".previous", ".next");
+        foreach (var ext in new[] { ".json", ".png", ".source", ".gen" })
+        {
+            var src = Path.Combine(sc.Root, ".previous", sc.Id + ext);
+            var dst = Path.Combine(nextDir, sc.Id + ext);
+            if (File.Exists(src))
+            {
+                File.Copy(src, dst, true);
+            }
+            else if (File.Exists(dst))
+            {
+                File.Delete(dst);
+            }
+        }
+
+        var before = Live(sc.Root, sc.Id);
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+    }
+
+    [Fact]
+    public void 出口の戻す途中で落ちても_Aは退避に残り_もう一度で戻しきる()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        sc.Lib.Fault = s => { if (s == "rb.json") { throw new Crash(); } };
+        Assert.Throws<Crash>(() => sc.Lib.Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved));
+        sc.Lib.Fault = null;
+        Assert.True(HasCompleteCopy(sc, sc.A));
+
+        var r = new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved);
+
+        Assert.True(r.Ok);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void 出口の今の状態を使うは_退避のAを捨てず前の版へ昇格して残す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        var before = Live(sc.Root, sc.Id);
+
+        var r = new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.KeepCurrent);
+
+        Assert.True(r.Ok);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(new IconLibrary(sc.Root).HasPrevious(sc.Id));
+    }
+
+    [Fact]
+    public void 出口の保存前の版に戻すは_今の本体を前の版へ移してから戻す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        var before = Live(sc.Root, sc.Id);
+
+        var r = new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved);
+
+        Assert.True(r.Ok);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Prev(sc.Root, sc.Id).Same(before));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void 出口は_回復待ちのときだけ働き_ほかで書き込み中ならBusyを返す()
+    {
+        // 回復できる状態（判定 5）では、出口を選んでも、自動回復だけが行われ、前の版は P のまま
+        using var a = Scenario.Create();
+        CrashAt(a, "replace", "live.json");
+        var r = new IconLibrary(a.Root).Resolve(a.Id, IconLibrary.ResolveChoice.KeepCurrent);
+        Assert.True(r.Ok);
+        Assert.True(Live(a.Root, a.Id).Same(a.A));
+        Assert.True(Prev(a.Root, a.Id).Same(a.P));
+
+        using var b = Scenario.Create();
+        CrashAt(b, "replace", "live.json");
+        File.WriteAllText(JournalPath(b), "{\"v\":2}");
+        using var held = new FileStream(Path.Combine(b.Root, ".previous", b.Id + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var busy = new IconLibrary(b.Root).Resolve(b.Id, IconLibrary.ResolveChoice.KeepCurrent);
+        Assert.False(busy.Ok);
+        Assert.Equal(ReplaceReason.Busy, busy.Reason);
+        Assert.True(Journal(b.Root, b.Id));
     }
 }

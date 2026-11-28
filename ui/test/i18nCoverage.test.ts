@@ -73,7 +73,7 @@ describe('英語の辞書（アイコンエディタに足した、描いて編�
 describe('英語の辞書（tr(…) の文言：アイコンエディタとライブラリの画面）', () => {
   const trKeys = (text: string): string[] => {
     const out: string[] = [];
-    for (const m of text.matchAll(/(?<![\w.$])tr\('((?:[^'\\\n]|\\.)*)'/g)) out.push(m[1]!.replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
+    for (const m of text.matchAll(/(?<![\w.$])tr\('((?:[^'\\\n]|\\.)*)'/g)) out.push(m[1]!.replace(/\\n/g, '\n').replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
     return out;
   };
   it.each(['../src/icon/iconDialog.ts', '../src/dialogs/libraryDialog.ts'])('%s の tr(…) の文言がすべて辞書にある', (file) => {

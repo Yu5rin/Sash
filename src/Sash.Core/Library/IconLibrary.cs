@@ -55,6 +55,9 @@ public static class ReplaceReason
 
     /// <summary>前に止まった操作を回復できない（次の入口で、もう一度回復を試みる）。</summary>
     public const string Pending = "pending";
+
+    /// <summary>ほかで書き込み中（錠が取れない）。待てば済む。</summary>
+    public const string Busy = "busy";
 }
 
 /// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
@@ -613,6 +616,12 @@ public sealed partial class IconLibrary(string root)
     /// <summary>退避と journal を消す（best effort。journal は最後）。</summary>
     private void DropStaging(string id)
     {
+        // 退避を消す前に、本体と前の版が、電源が落ちても残るよう書き出す（失敗しても、警告扱いで続ける：退避が消えるのは、書き出せたとき以外もありうる点は SPEC に書いた）
+        foreach (var path in new[] { MetaPath(id), PngPath(id), SourcePath(id), PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id) })
+        {
+            TryFlush(path);
+        }
+
         foreach (var (step, path) in new[] { ("cleanup.png", NextPath(id, ".png")), ("cleanup.source", NextPath(id, ".source")), ("cleanup.json", NextPath(id, ".json")), ("cleanup.gen", NextPath(id, ".gen")), ("journal.delete", NextPath(id, ".journal")) })
         {
             try
@@ -627,6 +636,23 @@ public sealed partial class IconLibrary(string root)
             {
                 // 消せなくても、journal が残れば、次の入口の回復が片づける
             }
+        }
+    }
+
+    /// <summary>ファイルをディスクへ書き出す（Flush(true)）。できない環境・共有違反は無視する（書き出しは、念のためのもの）。</summary>
+    private static void TryFlush(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                fs.Flush(true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // 書き出せなくても、上書きは続ける
         }
     }
 
@@ -668,11 +694,28 @@ public sealed partial class IconLibrary(string root)
     private sealed record JournalDto(int V, string Op, FileHashes A, FileHashes B, string Created, long Gen);
 
     /// <summary>1 つの版の 3 ファイルのハッシュ（json・png・source）。</summary>
-    private sealed record FileHashes(string J, string P, string S);
+    private sealed record FileHashes(string J, string P, string S, string C);
 
     private static readonly JsonSerializerOptions JournalJson = new(JsonSerializerDefaults.Web);
 
-    private static FileHashes HashesOf(Snapshot s) => new(Sha(s.Json), Sha(s.Png), Sha(s.Source));
+    private static FileHashes HashesOf(Snapshot s) => new(Sha(s.Json), Sha(s.Png), Sha(s.Source), CoreHash(s.Json));
+
+    /// <summary>
+    /// json から名前とタグを除いたもののハッシュ（読めなければ空）。旧版の Update は、名前とタグだけを書き換えるので、
+    /// 本体の json が「A のもの」か「B のもの」かを、旧版の名前変更をまたいで見分けるのに使う（画像・options・元画像の名前などは変わらない）。
+    /// </summary>
+    private static string CoreHash(byte[]? json)
+    {
+        try
+        {
+            var icon = JsonSerializer.Deserialize<LibraryIcon>(json ?? [], Json);
+            return icon is null ? string.Empty : Sha(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(icon with { Name = string.Empty, Tags = [] }, Json)));
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
 
     private enum JournalKind
     {
@@ -698,7 +741,7 @@ public sealed partial class IconLibrary(string root)
                 return (JournalKind.Newer, null);
             }
 
-            return dto.V == 1 && dto.A is { J.Length: 64, P.Length: 64, S.Length: 64 } && dto.B is { J.Length: 64, P.Length: 64, S.Length: 64 } && !string.IsNullOrEmpty(dto.Created)
+            return dto.V == 1 && dto.A is { J.Length: 64, P.Length: 64, S.Length: 64, C: not null } && dto.B is { J.Length: 64, P.Length: 64, S.Length: 64, C: not null } && !string.IsNullOrEmpty(dto.Created)
                 ? (JournalKind.Ok, dto)
                 : (JournalKind.Unreadable, null);
         }
@@ -770,62 +813,100 @@ public sealed partial class IconLibrary(string root)
             var lj = Sha(live.Json);
             var lp = Sha(live.Png);
             var ls = Sha(live.Source);
+            var lc = CoreHash(live.Json);
             if (CreatedOf(live) is { } created && created != j.Created)
             {
                 DropStaging(id);
                 return Recovery.Recovered;
             }
 
-            var pngSrcA = lp == j.A.P && ls == j.A.S;
-            var pngSrcB = lp == j.B.P && ls == j.B.S;
-            var jsonA = lj == j.A.J;
-            var jsonB = lj == j.B.J;
-            if (pngSrcA && pngSrcB)
+            // 画像（png・source）の組と、json の「版」（exact＝A・B そのもの、core＝名前・タグだけ旧版が変えたもの）を調べる
+            var imgA = lp == j.A.P && ls == j.A.S;
+            var imgB = lp == j.B.P && ls == j.B.S;
+            var imgMixed = (lp == j.A.P || lp == j.B.P) && (ls == j.A.S || ls == j.B.S);
+            var jax = lj == j.A.J;
+            var jbx = lj == j.B.J;
+            var jac = lc.Length > 0 && lc == j.A.C;
+            var jbc = lc.Length > 0 && lc == j.B.C;
+            var act = Decide(imgA, imgB, imgMixed, jax, jbx, jac, jbc);
+            switch (act)
             {
-                // A と B で画像が同じ（json だけが違う）：json で見分ける。どちらでもなければ、決められない
-                if (jsonB)
-                {
+                case RecoveryAct.Done:
                     return Promote(id, j, revA, next);
-                }
-
-                if (jsonA)
-                {
+                case RecoveryAct.Drop:
                     DropStaging(id);
                     return Recovery.Recovered;
-                }
+                case RecoveryAct.RollbackFull:
+                case RecoveryAct.RollbackImages:
+                    if (next is null || next.Value.Gen.Revision != revA)
+                    {
+                        return Recovery.Pending;
+                    }
 
-                return Recovery.Pending;
-            }
+                    if (act == RecoveryAct.RollbackFull)
+                    {
+                        PutSet("rb", LivePaths(id), next.Value.Snap);
+                    }
+                    else
+                    {
+                        // json は、旧版が名前・タグだけを変えた A のもの：そのまま残し、画像だけ A に戻す
+                        Put("rb.png", PngPath(id), next.Value.Snap.Png);
+                        Put("rb.source", SourcePath(id), next.Value.Snap.Source);
+                    }
 
-            if (pngSrcB && !(jsonA && !jsonB))
-            {
-                return Promote(id, j, revA, next);
-            }
-
-            if (pngSrcA && !pngSrcB)
-            {
-                DropStaging(id);
-                return Recovery.Recovered;
-            }
-
-            if ((lj == j.A.J || lj == j.B.J) && (lp == j.A.P || lp == j.B.P) && (ls == j.A.S || ls == j.B.S))
-            {
-                if (next is null || next.Value.Gen.Revision != revA)
-                {
+                    DropStaging(id);
+                    return Recovery.Recovered;
+                default:
                     return Recovery.Pending;
-                }
-
-                PutSet("rb", LivePaths(id), next.Value.Snap);
-                DropStaging(id);
-                return Recovery.Recovered;
             }
-
-            return Recovery.Pending;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
             return Recovery.Pending;
         }
+    }
+
+    private enum RecoveryAct
+    {
+        /// <summary>入れ替えは済んでいる：昇格だけやり直す（本体は触らない）。</summary>
+        Done,
+        /// <summary>入れ替えは始まっていない：退避だけ消す（本体は触らない）。</summary>
+        Drop,
+        /// <summary>退避の A から本体の 3 ファイルを戻す。</summary>
+        RollbackFull,
+        /// <summary>画像だけ A へ戻す（json は旧版が名前・タグを変えた A のもの）。</summary>
+        RollbackImages,
+        /// <summary>決められない：何も書かない。</summary>
+        Pending,
+    }
+
+    /// <summary>本体の画像の組と json の版から、回復の動きを決める（判定 3〜6。SPEC §26.1）。B の json を失わず、A の json を失わない。</summary>
+    private static RecoveryAct Decide(bool imgA, bool imgB, bool imgMixed, bool jax, bool jbx, bool jac, bool jbc)
+    {
+        if (imgA && imgB)
+        {
+            // A と B で画像が同じ（json だけが違う）：json で見分ける
+            return jbx ? RecoveryAct.Done : jax ? RecoveryAct.Drop : jbc ? RecoveryAct.Done : jac ? RecoveryAct.Drop : RecoveryAct.Pending;
+        }
+
+        if (imgB)
+        {
+            // B の画像：json が B のもの（旧版の名前変更つきも）なら入れ替えは済んでいる。A のもの（json は最後に書くので、書く前）なら、画像を A へ戻す
+            return jbx ? RecoveryAct.Done : jax ? RecoveryAct.RollbackFull : jbc ? RecoveryAct.Done : jac ? RecoveryAct.RollbackImages : RecoveryAct.Pending;
+        }
+
+        if (imgA)
+        {
+            // A の画像：json が A のもの（旧版の名前変更つきも）なら始まっていない。B の json そのものなら、戻している途中（json が最後）なので、戻しきる
+            return jax || jac ? RecoveryAct.Drop : jbx ? RecoveryAct.RollbackFull : RecoveryAct.Pending;
+        }
+
+        if (imgMixed)
+        {
+            return jax || jbx ? RecoveryAct.RollbackFull : jac ? RecoveryAct.RollbackImages : RecoveryAct.Pending;
+        }
+
+        return RecoveryAct.Pending;
     }
 
     /// <summary>入れ替えは済んでいる：前の版がすでに A（この操作の世代）なら片づけるだけ、そうでなければ、退避から昇格をやり直す。本体には触らない。</summary>
@@ -902,6 +983,12 @@ public sealed partial class IconLibrary(string root)
         RestoreSaved,
     }
 
+    /// <summary>
+    /// 回復待ちの出口（Pending のときだけ実行する。錠を取ったあと、先に自動回復を試み、回復できたら何もしない）。錠が取れなければ Busy。
+    ///   Retry＝何もしない（もう一度試すだけ）。
+    ///   KeepCurrent＝今の本体を使う。退避の A は捨てず、前の版へ昇格して残す（退避が完全でなければ、退避と journal だけ捨てる）。
+    ///   RestoreSaved＝退避の A に戻す。今の本体は、前の版へ移してから戻す（混ざっているかもしれない状態のまま、前の版に残る。もう一度戻せる）。
+    /// </summary>
     public ReplaceResult Resolve(string id, ResolveChoice choice)
     {
         Checked(id);
@@ -913,38 +1000,54 @@ public sealed partial class IconLibrary(string root)
         try
         {
             Directory.CreateDirectory(PreviousDir);
-            using var guard = AcquireLock(id);
+            using var guard = AcquireLock(id, attempts: 4);
             if (guard is null)
             {
-                return Fail(ReplaceReason.Conflict);
+                return Fail(ReplaceReason.Busy);
             }
 
+            if (RecoverLocked(id) != Recovery.Pending)
+            {
+                return new ReplaceResult(true, Revision(id), null);
+            }
+
+            var next = ValidNext(id);
             switch (choice)
             {
                 case ResolveChoice.Retry:
-                    break;
+                    return new ReplaceResult(false, Revision(id), ReplaceReason.Pending, true);
                 case ResolveChoice.KeepCurrent:
-                    // 本体はそのまま。退避と journal を捨てる（前の版は、印と 3 ファイルが合わなければ使われない）
-                    DropStaging(id);
+                    if (next is not null)
+                    {
+                        PromoteFrom(id, next.Value.Snap, GenText(next.Value.Gen.Revision, next.Value.Gen.CreatedAt, next.Value.Gen.Number));
+                    }
+                    else
+                    {
+                        DropStaging(id);
+                    }
+
                     break;
                 case ResolveChoice.RestoreSaved:
-                    var next = ValidNext(id);
                     if (next is null)
                     {
                         return Fail(ReplaceReason.NotFound);
                     }
 
+                    // 今の本体を前の版へ移してから、退避の A を本体へ書く（A は、書き終えるまで退避に残る）
+                    var current = Read(LivePaths(id));
+                    var number = (ReadGen(GenPath(id))?.Number ?? 0) + 1;
+                    PutSet("prev", PreviousPaths(id), current);
+                    Put("prev.gen", GenPath(id), System.Text.Encoding.UTF8.GetBytes(GenText(current, DateTimeOffset.Parse(next.Value.Gen.CreatedAt, System.Globalization.CultureInfo.InvariantCulture), number)));
                     PutSet("rb", LivePaths(id), next.Value.Snap);
                     DropStaging(id);
                     break;
             }
 
-            var pending = RecoverLocked(id) == Recovery.Pending;
-            return new ReplaceResult(!pending, Revision(id), pending ? ReplaceReason.Pending : null, pending);
+            return new ReplaceResult(true, Revision(id), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Fail(ReasonOf(ex));
+            return Fail(ReasonOf(ex), pending: true);
         }
     }
 

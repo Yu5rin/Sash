@@ -68,4 +68,7 @@ export const en: Readonly<Record<string, string>> = {
   '今の状態を使う': 'Use the current state',
   'まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。': 'Could not recover yet. Choose another option, or delete the icon.',
   '前の版を準備中です（次にこのアイコンを開くとき、自動で完了します）': 'The previous version is being prepared (it will finish automatically the next time this icon is opened).',
+  '「{name}」の前回の保存が途中で止まったままで、自動では回復できません。どれを選んでも、保存前の版と今の中身のどちらも消えずに残ります（残るのは、前の版として）。\n\n・回復を試みる：何も変えず、もう一度試します（ほかで保存中のときなど）。\n・保存前の版に戻す：保存前の版を本体に戻します。今の中身（食い違っているかもしれません）は、前の版に移ります。\n・今の状態を使う：今の中身を本体として使います。保存前の版は、前の版に移ります。\n\nどちらでも抜けられないときは、アイコンを削除してください。': 'The last save of "{name}" is still stopped halfway and cannot be recovered automatically. Whichever you choose, both the pre-save version and the current contents are kept (as the previous version).\n\n- Try to recover: changes nothing and tries again (for example when it is being saved elsewhere).\n- Go back to the pre-save version: puts the pre-save version back. The current contents (possibly inconsistent) move to the previous version.\n- Use the current state: uses the current contents. The pre-save version moves to the previous version.\n\nIf none of these works, delete the icon.',
+  '「{name}」は、ほかで保存中です。少し待ってから、もう一度試してください。': '"{name}" is being saved elsewhere. Wait a moment and try again.',
+  '前回の保存が途中で止まっています。前の版は準備中です。回復の方法を選びます': 'The last save stopped halfway. The previous version is being prepared. Choose how to recover.',
 };

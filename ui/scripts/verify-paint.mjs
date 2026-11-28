@@ -2147,11 +2147,22 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await lib(page, `hook.setPending('${id}');`);
   await openLibraryManager(page);
   await topModal(page).locator('.library-grid .library-item').first().hover();
-  const prep = await page.evaluate(() => { const b = document.querySelector('.library-item .restore'); return b ? { disabled: b.disabled, title: b.title } : null; });
-  check('回復待ちのアイコンは、［前の版に戻す］が押せず、理由（準備中）が出る', prep !== null && prep.disabled && /準備中/.test(prep.title), JSON.stringify(prep));
+  const prep = await page.evaluate(() => { const b = document.querySelector('.library-item .recover'); return { recover: b ? { disabled: b.disabled, title: b.title } : null, restore: document.querySelectorAll('.library-item .restore').length }; });
+  check('回復待ちのアイコンは、［前の版に戻す］の代わりに［回復］が出て、前の版は準備中と分かる', prep.recover !== null && !prep.recover.disabled && /準備中/.test(prep.recover.title) && prep.restore === 0, JSON.stringify(prep));
   await page.screenshot({ path: `${SHOTS}/81-preparing.png` });
+  // 管理の一覧（ツール）から、回復の方法を選べる（説明に、何が残るかが書いてある）
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(300);
+  const mt = await topModal(page).locator('h2').first().textContent();
+  const mm = await topModal(page).locator('.modal-message').textContent();
+  check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /前の版として/.test(mm ?? '') && /削除してください/.test(mm ?? ''), `${mt} / ${mm}`);
+  await page.screenshot({ path: `${SHOTS}/84-manager-recover.png` });
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  check('［回復を試みる］のあと、準備中の表示が消え、前の版の操作が戻る', (await page.locator('.library-item .recover').count()) === 0);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
+  await lib(page, `hook.setPending('${id}');`);
   await openFromLibrary(page);
   const ttl = await topModal(page).locator('h2').first().textContent();
   const opts = await topModal(page).locator('footer button').allTextContents();
