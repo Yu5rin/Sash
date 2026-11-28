@@ -230,7 +230,7 @@ describe('ほかの入口', () => {
   it('ライブラリのアイコンを分割ボタンに設定すると、中のボタンに image が付く。選択は分割ボタンのまま、元に戻すは 1 回', () => {
     select('sp');
     const before = xml();
-    applyLibraryIcon(pathOf(el('sp')), { id: 'x', name: 'star', tags: [], png: 'iVBORw0KGgo=', source: null, sourceName: null, sourceContentType: null, options: null });
+    applyLibraryIcon(pathOf(el('sp')), { id: 'x', name: 'star', tags: [], png: 'iVBORw0KGgo=', source: null, sourceName: null, sourceContentType: null, options: null, revision: 'r1', hasPrevious: false });
     expect(el('spb').getAttribute('image')).toBe('img_star');
     expect(el('spb').hasAttribute('imageMso')).toBe(false);
     expect(el('sp').hasAttribute('image')).toBe(false);
@@ -373,7 +373,7 @@ describe('見直しでの修正', () => {
     openIconDialog(pathOf(el('sp0')), undefined, undefined, { onClose: (a) => closed.push(a) });
     openIconDialog(pathOf(el('t')), undefined, undefined, { onClose: (a) => closed.push(a) });
     expect(closed).toEqual([false, false]);
-    const detail = { id: 'x', name: 'star', tags: [], png: 'iVBORw0KGgo=', source: null, sourceName: null, sourceContentType: null, options: null };
+    const detail = { id: 'x', name: 'star', tags: [], png: 'iVBORw0KGgo=', source: null, sourceName: null, sourceContentType: null, options: null, revision: 'r1', hasPrevious: false };
     applyLibraryIcon(pathOf(el('sp0')), detail);
     applyLibraryIcon(pathOf(el('t')), detail);
     expect(xml()).toBe(before);

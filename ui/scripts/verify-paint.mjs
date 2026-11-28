@@ -13,6 +13,9 @@ const BASE = process.argv[2] ?? 'http://localhost:5411';
 const SHOTS = process.env.SHOTS ?? 'paint-shots';
 mkdirSync(SHOTS, { recursive: true });
 
+// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は全体を通す）
+const ONLY_NEW = process.env.ONLY === 'new';
+
 let failures = 0;
 const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${ok ? '' : `  ${detail}`}`);
@@ -34,7 +37,7 @@ async function newPage(opts = {}) {
   if (!opts.guide) await ctx.addInitScript(() => localStorage.setItem('sash.paint.guide', '1'));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); failures++; });
-  await page.goto(`${BASE}/?sample`);
+  await page.goto(`${BASE}/?sample${opts.query ?? ''}`);
   await page.waitForTimeout(2200);
   return page;
 }
@@ -158,6 +161,7 @@ const GREEN = [0, 255, 0, 255];
 const TRANSPARENT = [0, 0, 0, 0];
 
 // ---------------------------------------------------------------------------------------------
+if (!ONLY_NEW) {
 console.log('== 1. 新しく描く（32）：鉛筆・右クリック・塗りつぶし・スポイト・選択して動かす・Delete・元に戻す／やり直し → 完了 → 設定する');
 {
   const page = await newPage({ guide: true });
@@ -446,9 +450,9 @@ console.log('== 5. 拡大・グリッド・パン・色の選択・実寸プレ�
 }
 
 // ---------------------------------------------------------------------------------------------
-console.log('== 6. ライブラリへ保存 → ライブラリから開いて描き直す（別のアイコン -2 になる）');
+console.log('== 6. ライブラリへ保存 → ライブラリから開いて描き直す（共有フォルダのつもり：既定は別のアイコン -2。自分のフォルダの上書きは 24 節）');
 {
-  const page = await newPage();
+  const page = await newPage({ query: '&libraryShared' });
   await openIconEditor(page);
   await drawNew(page, 16);
   await setPrimary(page, '#ff0000');
@@ -1010,6 +1014,8 @@ console.log('== 15. Space を押したままの矢印・画面の外のカーソ
 }
 
 
+}
+
 // ---------------------------------------------------------------------------------------------
 // 0.4.1：設定済みのアイコンの編集・塗り絵・太さ・なめらかさ・ライブラリの空の扱い
 // ページの中で app と model を使って文を実行する（文字列の評価は CDP 経由なので、ページの CSP に止められない）
@@ -1031,6 +1037,7 @@ async function selectImageButton(page) {
     return { id: els[0].getAttribute('id'), image: els[0].getAttribute('image'), n: els.length };`);
 }
 
+if (!ONLY_NEW) {
 console.log('== 16. 設定済みの埋め込み画像を、あとから描いて編集する（ブックを開き直した状態＝edit なし）');
 {
   const page = await newPage();
@@ -1435,6 +1442,169 @@ console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
     await page.close();
   }
 }
+
+}
+
+// NEWSECTIONS
+// ---------------------------------------------------------------------------------------------
+// 0.5.0 第 1 回：ライブラリの上書き保存・左右対称・手ぶれ補正・リボンでの見え方（SPEC §26）
+const lib = (page, src) => page.evaluate(`(async () => { const { invoke } = await window.__mod('bridge.ts'); const hook = window.__sashMockLibrary; ${src} })()`);
+const libPng = (page, id) => lib(page, `return hook.png('${id}');`);
+
+/** 描いた 16×16 の赤い線を［ライブラリにも保存］して設定し、ライブラリのアイコンの id を返す。 */
+async function seedLibraryIcon(page, color = '#ff0000') {
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  await setPrimary(page, color);
+  await drag(page, 16, [[2, 2], [12, 2]]);
+  await drag(page, 16, [[12, 2], [12, 12]]);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  await apply(page);
+  await page.waitForTimeout(400);
+  return (await lib(page, 'return hook.ids();'))[0];
+}
+
+/** アイコンエディタを開き、ライブラリの最初のアイコンを選んで開き直す。 */
+async function openFromLibrary(page) {
+  await openIconEditor(page);
+  await page.locator('.icon-sources button:has-text("ライブラリ"), .icon-sources button:has-text("Library")').click();
+  await page.waitForTimeout(500);
+  await page.locator('.library-grid .library-item').first().click();
+  await page.waitForTimeout(900);
+}
+
+async function openLibraryManager(page) {
+  await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+  await page.waitForTimeout(250);
+  await page.locator('text=/アイコンライブラリ…|Icon library…/').first().click();
+  await page.waitForTimeout(600);
+}
+
+console.log('== 24. ライブラリの上書き保存（自分のフォルダ：既定は上書き）・前の版に戻す');
+{
+  const page = await newPage();
+  const id = await seedLibraryIcon(page);
+  // ライブラリの名前を、画像の名前（img_…）とは別のものにしておく（上書きで img_… に書き換わらないことを確かめるため）
+  await lib(page, `hook.rename('${id}', '請求書');`);
+  const rev1 = await lib(page, `return hook.revision('${id}');`);
+  const png1 = await libPng(page, id);
+  const name1 = await lib(page, `return (await invoke('library.get', { id: '${id}' })).name;`);
+  await openFromLibrary(page);
+  const mode = await page.evaluate(() => ({ visible: !document.querySelector('.library-mode').hidden, overwrite: document.querySelector('[data-lib-mode=overwrite]').checked, nw: document.querySelector('[data-lib-mode=new]').checked, tags: document.querySelector('.icon-options input[type=text][placeholder]')?.value }));
+  check('ライブラリから開くと、保存のしかたの選択が出て、自分のフォルダなので既定は上書き', mode.visible && mode.overwrite && !mode.nw, JSON.stringify(mode));
+  await page.screenshot({ path: `${SHOTS}/40-overwrite-choice.png` });
+  // 何も変えずに保存しても、ライブラリは書き換わらない
+  const box = page.locator('.icon-options input[type=checkbox]').last();
+  await box.check();
+  await page.screenshot({ path: `${SHOTS}/41-overwrite-checked.png` });
+  await apply(page);
+  await page.waitForTimeout(500);
+  check('何も変えずに［設定する］を押しても、ライブラリは書き換わらない（revision が同じ）', (await lib(page, `return hook.revision('${id}');`)) === rev1);
+  check('そのとき、書かなかったことを知らせる', (await page.locator('.toast, [role=status]').allTextContents()).join('').includes('変更がない'));
+  await page.keyboard.press('Escape');
+
+  await openFromLibrary(page);
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(400);
+  await setPrimary(page, '#0000ff');
+  await click(page, 16, 7, 7);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  await apply(page);
+  await page.waitForTimeout(600);
+  const after = await lib(page, `return { ids: hook.ids(), rev: hook.revision('${id}'), png: hook.png('${id}'), detail: await invoke('library.get', { id: '${id}' }) };`);
+  check('上書きすると、一覧は 1 件のまま（-2 が増えない）', after.ids.length === 1 && after.ids[0] === id, JSON.stringify(after.ids));
+  check('上書きしたので、画像と revision が変わる', after.png !== png1 && after.rev !== rev1);
+  check('名前は変わらない（画像の名前 img_… に書き換わらない）', after.detail.name === '請求書' && name1 === '請求書', `${name1} → ${after.detail.name}`);
+  check('前の版が 1 つ残る', after.detail.hasPrevious === true);
+  check('上書きしたことを知らせる', (await page.locator('.toast, [role=status]').allTextContents()).join('').includes('上書きしました'));
+  await page.screenshot({ path: `${SHOTS}/42-overwritten.png` });
+
+  // ライブラリの画面から、前の版に戻す → もう一度で戻す前に戻る
+  await openLibraryManager(page);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await page.screenshot({ path: `${SHOTS}/43-library-restore-button.png` });
+  const restoreBtn = topModal(page).locator('.library-item .restore');
+  check('上書きしたアイコンに［前の版に戻す］が出る', (await restoreBtn.count()) === 1);
+  await restoreBtn.click();
+  await page.waitForTimeout(300);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(600);
+  check('前の版に戻すと、上書きする前の画像に戻る', (await libPng(page, id)) === png1);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .restore').click();
+  await page.waitForTimeout(300);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(600);
+  check('もう一度押すと、戻す前（上書きした版）に戻る', (await libPng(page, id)) === after.png);
+  await page.context().close();
+}
+
+console.log('== 25. 共有フォルダ：既定は別のアイコン・衝突・書き込めない');
+{
+  // 共有フォルダ（?libraryShared）：既定は別のアイコン。上書きに切り替えることもできる
+  const page = await newPage({ query: '&libraryShared' });
+  const id = await seedLibraryIcon(page);
+  await openFromLibrary(page);
+  const m = await page.evaluate(() => ({ overwrite: document.querySelector('[data-lib-mode=overwrite]').checked, nw: document.querySelector('[data-lib-mode=new]').checked, note: document.querySelector('[data-lib-note]').textContent }));
+  check('共有フォルダでは、既定は「別のアイコンとして保存」で、ほかの人にも影響する注記が出る', m.nw && !m.overwrite && /共有フォルダ/.test(m.note), JSON.stringify(m));
+  await page.screenshot({ path: `${SHOTS}/44-shared-default.png` });
+  // 保存のときに選び直す：上書き → 開いたあとに、ほかの人が先に変えた → 衝突の確認 → 別のアイコンとして保存
+  await page.locator('[data-lib-mode=overwrite]').check();
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(400);
+  await setPrimary(page, '#00aa00');
+  await click(page, 16, 3, 9);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  const png0 = await libPng(page, id);
+  await lib(page, `hook.touch('${id}');`);
+  await apply(page);
+  await page.waitForTimeout(600);
+  const dlg = await topModal(page).locator('h2, .modal-title, header').first().textContent();
+  check('ほかで先に変更されたとき、衝突の確認が出る', /先に変更/.test(dlg ?? ''), dlg ?? '');
+  const labels = await topModal(page).locator('footer button').allTextContents();
+  check('衝突の確認の選択肢は［別のアイコンとして保存］［それでも上書き］［保存しない］', labels.some((l) => /別のアイコン/.test(l)) && labels.some((l) => /それでも上書き/.test(l)) && labels.some((l) => /保存しない/.test(l)), labels.join('|'));
+  await page.screenshot({ path: `${SHOTS}/45-conflict.png` });
+  await topModal(page).locator('footer button:has-text("別のアイコン")').click();
+  await page.waitForTimeout(600);
+  const ids = await lib(page, 'return hook.ids();');
+  check('［別のアイコンとして保存］で 2 件になり、元のアイコンは書き換わらない', ids.length === 2 && (await libPng(page, id)) === png0, JSON.stringify(ids));
+  check('別のアイコンの名前は、元のアイコンの名前（img_… ではない）', await lib(page, `return (await invoke('library.get', { id: hook.ids()[1] })).name === '${id}';`));
+
+  // 衝突 →［それでも上書き］：今の中身の上に上書きし、先に変えられた版が前の版に残る
+  await openFromLibrary(page);
+  await page.locator('[data-lib-mode=overwrite]').check();
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(400);
+  await setPrimary(page, '#aa00aa');
+  await click(page, 16, 5, 5);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  const target = (await lib(page, 'return hook.ids();'))[0];
+  const before = await libPng(page, target);
+  await lib(page, `hook.touch('${target}');`);
+  await apply(page);
+  await page.waitForTimeout(600);
+  await topModal(page).locator('footer button:has-text("それでも上書き")').click();
+  await page.waitForTimeout(600);
+  check('［それでも上書き］で、件数は増えず、画像が変わる', (await lib(page, 'return hook.ids().length;')) === 2 && (await libPng(page, target)) !== before);
+  await page.context().close();
+
+  // 書き込めない共有フォルダ（?libraryReadonly）：上書きは選べず、別のアイコンとして保存へ
+  const ro = await newPage({ query: '&libraryReadonly' });
+  await seedLibraryIcon(ro);
+  await openFromLibrary(ro);
+  const r = await ro.evaluate(() => ({ disabled: document.querySelector('[data-lib-mode=overwrite]').disabled, nw: document.querySelector('[data-lib-mode=new]').checked, note: document.querySelector('[data-lib-note]').textContent }));
+  check('書き込めない保存先では、上書きを選べず、理由を示す', r.disabled && r.nw && /書き込めない/.test(r.note), JSON.stringify(r));
+  await ro.screenshot({ path: `${SHOTS}/46-readonly.png` });
+  await ro.context().close();
+}
+
 
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);

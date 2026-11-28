@@ -881,6 +881,9 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .icon-paint-edit[hidden] { display: none; }
 .icon-options { gap: 4px; }
 .icon-opt-section { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.library-mode { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-1) var(--sp-4); }
+.library-mode.off { opacity: 0.55; }
+.library-mode p { margin: 0; }
 .icon-opt-section h4 { margin: var(--sp-4) 0 0; padding: 0 0 var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--text-subtle); border-bottom: 1px solid var(--border); }
 .icon-opt-section:first-child h4 { margin-top: 0; }
 .icon-options.disabled { opacity: 0.5; }

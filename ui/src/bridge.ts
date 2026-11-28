@@ -128,6 +128,24 @@ export interface LibraryIconDto {
   favorite: boolean;
   /** PNG の base64。 */
   png: string;
+  /** 上書き前の版が残っているか（［前の版に戻す］を出すか）。 */
+  hasPrevious?: boolean;
+}
+
+/** 上書き・前の版への復元の結果。ok でなければ何も書き換えていない。reason は conflict / notFound / broken / denied / unreachable / pathTooLong。 */
+export interface LibraryReplaceResult {
+  ok: boolean;
+  revision?: string | null;
+  reason?: string | null;
+}
+
+/** 保存先の状態（上書きの既定を決めるのに使う）。 */
+export interface LibraryProbeDto {
+  root: string;
+  exists: boolean;
+  writable: boolean;
+  /** 共有フォルダ（UNC・ネットワークドライブ）か。 */
+  network: boolean;
 }
 
 export interface LibraryIconDetail {
@@ -139,6 +157,9 @@ export interface LibraryIconDetail {
   sourceName: string | null;
   sourceContentType: string | null;
   options: Record<string, unknown> | null;
+  /** json・png・source の中身の指紋。上書きのとき、開いたあとに変えられていないかを見るために送り返す（中身は意味を持たない文字列として扱う）。 */
+  revision: string;
+  hasPrevious: boolean;
 }
 
 /** バックアップ 1 つ分（backup.list）。 */
@@ -260,7 +281,12 @@ export interface HostApi {
   /** 登録件数だけ（PNG を読まない）。「ライブラリが空か」を知るのに使う。 */
   'library.count': { req: undefined; res: { count: number } };
   'library.get': { req: { id: string }; res: LibraryIconDetail | null };
-  'library.save': { req: { name: string; tags: string[]; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown }; res: { id: string } };
+  'library.save': { req: { name: string; tags: string[]; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown }; res: { id: string; revision: string } };
+  /** 上書き保存（SPEC §26.1）。name・tags は変えるときだけ渡す。revision は開いたときのもの。 */
+  'library.replace': { req: { id: string; revision: string; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown; name?: string; tags?: string[] }; res: LibraryReplaceResult };
+  /** 上書きする前の版に戻す（今の版と入れ替える）。 */
+  'library.restorePrevious': { req: { id: string; revision: string }; res: LibraryReplaceResult };
+  'library.probe': { req: undefined; res: LibraryProbeDto };
   'library.update': { req: { id: string; name?: string; tags?: string[] }; res: unknown };
   'library.delete': { req: { id: string }; res: null };
   'library.chooseFolder': { req: undefined; res: string | null };
@@ -511,7 +537,29 @@ const mockVbaModules: VbaModuleDto[] = [
 /** ブラウザ実行中の退避の置き場（?recovery を付けると、サンプルのブックの退避が残っているものとして始める）。 */
 const mockRecoveries = new Map<string, RecoveryEntryDto>();
 /** ブラウザ実行中のアイコンライブラリ（このページの間だけ。保存と読み込みの流れを画面で確かめるため）。 */
-const mockLibrary = new Map<string, LibraryIconDetail & { createdAt: string }>();
+type MockLibraryEntry = Omit<LibraryIconDetail, 'revision' | 'hasPrevious'> & { createdAt: string; rev: number; previous: Omit<MockLibraryEntry, 'previous'> | null };
+const mockLibrary = new Map<string, MockLibraryEntry>();
+const mockRevision = (e: MockLibraryEntry) => `r${e.rev}`;
+const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null });
+// 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
+if (typeof window !== 'undefined' && !window.chrome?.webview) {
+  (window as unknown as { __sashMockLibrary: unknown }).__sashMockLibrary = {
+    touch: (id: string) => {
+      const e = mockLibrary.get(id);
+      if (e) e.rev++;
+    },
+    rename: (id: string, name: string) => {
+      const e = mockLibrary.get(id);
+      if (e) {
+        e.name = name;
+        e.rev++;
+      }
+    },
+    revision: (id: string) => (mockLibrary.has(id) ? mockRevision(mockLibrary.get(id)!) : null),
+    png: (id: string) => mockLibrary.get(id)?.png ?? null,
+    ids: () => [...mockLibrary.keys()],
+  };
+}
 if (mockParams.has('recovery')) {
   mockRecoveries.set('C:\\sample\\集計ツール.xlam', {
     path: 'C:\\sample\\集計ツール.xlam',
@@ -681,7 +729,7 @@ const mock = {
         if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
         return r({
           root: t('(ブラウザ実行中)'),
-          icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png })),
+          icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png, hasPrevious: d.previous !== null })),
         });
       case 'library.count':
         if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
@@ -690,14 +738,37 @@ const mock = {
         mockLibrary.delete((payload as { id: string }).id);
         return r(null);
       case 'library.get':
-        return r(mockLibrary.get((payload as { id: string }).id) ?? null);
+        return r(mockLibrary.has((payload as { id: string }).id) ? mockDetail(mockLibrary.get((payload as { id: string }).id)!) : null);
+      case 'library.probe':
+        // ?libraryShared：共有フォルダのつもり。?libraryReadonly：書き込めない共有フォルダのつもり
+        return r({ root: t('(ブラウザ実行中)'), exists: true, writable: !mockParams.has('libraryReadonly'), network: mockParams.has('libraryShared') || mockParams.has('libraryReadonly') });
+      case 'library.replace': {
+        const p = payload as { id: string; revision: string; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown; name?: string; tags?: string[] };
+        const cur = mockLibrary.get(p.id);
+        if (!cur) return r({ ok: false, reason: 'notFound' });
+        if (mockParams.has('libraryReadonly')) return r({ ok: false, reason: 'denied' });
+        if (mockRevision(cur) !== p.revision) return r({ ok: false, reason: 'conflict' });
+        const { previous: _drop, ...snap } = cur;
+        mockLibrary.set(p.id, { ...cur, previous: snap, rev: cur.rev + 1, png: p.png, source: p.source ?? null, sourceName: p.source ? (p.sourceName ?? null) : null, sourceContentType: p.source ? (p.sourceContentType ?? null) : null, options: (p.options as Record<string, unknown> | undefined) ?? null, name: p.name?.trim() || cur.name, tags: p.tags ?? cur.tags });
+        return r({ ok: true, revision: mockRevision(mockLibrary.get(p.id)!) });
+      }
+      case 'library.restorePrevious': {
+        const p = payload as { id: string; revision: string };
+        const cur = mockLibrary.get(p.id);
+        if (!cur) return r({ ok: false, reason: 'notFound' });
+        if (mockRevision(cur) !== p.revision) return r({ ok: false, reason: 'conflict' });
+        if (!cur.previous) return r({ ok: false, reason: 'notFound' });
+        const { previous, ...now } = cur;
+        mockLibrary.set(p.id, { ...previous, createdAt: cur.createdAt, rev: cur.rev + 1, previous: now });
+        return r({ ok: true, revision: mockRevision(mockLibrary.get(p.id)!) });
+      }
       case 'library.save': {
         // 本物のホストと同じく、同じ名前は上書きせず -2 を付けた別のアイコンにする
         const p = payload as { name: string; tags: string[]; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown };
         let id = p.name;
         for (let n = 2; mockLibrary.has(id); n++) id = `${p.name}-${n}`;
-        mockLibrary.set(id, { id, name: id, tags: p.tags, png: p.png, source: p.source ?? null, sourceName: p.sourceName ?? null, sourceContentType: p.sourceContentType ?? null, options: (p.options as Record<string, unknown> | undefined) ?? null, createdAt: new Date().toISOString() });
-        return r({ id });
+        mockLibrary.set(id, { id, name: p.name, tags: p.tags, png: p.png, source: p.source ?? null, sourceName: p.sourceName ?? null, sourceContentType: p.sourceContentType ?? null, options: (p.options as Record<string, unknown> | undefined) ?? null, createdAt: new Date().toISOString(), rev: 1, previous: null });
+        return r({ id, revision: 'r1' });
       }
       case 'vba.read':
         // ?excel を付けると、Excel で開いているブックの VBA（引数なしの Sub・Private・引数あり・Function・シートのもの）があるものとして動かせる

@@ -100,6 +100,38 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
     });
   };
 
+  /** 上書きする前の版に戻す（今の版と入れ替わるので、もう一度押すと戻す前に戻る）。 */
+  const restore = async (icon: LibraryIconDto) => {
+    const r = await ask(tr('前の版に戻す'), tr('「{name}」を、上書きする前の版に戻します。今の版は「前の版」として残るので、もう一度押すと元に戻せます。共有フォルダの場合は、ほかの人のライブラリでも変わります。', { name: icon.name }), [
+      { value: 'ok', label: tr('前の版に戻す'), primary: true },
+      { value: 'cancel', label: tr('キャンセル') },
+    ]);
+    if (r !== 'ok') return;
+    await guard(async () => {
+      const now = await invoke('library.get', { id: icon.id });
+      if (!now) {
+        toast?.(tr('アイコン「{name}」が見つかりません', { name: icon.name }), 'error');
+        return;
+      }
+      const res = await invoke('library.restorePrevious', { id: icon.id, revision: now.revision });
+      if (!res.ok) {
+        toast?.(res.reason === 'conflict' ? tr('ほかで先に変更されたため、戻せませんでした。一覧を開き直してください') : tr('前の版に戻せませんでした（書き込めない、または前の版がありません）'), 'error');
+        return;
+      }
+      // 戻した版の見た目・名前・タグを、一覧に反映する
+      const back = await invoke('library.get', { id: icon.id });
+      if (back) {
+        icon.png = back.png;
+        icon.name = back.name;
+        icon.tags = back.tags;
+        icon.hasSource = back.source !== null;
+        icon.hasPrevious = back.hasPrevious;
+      }
+      render();
+      toast?.(tr('「{name}」を前の版に戻しました', { name: icon.name }), 'success');
+    });
+  };
+
   const remove = async (icon: LibraryIconDto) => {
     const r = await ask(tr('アイコンを削除'), tr('ライブラリから「{name}」を削除します。共有フォルダの場合は、ほかの人のライブラリからも消えます。', { name: icon.name }), [
       { value: 'ok', label: tr('削除する'), primary: true },
@@ -141,6 +173,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
             { class: 'library-actions' },
             h('button', { type: 'button', class: `icon-button fav${icon.favorite ? ' on' : ''}`, title: tr('お気に入り'), onclick: (e: MouseEvent) => { e.stopPropagation(); void guard(async () => { icon.favorite = await invoke('library.toggleFavorite', { id: icon.id }); render(); }); } }, svg(uiIcons.star)),
             h('button', { type: 'button', class: 'icon-button', title: tr('名前とタグ'), onclick: (e: MouseEvent) => { e.stopPropagation(); void edit(icon); } }, svg(uiIcons.format)),
+            icon.hasPrevious ? h('button', { type: 'button', class: 'icon-button restore', title: tr('前の版に戻す'), 'aria-label': tr('前の版に戻す'), onclick: (e: MouseEvent) => { e.stopPropagation(); void restore(icon); } }, svg(uiIcons.undo)) : null,
             h('button', { type: 'button', class: 'icon-button', title: tr('削除'), onclick: (e: MouseEvent) => { e.stopPropagation(); void remove(icon); } }, svg(uiIcons.trash)),
           ),
         ),
