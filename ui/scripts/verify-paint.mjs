@@ -1340,6 +1340,7 @@ console.log('== 22. ライブラリの空の扱いを、実際の保存・削除
   await page.locator('text=/アイコンライブラリ…/').first().click();
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${SHOTS}/28-library-one.png` });
+  await topModal(page).locator('.library-grid .library-item').first().hover();
   await topModal(page).locator('.library-item button[title="削除"], .library-grid button[title="削除"]').first().click();
   await page.waitForTimeout(300);
   await topModal(page).locator('footer button.primary').click();
