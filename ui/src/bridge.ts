@@ -675,6 +675,8 @@ const mock = {
       case 'update.check':
         return r({ status: 'upToDate', current: 'dev', latest: null, notes: null, canInstall: false, reason: null, pageUrl: 'https://github.com/Yu5rin/Sash/releases/latest', source: 'https://github.com/Yu5rin/Sash', managedByAdmin: false });
       case 'library.list':
+        // ?libraryError：共有フォルダにつながらないときの動きを確かめるため、一覧の取得を失敗させる
+        if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
         return r({
           root: t('(ブラウザ実行中)'),
           icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png })),

@@ -8,6 +8,7 @@ import { pickMacro } from '../dialogs/macroDialog';
 import { copyText, notify, runEdit } from '../clipboard';
 import { openCatalog } from '../dialogs/catalogDialog';
 import { openLibrary } from '../dialogs/libraryDialog';
+import { bindLibraryChoice } from '../libraryCount';
 import { h, svg } from '../dom';
 import { applyLibraryIcon, openFluentIcons, openIconDialog } from '../icon/iconDialog';
 import { kindIcon, uiIcons } from '../icons';
@@ -1045,17 +1046,16 @@ function iconRow(el: Element, key: string): HTMLElement {
               (picked) => !picked && cancelPending(),
             ),
         }, t('アイコン集')),
-        h('button', {
+        libraryChoiceButton({
           type: 'button',
           class: 'small',
-          title: t('アイコンライブラリから選ぶ'),
           onclick: () =>
             void openLibrary((d) => {
               pendingIcon = null;
               const path = nowPath();
               if (path) applyLibraryIcon(path, d);
             }, (m, k) => notify({ kind: k ?? 'info', message: m }), { onClose: (picked) => !picked && cancelPending() }),
-        }, t('ライブラリ')),
+        }),
       ),
     );
   } else if (mode === 'getImage') {
@@ -1089,4 +1089,11 @@ export async function runAssignMacro(el: Element, attr: string): Promise<void> {
 function describeForMacro(el: Element): string {
   const name = el.getAttribute('label') || el.getAttribute('id') || el.localName;
   return `${name}（${titleOf(el.localName)}）`;
+}
+
+/** ［ライブラリ］（ライブラリから選ぶ）。ライブラリが空のときは押せず、理由を添える（SPEC §25.17）。 */
+function libraryChoiceButton(o: { type: 'button'; class: string; onclick: () => void }): HTMLButtonElement {
+  const b = h('button', o, t('ライブラリ')) as HTMLButtonElement;
+  bindLibraryChoice(b, t('アイコンライブラリから選ぶ'));
+  return b;
 }

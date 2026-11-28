@@ -18,6 +18,7 @@ import { $, debounce, h, svg } from './dom';
 import { lang, storeLang, t, translateDocument } from './i18n';
 import { applyLibraryIcon, openIconDialog } from './icon/iconDialog';
 import { openLibrary } from './dialogs/libraryDialog';
+import { libraryEmptyReason, libraryKnownEmpty } from './libraryCount';
 import { uiIcons } from './icons';
 import { mountLayout } from './layout';
 import { delegatesToInner, iconTargetPath } from './iconTarget';
@@ -951,7 +952,12 @@ mountInspector($('inspector'), {
   pickFromLibrary: () => {
     const store = app.store;
     const target = store?.selection ? iconTargetPath(store.doc, store.selection) : null;
-    if (target) void openOnce('library', () => openLibrary((d) => applyLibraryIcon(target, d), notify));
+    if (!target) return;
+    if (libraryKnownEmpty()) {
+      notify(libraryEmptyReason(), 'warning');
+      return;
+    }
+    void openOnce('library', () => openLibrary((d) => applyLibraryIcon(target, d), notify));
   },
 });
 mountBottom($('bottom-tabs'), $('bottom-body'), notify, (existing) => {

@@ -12,4 +12,6 @@ export const en: Readonly<Record<string, string>> = {
   '描いた絵を捨てますか？': 'Discard the picture you drew?',
   '描いた絵は、［設定する］を押さないと、ブックに入りません。': 'The picture is not added to the workbook unless you press [Apply].',
   '戻る': 'Go back',
+  'ライブラリにアイコンがまだありません。アイコンエディタの［ライブラリに保存］で登録すると使えます': 'The library has no icons yet. Save one with [Save to library] in the icon editor to use this.',
+  'ライブラリの保存先に接続できません': 'Cannot connect to the library location',
 };
