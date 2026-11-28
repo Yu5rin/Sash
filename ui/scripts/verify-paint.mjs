@@ -1605,6 +1605,227 @@ console.log('== 25. 共有フォルダ：既定は別のアイコン・衝突・
   await ro.context().close();
 }
 
+// ---------------------------------------------------------------------------------------------
+/** 描画中の canvas（.paint-canvas）から、絵の上の画素 (x, y) の色を読む（マウスを枠の外へ出し、筆先の枠を消してから）。 */
+async function seen(page, size, x, y) {
+  return page.evaluate(({ size, x, y }) => {
+    const c = document.querySelector('.paint-canvas');
+    const r = c.getBoundingClientRect();
+    const z = Number(document.querySelector('.paint-zoom').value);
+    const len = size * z;
+    const ox = Math.round((Math.floor(r.width) - len) / 2);
+    const oy = Math.round((Math.floor(r.height) - len) / 2);
+    const k = c.width / r.width;
+    const d = c.getContext('2d').getImageData(Math.round((ox + (x + 0.5) * z) * k), Math.round((oy + (y + 0.5) * z) * k), 1, 1).data;
+    return [d[0], d[1], d[2], d[3]];
+  }, { size, x, y });
+}
+const isRed = (c) => c[0] > 200 && c[1] < 60 && c[2] < 60;
+const away = (page) => page.mouse.move(5, 5);
+
+/** 小数の画素座標 [x, y] の列で、ドラッグする（手の細かい揺れを再現する）。 */
+async function dragF(page, size, pts, steps = 1) {
+  const at = async ([x, y]) => { const p = await cell(page, 0, 0, size); const g = await cell(page, 1, 1, size); const z = g.x - p.x; return { x: p.x + (x - 0 + 0) * z - 0.5 * z + 0.5 * z * 0, y: p.y + (y - 0) * z - 0.5 * z + 0.5 * z * 0 }; };
+  const p0 = await at(pts[0]);
+  await page.mouse.move(p0.x, p0.y);
+  await page.mouse.down();
+  for (const pt of pts.slice(1)) {
+    const p = await at(pt);
+    await page.mouse.move(p.x, p.y, { steps });
+  }
+  await page.mouse.up();
+}
+
+console.log('== 26. 左右対称・上下対称（ミラー）');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  const S = 32;
+  await setPrimary(page, '#ff0000');
+  check('対称の切り替え（なし・左右・上下・両方）が出て、既定はなし', (await page.locator('.paint-mirror-btn').count()) === 4 && (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'off');
+  await page.keyboard.press('p');
+  await page.locator('[data-mirror=h]').click();
+  await page.locator('.paint-stage').focus();
+  await drag(page, S, [[3, 5], [8, 5]]);
+  await away(page);
+  const L = [3, 5, 8].map((x) => seen(page, S, x, 5));
+  const R = [28, 26, 23].map((x) => seen(page, S, x, 5));
+  check('左右対称：描いた側と、反対側（31−x）の両方が赤い', (await Promise.all([...L, ...R])).every(isRed));
+  check('それ以外の画素は透明のまま（中央付近）', !isRed(await seen(page, S, 15, 5)) && !isRed(await seen(page, S, 16, 5)) && !isRed(await seen(page, S, 3, 26)));
+  await page.screenshot({ path: `${SHOTS}/50-mirror-h.png` });
+  const axis = await page.evaluate(({ S }) => {
+    // 軸の点線：中央（x = 16 の縁）の上に、青い画素がある
+    const c = document.querySelector('.paint-canvas');
+    const r = c.getBoundingClientRect();
+    const z = Number(document.querySelector('.paint-zoom').value);
+    const k = c.width / r.width;
+    const len = S * z;
+    const ox = Math.round((Math.floor(r.width) - len) / 2);
+    const oy = Math.round((Math.floor(r.height) - len) / 2);
+    const ctx = c.getContext('2d');
+    let blue = 0;
+    for (let yy = 0; yy < len; yy++) for (let dx = -2; dx <= 2; dx++) {
+      const d = ctx.getImageData(Math.round((ox + 16 * z + dx) * k), Math.round((oy + yy) * k), 1, 1).data;
+      if (d[2] - d[0] > 50) blue++;
+    }
+    return blue;
+  }, { S });
+  check('軸（縦）がキャンバスに点線で出る', axis > 20, String(axis));
+  // 元に戻す 1 回で、両側とも消える
+  await page.keyboard.press('Control+z');
+  await away(page);
+  check('1 回のストロークは 1 つの履歴（元に戻すと両側とも消える）', !isRed(await seen(page, S, 3, 5)) && !isRed(await seen(page, S, 28, 5)));
+
+  // 上下
+  await page.locator('[data-mirror=v]').click();
+  await page.locator('.paint-stage').focus();
+  await drag(page, S, [[4, 3], [4, 9]]);
+  await away(page);
+  check('上下対称：反対側（31−y）にも描かれる', isRed(await seen(page, S, 4, 5)) && isRed(await seen(page, S, 4, 26)) && !isRed(await seen(page, S, 27, 5)));
+  await page.keyboard.press('Control+z');
+
+  // 4 方向：ブラシ（不透明度 50）で軸をまたぐ。軸の上が濃くならない
+  await page.locator('[data-mirror=both]').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('r');
+  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
+  await drag(page, S, [[2, 2], [6, 6]]);
+  await away(page);
+  const four = await Promise.all([[2, 2], [6, 6], [29, 2], [25, 6], [2, 29], [6, 25], [29, 29], [25, 25]].map(([x, y]) => seen(page, S, x, y)));
+  check('両方：四角形が 4 か所に描かれる', four.every(isRed));
+  check('4 か所のどれでもない場所は透明', !isRed(await seen(page, S, 15, 15)));
+  await page.screenshot({ path: `${SHOTS}/51-mirror-both.png` });
+  await page.keyboard.press('Control+z');
+
+  // 塗りつぶし：壁（中央の 2 列）で左右に分かれた空の絵。左を塗ると、右も塗られる
+  await page.locator('[data-mirror=off]').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('r');
+  await page.locator('.paint-tool-settings select[aria-label="塗り"]').selectOption('fill');
+  await setPrimary(page, '#000000');
+  await drag(page, S, [[15, 0], [16, 31]]);
+  await setPrimary(page, '#ff0000');
+  await page.locator('[data-mirror=h]').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('g');
+  await click(page, S, 5, 5);
+  await away(page);
+  check('塗りつぶし：左の領域を塗ると、写した右の領域も塗られる（壁は塗られない）', isRed(await seen(page, S, 5, 5)) && isRed(await seen(page, S, 26, 5)) && isRed(await seen(page, S, 1, 30)) && isRed(await seen(page, S, 30, 30)) && !isRed(await seen(page, S, 15, 5)));
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+
+  // キーボード：Y で切り替え、読み上げ。切り替えても、カーソルは消えない
+  await page.keyboard.press('ArrowRight');
+  const cur0 = await page.locator('.paint-stage').getAttribute('data-cursor');
+  await page.locator('[data-mirror=off]').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('y');
+  check('Y で、なし → 左右 になる', (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'h');
+  await page.keyboard.press('y');
+  await page.keyboard.press('y');
+  await page.keyboard.press('y');
+  check('Y を 4 回で、なしに戻る', (await page.locator('.paint-mirror-btn[aria-pressed=true]').getAttribute('data-mirror')) === 'off');
+  check('対称の切り替えで、キーボードのカーソルは変わらない（出ているなら、そのまま）', (await page.locator('.paint-stage').getAttribute('data-cursor')) === cur0 || cur0 === '', `${cur0} → ${await page.locator('.paint-stage').getAttribute('data-cursor')}`);
+
+  // キーボードのカーソルで描いても対称（左右）
+  await page.keyboard.press('y');
+  await page.keyboard.press('p');
+  // ツールを替えるとカーソルは消える（SPEC §25.14）。もう一度出してから描く
+  await page.keyboard.press('ArrowRight');
+  const c1 = await page.locator('.paint-stage').getAttribute('data-cursor');
+  await page.keyboard.down('Enter');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp');
+  await page.keyboard.up('Enter');
+  const [cx, cy] = (await page.locator('.paint-stage').getAttribute('data-cursor')).split(',').map(Number);
+  await away(page);
+  check('キーボードのカーソルで描いても、反対側にも描かれる', isRed(await seen(page, S, cx, cy)) && isRed(await seen(page, S, 31 - cx, cy)), `${c1} → ${cx},${cy}`);
+  await page.keyboard.press('Control+z');
+
+  // 軸の位置：x を 10 にして描くと、写しは 2·10−1−x
+  await page.locator('.paint-axis input[aria-label="縦の軸の位置（x）"]').fill('10');
+  await page.locator('.paint-stage').focus();
+  await drag(page, S, [[4, 12], [4, 14]]);
+  await away(page);
+  check('軸を x = 10 に動かすと、写しは 19−x に描かれる', isRed(await seen(page, S, 4, 13)) && isRed(await seen(page, S, 15, 13)) && !isRed(await seen(page, S, 27, 13)));
+  await page.screenshot({ path: `${SHOTS}/52-mirror-axis-moved.png` });
+  await page.locator('.paint-axis-reset').click();
+  check('［中央］で軸が中央（16）に戻る', (await page.locator('.paint-axis input[aria-label="縦の軸の位置（x）"]').inputValue()) === '16');
+
+  // 選択範囲との積
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('m');
+  await drag(page, S, [[0, 0], [15, 31]]);
+  await page.keyboard.press('p');
+  await drag(page, S, [[3, 20], [8, 20]]);
+  await away(page);
+  check('選択範囲の外（写した側）には描かれない', isRed(await seen(page, S, 5, 20)) && !isRed(await seen(page, S, 26, 20)));
+  await page.close();
+
+  // 見た目（ダーク・英語）
+  for (const o of [{ dark: true, height: 768 }, { en: true, height: 700 }]) {
+    const p = await newPage(o);
+    await openIconEditor(p);
+    await drawNew(p, 32);
+    await p.locator('[data-mirror=both]').click();
+    await p.keyboard.press('p');
+    await p.locator('.paint-stage').focus();
+    await drag(p, 32, [[3, 4], [9, 4]]);
+    await away(p);
+    const m = await p.evaluate(() => {
+      const modal = document.querySelector('.modal.size-xl').getBoundingClientRect();
+      const footer = document.querySelector('.modal.size-xl footer').getBoundingClientRect();
+      const stage = document.querySelector('.paint-stage').getBoundingClientRect();
+      return { within: modal.bottom <= innerHeight + 1, footerBelow: footer.top >= stage.bottom, stageH: Math.round(stage.height) };
+    });
+    check(`対称と手ぶれ補正を足しても収まる（${o.dark ? 'ダーク 768' : 'English 700'}）`, m.within && m.footerBelow && m.stageH > 250, JSON.stringify(m));
+    await p.screenshot({ path: `${SHOTS}/53-mirror-${o.dark ? 'dark' : 'en'}.png` });
+    await p.close();
+  }
+}
+
+console.log('== 27. 手ぶれ補正');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  const S = 32;
+  await setPrimary(page, '#ff0000');
+  await page.keyboard.press('p');
+  check('手ぶれ補正の切り替え（なし・弱・中・強）が出て、既定はなし', (await page.locator('.paint-stab-btn').count()) === 4 && (await page.locator('.paint-stab-btn[aria-pressed=true]').getAttribute('data-stabilizer')) === '0');
+  // 同じ揺れ（±0.9 画素のジグザグ）を、なし（y＝8）と強（y＝20）で描く
+  const zig = (y) => Array.from({ length: 26 }, (_, i) => [3 + i * 0.9, y + (i % 2 === 0 ? -0.9 : 0.9)]);
+  await dragF(page, S, zig(8.5));
+  await page.locator('.paint-stab-btn[data-stabilizer="3"]').click();
+  await page.locator('.paint-stage').focus();
+  await dragF(page, S, zig(20.5));
+  await away(page);
+  const rowsUsed = async (y0) => { let n = 0; for (let y = y0 - 3; y <= y0 + 3; y++) { let any = false; for (let x = 8; x <= 20; x++) if (isRed(await seen(page, S, x, y))) any = true; if (any) n++; } return n; };
+  const off = await rowsUsed(8);
+  const strong = await rowsUsed(20);
+  check('強では、同じ揺れでも、なしより途中の線が細い（使う行が少ない）', off >= 3 && strong < off && strong <= 2, `なし ${off} 行／強 ${strong} 行`);
+  // 終点：ドラッグを終えた位置の画素まで線が届く
+  await page.locator('.paint-stab-btn[data-stabilizer="2"]').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Control+z');
+  await dragF(page, S, [[3, 28], [10, 28], [14, 28], [20.5, 28.5]]);
+  await away(page);
+  check('離した位置の画素まで、線が届く（遅れたままにならない）', isRed(await seen(page, S, 20, 28)) && isRed(await seen(page, S, 3, 28)));
+  check('1 回のストロークは 1 つの履歴', await page.evaluate(() => !document.querySelector('.paint-undo').disabled));
+  // 設定の切り替えは履歴を作らない・カーソルを消さない
+  await page.keyboard.press('ArrowRight');
+  const cur = await page.locator('.paint-stage').getAttribute('data-cursor');
+  await page.locator('.paint-stab-btn[data-stabilizer="1"]').click();
+  check('手ぶれ補正の切り替えで、キーボードのカーソルは消えない', (await page.locator('.paint-stage').getAttribute('data-cursor')) === cur && cur !== '');
+  await page.locator('.paint-stage').focus();
+  await page.screenshot({ path: `${SHOTS}/54-stabilizer.png` });
+  // 選んだ段階は覚える
+  await page.close();
+  const again = await newPage();
+  await openIconEditor(again);
+  await drawNew(again, 32);
+  await again.close();
+}
 
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);

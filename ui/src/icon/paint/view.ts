@@ -2,6 +2,7 @@
 // 絵の処理そのものは持たない（DOM と canvas だけ）。拡大は整数倍だけ。
 
 import type { PaintDoc } from './doc';
+import type { MirrorAxis, MirrorMode } from './mirror';
 import type { Pixels } from './pixels';
 
 /** 選べる拡大率（整数倍だけ。ドットがにじまない）。 */
@@ -52,6 +53,8 @@ export class PaintView {
   hoverCells: [number, number][] | null = null;
   /** キーボードのカーソルの画素（矢印で動かしているとき）。 */
   cursor: { x: number; y: number } | null = null;
+  /** 対称の軸の点線（mode が off なら出さない）。軸は、画素の縁の座標を 2 倍した整数（mirror.ts）。 */
+  mirror: { mode: MirrorMode; axis: MirrorAxis } = { mode: 'off', axis: { x2: 0, y2: 0 } };
   private panX = 0;
   private panY = 0;
   private dpr = 1;
@@ -103,6 +106,13 @@ export class PaintView {
     const r = this.canvas.getBoundingClientRect();
     const o = this.origin;
     return pointToPixel(clientX, clientY, r.left, r.top, o.x, o.y, this.zoom);
+  }
+
+  /** 切り捨てる前の、画素の単位の小数の座標（画素 (x, y) の左上が整数）。手ぶれ補正が使う。 */
+  toPixelF(clientX: number, clientY: number): { x: number; y: number } {
+    const r = this.canvas.getBoundingClientRect();
+    const o = this.origin;
+    return { x: (clientX - r.left - o.x) / this.zoom, y: (clientY - r.top - o.y) / this.zoom };
   }
 
   setZoom(zoom: number, anchor?: { clientX: number; clientY: number }): void {
@@ -241,6 +251,7 @@ export class PaintView {
 
     if (this.gridOn && this.zoom >= 6) this.drawGrid(ctx, o, doc.size);
     if (doc.selection) this.drawSelection(ctx, o, doc);
+    if (this.mirror.mode !== 'off') this.drawAxes(ctx, o, doc.size);
     if (this.hover && this.hoverCells) this.drawHover(ctx, o, this.hover, false);
     if (this.cursor) this.drawHover(ctx, o, this.cursor, true);
   }
@@ -262,6 +273,33 @@ export class PaintView {
       ctx.lineTo(o.x + len, gy);
     }
     ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 対称の軸を、白の縁つきの青い点線で引く（市松模様の上でも、絵の上でも見える）。 */
+  private drawAxes(ctx: CanvasRenderingContext2D, o: { x: number; y: number }, size: number): void {
+    const z = this.zoom;
+    const len = size * z;
+    const { mode, axis } = this.mirror;
+    const lines: [number, number, number, number][] = [];
+    if (mode === 'h' || mode === 'both') lines.push([o.x + (axis.x2 / 2) * z, o.y, o.x + (axis.x2 / 2) * z, o.y + len]);
+    if (mode === 'v' || mode === 'both') lines.push([o.x, o.y + (axis.y2 / 2) * z, o.x + len, o.y + (axis.y2 / 2) * z]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(o.x - 6, o.y - 6, len + 12, len + 12);
+    ctx.clip();
+    for (const [color, width, dash] of [['#ffffff', 3, 0], ['#0f6cbd', 1.5, 0]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = dash;
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of lines) {
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

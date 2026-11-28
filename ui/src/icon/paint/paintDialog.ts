@@ -16,12 +16,13 @@ import { extractColors } from './adjust';
 import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
 import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
-import { buildAdjustPanel, buildImagePanel, buildToolSettings } from './paintPanels';
+import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildToolSettings } from './paintPanels';
 import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
 import { sourceScale, upscaleNearest } from './transform';
 import { normSmooth, type SmoothLevel } from './stroke';
+import { normStabilizer, type StabilizerLevel } from './stabilizer';
 import { PaintView, ZOOMS, stepZoom } from './view';
 
 // この画面の英語の訳は、この塊の中で足す（アイコンエディタを開くだけでは、読み込まない）
@@ -150,6 +151,29 @@ function rememberSmooth(level: SmoothLevel): void {
   }
 }
 
+const STAB_KEY = 'sash.paint.stabilizer';
+let stabLevel: StabilizerLevel | null = null;
+
+function loadStabilizer(): StabilizerLevel {
+  if (stabLevel !== null) return stabLevel;
+  try {
+    stabLevel = normStabilizer(Number(localStorage.getItem(STAB_KEY) ?? '0'));
+  } catch {
+    stabLevel = 0;
+  }
+  return stabLevel;
+}
+
+function rememberStabilizer(level: StabilizerLevel): void {
+  if (stabLevel === level) return;
+  stabLevel = level;
+  try {
+    localStorage.setItem(STAB_KEY, String(level));
+  } catch {
+    // 保存できなくても、開いている間は覚えている
+  }
+}
+
 const GUIDE_KEY = 'sash.paint.guide';
 
 function guideSeen(): boolean {
@@ -164,7 +188,7 @@ function guideSeen(): boolean {
 export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const session = new PaintSession(o.canvas, o.pixels);
   // なめらかさの段階は、前回の選び方を覚えている（最近使った色と同じく、保存できない環境では開いている間だけ）
-  session.settings = { ...session.settings, smooth: loadSmooth() };
+  session.settings = { ...session.settings, smooth: loadSmooth(), stabilizer: loadStabilizer() };
   /** いまのキャンバスの大きさ（［キャンバス］で変えられる）。 */
   const canvasSize = () => session.doc.size;
   /** 次にキャンバスをクリックした色を渡す相手（スポイト）。 */
@@ -220,6 +244,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
+  const mirrorControl = buildMirrorControl(session);
   const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
   const canvasInfo = h('span', { class: 'paint-info muted small' }, infoText());
 
@@ -230,6 +255,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const top = h('div', { class: 'paint-top' },
     h('div', { class: 'paint-group' }, undoBtn, redoBtn),
     h('div', { class: 'paint-group' }, lockBtn),
+    h('div', { class: 'paint-group' }, mirrorControl.el),
     h('div', { class: 'paint-group' }, zoomOut, zoomSelect, zoomIn, zoomFit, gridBtn),
     h('div', { class: 'paint-group paint-tool-settings' }, toolSettings.el),
     canvasInfo);
@@ -503,6 +529,10 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     undoBtn.title = session.history.undoLabel ? t('元に戻す (Ctrl+Z)：{label}', { label: session.history.undoLabel }) : t('元に戻す (Ctrl+Z)');
     redoBtn.title = session.history.redoLabel ? t('やり直す (Ctrl+Y)：{label}', { label: session.history.redoLabel }) : t('やり直す (Ctrl+Y)');
     toolSettings.sync();
+    mirrorControl.sync();
+    view.mirror = { mode: session.mirror, axis: session.mirrorAxis };
+    stage.dataset['mirror'] = session.mirror;
+    rememberStabilizer(session.settings.stabilizer);
     lockBtn.setAttribute('aria-pressed', String(session.settings.lockAlpha));
     stage.dataset['lockAlpha'] = String(session.settings.lockAlpha);
     rememberSmooth(session.settings.smooth);
@@ -555,7 +585,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   let lastPointer: PointerInfo | null = null;
   const infoOf = (e: PointerEvent, button: 0 | 2, eraser: boolean): PointerInfo => {
     const p = view.toPixel(e.clientX, e.clientY);
-    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser };
+    // 小数の座標は、手ぶれ補正のために渡す（なしのときは session が読まない）
+    const f = view.toPixelF(e.clientX, e.clientY);
+    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser, fx: f.x, fy: f.y };
     return lastPointer;
   };
 

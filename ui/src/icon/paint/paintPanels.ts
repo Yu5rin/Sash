@@ -9,7 +9,9 @@ import {
 import { parseRgba, rgbaToHex, type Rgba } from './color';
 import type { CanvasSize } from './doc';
 import { strokeSample, SAMPLE_SIZE } from './sample';
+import { MIRROR_MODES, type MirrorMode } from './mirror';
 import type { PaintSession, ToolId } from './session';
+import { STABILIZER_LEVELS, type StabilizerLevel } from './stabilizer';
 import { maxSize, sizePresets, type SizeKind } from './sizes';
 import { SMOOTH_LEVELS, type SmoothLevel } from './stroke';
 import type { ShapeFill } from './stroke';
@@ -81,6 +83,7 @@ export function buildToolSettings(session: PaintSession): Panel {
   const hardness = sliderRowLite(t('硬さ'), 0, 100, 100, (v) => session.setSettings({ hardness: v }), t('100 は縁までくっきり。小さいほど縁がやわらかくなります（なめらかさとは別の設定です）'));
   const smoothBrush = smoothControl(session);
   const smoothShape = smoothControl(session);
+  const stab = stabilizerControl(session);
   const shapeSize = sizeControl(session, 'shape');
   const fill = h('select', { 'aria-label': t('塗り'), title: t('線だけ、塗りだけ、線と塗りの両方。線は前景色、塗りは背景色です（右ボタンのドラッグは逆）。背景色が透明のときは、線と塗りでも塗りは付きません'), onchange: (e: Event) => session.setSettings({ shapeFill: (e.target as HTMLSelectElement).value as ShapeFill }) },
     h('option', { value: 'outline' }, t('線だけ')), h('option', { value: 'fill' }, t('塗りだけ')), h('option', { value: 'both' }, t('線と塗り'))) as HTMLSelectElement;
@@ -91,6 +94,7 @@ export function buildToolSettings(session: PaintSession): Panel {
   const groups = [
     group(['pencil', 'eraser'], penSize.el, round.el),
     group(['brush'], brushSize.el, hardness.el, smoothBrush.el),
+    group(['pencil', 'brush', 'eraser'], stab.el),
     group(['line', 'rect', 'ellipse'], shapeSize.el, h('label', { class: 'paint-shape-fill' }, t('塗り'), fill), smoothShape.el),
     group(['fill', 'wand'], tol.el, contig.el),
     group(['pencil', 'brush', 'eraser', 'fill', 'line', 'rect', 'ellipse'], opacity.el),
@@ -105,6 +109,7 @@ export function buildToolSettings(session: PaintSession): Panel {
       shapeSize.sync();
       smoothBrush.sync();
       smoothShape.sync();
+      stab.sync();
       round.box.checked = s().round;
       hardness.set(s().hardness);
       fill.value = s().shapeFill;
@@ -203,6 +208,78 @@ function smoothControl(session: PaintSession): Panel {
     el: h('div', { class: 'paint-smooth' }, h('span', { class: 'paint-size-label' }, t('なめらか')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('なめらかさの段階') }, buttons)),
     sync() {
       for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset['smooth']) === session.settings.smooth));
+    },
+  };
+}
+
+const STAB_TIP: Record<StabilizerLevel, () => string> = {
+  0: () => t('補正しません（マウスやペンの動きのまま）'),
+  1: () => t('細かいふらつきを少し抑えます'),
+  2: () => t('ふらつきをかなり抑えます。線がポインタより少し遅れてついてきます'),
+  3: () => t('強く抑えます。ゆっくり、なめらかな線を引きたいとき向き。線はポインタより遅れてついてきます'),
+};
+
+/**
+ * 手ぶれ補正の段階（なし／弱／中／強）。鉛筆・ブラシ・消しゴムの線のふらつきを抑える（SPEC §26.3）。
+ * 「なめらか」（縁のぼやけ）とは別の設定。強いほど線はポインタより遅れるが、離したときは、離した位置まで引く。
+ */
+function stabilizerControl(session: PaintSession): Panel {
+  const buttons = STABILIZER_LEVELS.map((lv) => h('button', { type: 'button', class: 'paint-stab-btn', dataset: { stabilizer: String(lv) }, 'aria-pressed': 'false',
+    title: t('手ぶれ補正：{name}。{tip}', { name: SMOOTH_NAME[lv](), tip: STAB_TIP[lv]() }), onclick: () => session.setSettings({ stabilizer: lv }) }, SMOOTH_NAME[lv]()) as HTMLButtonElement);
+  return {
+    el: h('div', { class: 'paint-smooth paint-stab', title: t('線のふらつきを抑えます。強いほどなめらかになり、ポインタより少し遅れて線が付いてきます。離すと、離した位置まで引きます') },
+      h('span', { class: 'paint-size-label' }, t('手ぶれ補正')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('手ぶれ補正の段階') }, buttons)),
+    sync() {
+      for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset['stabilizer']) === session.settings.stabilizer));
+    },
+  };
+}
+
+const MIRROR_NAME: Record<MirrorMode, () => string> = { off: () => t('なし'), h: () => t('左右'), v: () => t('上下'), both: () => t('両方') };
+const MIRROR_TIP: Record<MirrorMode, () => string> = {
+  off: () => t('対称に描きません'),
+  h: () => t('左右対称：縦の軸で折り返して、反対側にも同じ形を描きます'),
+  v: () => t('上下対称：横の軸で折り返して、反対側にも同じ形を描きます'),
+  both: () => t('左右と上下の両方：4 か所に同じ形を描きます'),
+};
+
+/**
+ * 対称（ミラー）の向きと、軸の位置（SPEC §26.2）。鉛筆・ブラシ・消しゴム・直線・四角形・楕円・塗りつぶしに効く。Y キーでも切り替える。
+ * 軸は 0.5 刻みの数値で動かす（キャンバスの上でドラッグはしない。描く操作とぶつかるため）。軸はキャンバスに点線で出る。
+ */
+export function buildMirrorControl(session: PaintSession): Panel {
+  const buttons = MIRROR_MODES.map((m) => h('button', { type: 'button', class: 'paint-mirror-btn', dataset: { mirror: m }, 'aria-pressed': 'false',
+    title: `${t('対称')}：${MIRROR_NAME[m]()}。${MIRROR_TIP[m]()}${m === 'off' ? '' : ' (Y)'}`, onclick: () => session.setMirror(m) }, MIRROR_NAME[m]()) as HTMLButtonElement);
+  const axisInput = (label: string, key: 'x2' | 'y2') => {
+    const input = h('input', { type: 'number', class: 'paint-num paint-axis', step: 0.5, min: 0.5, 'aria-label': label, title: `${label}（0.5 ${t('刻み')}）` }) as HTMLInputElement;
+    input.addEventListener('input', () => {
+      if (input.value.trim() === '' || Number.isNaN(Number(input.value))) return;
+      session.setMirrorAxis({ [key]: Math.round(Number(input.value) * 2) });
+    });
+    input.addEventListener('change', () => {
+      input.value = String(session.mirrorAxis[key] / 2);
+    });
+    return input;
+  };
+  const xIn = axisInput(t('縦の軸の位置（x）'), 'x2');
+  const yIn = axisInput(t('横の軸の位置（y）'), 'y2');
+  const xLabel = h('label', { class: 'paint-axis-field' }, 'x', xIn);
+  const yLabel = h('label', { class: 'paint-axis-field' }, 'y', yIn);
+  const reset = h('button', { type: 'button', class: 'small paint-axis-reset', title: t('軸を中央に戻します'), onclick: () => session.resetMirrorAxis() }, t('中央')) as HTMLButtonElement;
+  const axisBox = h('span', { class: 'paint-axis', hidden: true }, h('span', { class: 'muted small' }, t('軸')), xLabel, yLabel, reset);
+  return {
+    el: h('div', { class: 'paint-mirror', role: 'group', 'aria-label': t('対称（ミラー）') },
+      h('span', { class: 'paint-size-label' }, t('対称')), h('div', { class: 'segmented', role: 'group', 'aria-label': t('対称の向き') }, buttons), axisBox),
+    sync() {
+      const m = session.mirror;
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset['mirror'] === m));
+      axisBox.hidden = m === 'off';
+      xLabel.hidden = m === 'v';
+      yLabel.hidden = m === 'h';
+      const max = session.doc.size - 0.5;
+      xIn.max = yIn.max = String(max);
+      if (document.activeElement !== xIn) xIn.value = String(session.mirrorAxis.x2 / 2);
+      if (document.activeElement !== yIn) yIn.value = String(session.mirrorAxis.y2 / 2);
     },
   };
 }
