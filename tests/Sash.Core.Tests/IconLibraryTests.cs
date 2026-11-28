@@ -24,6 +24,29 @@ public class IconLibraryTests
     }
 
     [Fact]
+    public void 件数は一覧と同じ数え方で壊れたものや欠けたものは数えない()
+    {
+        using var book = new TestWorkbook();
+        var root = Path.Combine(book.BackupRoot, "icons");
+        var lib = new IconLibrary(root);
+        Assert.Equal(0, lib.Count());
+
+        var a = lib.Add("a", [], Png, null, null, null, null);
+        lib.Add("b", [], Png, null, null, null, null);
+        Assert.Equal(2, lib.Count());
+        Assert.Equal(lib.List().Count, lib.Count());
+
+        // 壊れた json と、PNG のない json は数えない（List と同じ）
+        File.WriteAllText(Path.Combine(root, "broken.json"), "{ not json");
+        File.Delete(Path.Combine(root, a.Id + ".png"));
+        Assert.Equal(1, lib.Count());
+        Assert.Equal(lib.List().Count, lib.Count());
+
+        lib.Delete(lib.List()[0].Id);
+        Assert.Equal(0, lib.Count());
+    }
+
+    [Fact]
     public void 同じ名前は連番になり危ない文字は置き換える()
     {
         using var book = new TestWorkbook();

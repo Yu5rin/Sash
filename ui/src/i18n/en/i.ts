@@ -28,4 +28,5 @@ export const en: Readonly<Record<string, string>> = {
   '元画像と設定から作り直します（余白・色・形などの設定を変えられます）。今の絵を直接描き直すときは［描いて編集…］': 'Rebuild from the source image and settings (you can change margins, colors, shape, etc.). To redraw the current picture directly, use [Edit by drawing…].',
   '選択中のコントロールのアイコンを編集': 'Edit the icon of the selected control',
   'アイコンを編集…': 'Edit icon…',
+  'XML に構文エラーがあるため、アイコンを編集できません。先に XML エディタでエラーを直してください': 'The XML has a syntax error, so the icon cannot be edited. Fix the error in the XML editor first.',
 };

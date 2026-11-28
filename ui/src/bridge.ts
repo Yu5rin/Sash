@@ -257,6 +257,8 @@ export interface HostApi {
   'update.status': { req: undefined; res: UpdateStatus };
   'update.openPage': { req: { url: string }; res: null };
   'library.list': { req: undefined; res: { root: string; icons: LibraryIconDto[] } };
+  /** 登録件数だけ（PNG を読まない）。「ライブラリが空か」を知るのに使う。 */
+  'library.count': { req: undefined; res: { count: number } };
   'library.get': { req: { id: string }; res: LibraryIconDetail | null };
   'library.save': { req: { name: string; tags: string[]; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown }; res: { id: string } };
   'library.update': { req: { id: string; name?: string; tags?: string[] }; res: unknown };
@@ -681,6 +683,9 @@ const mock = {
           root: t('(ブラウザ実行中)'),
           icons: [...mockLibrary.values()].map((d): LibraryIconDto => ({ id: d.id, name: d.name, tags: d.tags, createdAt: d.createdAt, hasSource: d.source !== null, favorite: false, png: d.png })),
         });
+      case 'library.count':
+        if (mockParams.has('libraryError')) return Promise.reject(new Error(t('ライブラリの保存先に接続できません')));
+        return r({ count: mockLibrary.size });
       case 'library.delete':
         mockLibrary.delete((payload as { id: string }).id);
         return r(null);

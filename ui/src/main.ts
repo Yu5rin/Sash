@@ -16,10 +16,9 @@ import { applyRecipe, openRecipes, saveAsRecipe } from './dialogs/recipeDialog';
 import { ask, isModalOpen, openOnce } from './dialogs/modal';
 import { $, debounce, h, svg } from './dom';
 import { lang, storeLang, t, translateDocument } from './i18n';
-import { applyLibraryIcon, openIconDialog } from './icon/iconDialog';
+import { openIconDialog } from './icon/iconDialog';
 import { openLibrary } from './dialogs/libraryDialog';
 import { canEditIcon, editIconHint, startIconEdit } from './icon/editIcon';
-import { libraryEmptyReason, libraryKnownEmpty } from './libraryCount';
 import { uiIcons } from './icons';
 import { mountLayout } from './layout';
 import { canSetIcon, delegatesToInner, iconTargetPath } from './iconTarget';
@@ -953,16 +952,6 @@ mountInspector($('inspector'), {
     { label: t('レシピから作る…'), run: () => void openOnce('recipes', () => openRecipes(notify)) },
     { label: t('customUI の設定（onLoad）を開く'), run: () => app.store?.select([], 'inspector') },
   ],
-  pickFromLibrary: () => {
-    const store = app.store;
-    const target = store?.selection ? iconTargetPath(store.doc, store.selection) : null;
-    if (!target) return;
-    if (libraryKnownEmpty()) {
-      notify(libraryEmptyReason(), 'warning');
-      return;
-    }
-    void openOnce('library', () => openLibrary((d) => applyLibraryIcon(target, d), notify));
-  },
 });
 mountBottom($('bottom-tabs'), $('bottom-body'), notify, (existing) => {
   // 一覧から開いたときは、コントロールには設定せずに画像だけを作り直す

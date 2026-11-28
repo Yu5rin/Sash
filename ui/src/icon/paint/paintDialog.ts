@@ -31,8 +31,8 @@ export interface PaintDialogOptions {
   canvas: CanvasSize;
   /** 描き始めの絵（canvas × canvas）。省略は空の絵。 */
   pixels?: Pixels;
-  /** アイコンエディタの出力の大きさ（プレビューをこの大きさで作る）。 */
-  outputSize: 32 | 64;
+  /** アイコンエディタの出力の大きさ（プレビューをこの大きさで作る）。省略（埋め込み画像の編集）は、キャンバスと同じ大きさで保存するので、「出力」の表示もしない。 */
+  outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
   /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
@@ -220,7 +220,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
-  const canvasInfo = h('span', { class: 'paint-info muted small' }, t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: o.canvas, out: o.outputSize }));
+  const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
+  const canvasInfo = h('span', { class: 'paint-info muted small' }, infoText());
 
   // 透明部分を守る（塗り絵）。ツールにかかわらず常に見える所に置く
   const lockBtn = h('button', { type: 'button', class: 'paint-lock', 'aria-pressed': 'false', dataset: { lock: 'alpha' },
@@ -450,18 +451,19 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
   function renderPreviews(): void {
     const px = session.displayPixels();
-    const k = sourceScale(canvasSize(), o.outputSize);
+    const outSize = o.outputSize ?? canvasSize();
+    const k = sourceScale(canvasSize(), outSize);
     const big = upscaleNearest(px, k);
     const src = document.createElement('canvas');
     src.width = big.width;
     src.height = big.height;
     src.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(big.data), big.width, big.height), 0, 0);
     const out = document.createElement('canvas');
-    out.width = o.outputSize;
-    out.height = o.outputSize;
+    out.width = outSize;
+    out.height = outSize;
     const octx = out.getContext('2d')!;
     octx.imageSmoothingQuality = 'high';
-    octx.drawImage(src, 0, 0, o.outputSize, o.outputSize);
+    octx.drawImage(src, 0, 0, outSize, outSize);
     const url = out.toDataURL('image/png');
     const one = (bg: string, size: number) => h('div', { class: `icon-preview ${bg}` }, h('img', { src: url, width: size, height: size, alt: '' }), h('span', null, size === 16 ? t('小') : t('大')));
     previews.replaceChildren(one('light', 16), one('light', 32), one('dark', 16), one('dark', 32));
@@ -506,7 +508,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     rememberSmooth(session.settings.smooth);
     adjustPanel.sync();
     imagePanel.sync();
-    canvasInfo.textContent = t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize });
+    canvasInfo.textContent = infoText();
     stage.setAttribute('aria-label', t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: canvasSize() }));
     hint.textContent = toolHint(session.tool);
     hint.title = hint.textContent;

@@ -1354,6 +1354,60 @@ console.log('== 22. ライブラリの空の扱いを、実際の保存・削除
   await page.close();
 }
 
+
+console.log('== 23. 見直し対応：構文エラー中・何も描かずに完了・出力の表示・ライブラリの a11y');
+{
+  const page = await newPage();
+  const sel = await selectImageButton(page);
+  await page.waitForTimeout(300);
+  const dataUrl0 = await storeOf(page, `return app.store.images.get('${sel.image}').dataUrl;`);
+  // 何も描かずに［完了］：画像は作り直されず、履歴も増えない
+  const undo0 = await storeOf(page, 'return app.store.undoLabel ?? null;');
+  await page.click('[data-act="paint-edit"]');
+  await page.waitForSelector('.paint-canvas');
+  const info = await page.locator('.paint-info').textContent();
+  check('埋め込み画像の編集では「出力」を出さない（キャンバスの大きさだけ）', /キャンバス 32 × 32$/.test((info ?? '').trim()), info ?? '');
+  await finishPaint(page);
+  check('何も描かずに完了：閉じるだけで、画像は変わらない', (await page.locator('.paint-canvas').count()) === 0 && (await storeOf(page, `return app.store.images.get('${sel.image}').dataUrl;`)) === dataUrl0);
+  check('何も描かずに完了：履歴が増えない', (await storeOf(page, 'return app.store.undoLabel ?? null;')) === undo0);
+  // 構文エラー中：入口は断られ、開いたあとに壊れた場合は、画面を残す
+  await page.click('[data-act="paint-edit"]');
+  await page.waitForSelector('.paint-canvas');
+  await setPrimary(page, '#ff00ff');
+  await page.keyboard.press('p');
+  await click(page, 32, 0, 0);
+  await storeOf(page, `app.store.setText(new XMLSerializer().serializeToString(app.store.doc) + '<broken');`);
+  await page.waitForTimeout(300);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(500);
+  check('構文エラー中の［完了］：ペイント画面が残り、描いた絵も残る', (await page.locator('.paint-canvas').count()) === 1 && !(await page.locator('.paint-undo').isDisabled()));
+  check('構文エラー中の［完了］：画像は変わっていない', (await storeOf(page, `return app.store.images.get('${sel.image}').dataUrl;`)) === dataUrl0);
+  await page.screenshot({ path: `${SHOTS}/31-syntax-error-kept.png` });
+  // 構文エラーを直すと、同じ絵を完了できる
+  await storeOf(page, `app.store.setText(new XMLSerializer().serializeToString(app.store.doc).replace('<broken', ''));`);
+  await page.waitForTimeout(300);
+  await finishPaint(page);
+  await page.waitForTimeout(300);
+  const fixed = await storeOf(page, `return { err: !!app.store.syncError, same: app.store.images.get('${sel.image}').dataUrl === '${dataUrl0}' };`);
+  check('構文エラーを直して完了すると、画像が上書きされる', !fixed.err && !fixed.same, JSON.stringify(fixed));
+  await page.close();
+}
+{
+  // 0 件のライブラリ：フォーカスでき、押すと理由が出て、ライブラリは開かない
+  const page = await newPage();
+  await selectImageButton(page);
+  await page.waitForTimeout(500);
+  const btn = page.locator('.insp-image button:has-text("ライブラリ")');
+  check('0 件：ネイティブの disabled ではなく aria-disabled（フォーカスできる）', (await btn.evaluate((b) => !b.disabled && b.getAttribute('aria-disabled') === 'true')));
+  await btn.focus();
+  check('フォーカスが届く', await btn.evaluate((b) => document.activeElement === b));
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
+  check('押すと理由が通知され、ライブラリは開かない', (await page.locator('.library-grid, .library-empty').count()) === 0 && (await page.locator('text=/ライブラリにアイコンがまだありません/').count()) > 0);
+  await page.screenshot({ path: `${SHOTS}/32-library-empty-toast.png` });
+  await page.close();
+}
+
 console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
 {
   for (const o of [{ dark: true, height: 768, size: 32 }, { en: true, height: 700, size: 32 }, { height: 700, size: 32 }, { en: true, height: 700, size: 64 }, { height: 700, size: 64 }, { en: true, height: 700, size: 16 }, { height: 700, size: 16 }]) {
@@ -1367,6 +1421,7 @@ console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
       const stage = document.querySelector('.paint-stage').getBoundingClientRect();
       return { modal: [Math.round(modal.width), Math.round(modal.height)], stageH: Math.round(stage.height), footerBelow: footer.top >= stage.bottom, within: modal.bottom <= innerHeight + 1, hScroll: document.querySelector('.paint-editor').scrollWidth > document.querySelector('.paint-editor').clientWidth + 1 };
     });
+    m.side = await page.evaluate(() => { const b = document.querySelector('.paint-tabbody'); return [b.scrollHeight, b.clientHeight]; });
     console.log('     ', JSON.stringify(o), JSON.stringify(m));
     check(`収まる（${o.dark ? 'ダーク' : o.en ? 'English' : 'ライト'} ${o.height}・キャンバス ${o.size}）`, m.within && m.footerBelow && !m.hScroll, JSON.stringify(m));
     await page.screenshot({ path: `${SHOTS}/30-${o.dark ? 'dark' : o.en ? 'en' : 'light'}-${o.height}-${o.size}.png` });

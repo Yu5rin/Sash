@@ -32,7 +32,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
   insp = document.createElement('div');
   document.body.append(insp);
-  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop, pickFromLibrary: noop, quickStart: () => quickActions });
+  mountInspector(insp, { pickIdMso: noop, pickImageMso: noop, editImage: noop, quickStart: () => quickActions });
 });
 
 beforeEach(() => {

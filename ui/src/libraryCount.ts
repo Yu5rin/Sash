@@ -1,9 +1,11 @@
 // アイコンライブラリの登録件数。「ライブラリから選ぶ」入口を、0 件のときだけ押せなくするために使う（SPEC §25.17）。
-// 件数だけを取るホストの呼び出しはないので library.list を使い、結果を短時間覚える（毎回の描画で問い合わせて重くならないように）。
+// 件数は、PNG を読まない軽いホストの呼び出し（library.count）で取り、結果を短時間覚える（毎回の描画で問い合わせて重くならないように）。
+// 件数を取り直すのは「ボタンを作るとき」と、保存・削除・保存先の変更のあとだけで、タイマーでは取り直さない。
 // 保存・削除・保存先の変更のあとは invalidateLibraryCount() で捨てて取り直す。
 // 取れなかったとき（ホストなし・共有フォルダにつながらない）は「分からない」とし、入口は無効にしない（0 件と確定したときだけ無効）。
 
 import { invoke } from './bridge';
+import { notify } from './clipboard';
 import { t } from './i18n';
 
 /** 結果を使い回す時間（ミリ秒）。ほかの PC が共有フォルダに足した分は、これだけ遅れて反映される。 */
@@ -32,6 +34,11 @@ export function libraryEmptyReason(): string {
   return t('ライブラリにアイコンがまだありません。アイコンエディタの［ライブラリに保存］で登録すると使えます');
 }
 
+/** 登録されている通知先の数（テスト用）。ボタンが消えたあとも溜まり続けないことの確認に使う。 */
+export function libraryListenerCount(): number {
+  return listeners.size;
+}
+
 /** 件数が変わったときに呼ばれる。戻り値で解除する。 */
 export function onLibraryCount(cb: () => void): () => void {
   listeners.add(cb);
@@ -50,8 +57,8 @@ export function refreshLibraryCount(force = false): Promise<number | null> {
   if (!force && count !== null && Date.now() - fetchedAt < LIBRARY_COUNT_TTL_MS) return Promise.resolve(count);
   if (inflight && !force) return inflight;
   const mine = ++generation;
-  const p = invoke('library.list')
-    .then((r) => r.icons.length as number | null)
+  const p = invoke('library.count')
+    .then((r) => r.count as number | null)
     .catch(() => null)
     .then((n) => {
       if (mine === generation) set(n);
@@ -85,25 +92,39 @@ export function resetLibraryCount(): void {
 }
 
 /**
- * 「ライブラリから選ぶ」ボタンの状態を、件数に合わせ続ける。0 件と確定したときだけ disabled と aria-disabled にして、理由を title に出す。
- * ボタンが画面から消えたら、次の通知で自分で外れる。
+ * 「ライブラリから選ぶ」ボタンの状態を、件数に合わせ続ける。0 件と確定したときだけ、見た目を無効にして理由を出す。
+ * ネイティブの disabled にはしない：disabled はタブ移動で届かず、キーボードの利用者には理由が読まれないため。
+ * aria-disabled="true" のままフォーカスでき（理由は title と aria-description）、押すと理由を通知して、choose は呼ばない
+ * （コマンドパレットの「薄く表示＋理由」と同じ考え方）。
+ * ボタンが画面から消えたら、次の通知で登録を外す（インスペクタを描き直すたびに溜まらないように）。
  */
-export function bindLibraryChoice(btn: HTMLButtonElement, enabledTitle: string): void {
-  let wasConnected = false;
+export function bindLibraryChoice(btn: HTMLButtonElement, enabledTitle: string, choose: () => void): void {
+  // 押したときの動作は、ここで受ける（0 件のときに、元の動作が一緒に走らないように）
+  btn.onclick = (e) => {
+    if (libraryKnownEmpty()) {
+      e.preventDefault();
+      notify({ kind: 'warning', message: libraryEmptyReason() });
+      return;
+    }
+    choose();
+  };
   const apply = () => {
-    if (btn.isConnected) wasConnected = true;
     const empty = libraryKnownEmpty();
-    btn.disabled = empty;
     if (empty) btn.setAttribute('aria-disabled', 'true');
     else btn.removeAttribute('aria-disabled');
+    btn.classList.toggle('looks-disabled', empty);
     btn.title = empty ? libraryEmptyReason() : enabledTitle;
     if (empty) btn.setAttribute('aria-description', libraryEmptyReason());
     else btn.removeAttribute('aria-description');
   };
   apply();
   const off = onLibraryCount(() => {
-    if (wasConnected && !btn.isConnected) off();
+    if (!btn.isConnected) off();
     else apply();
+  });
+  // 作った直後は、まだ画面に付いていない（呼び出し側が組み立てて付ける）。付け終わった後でも付いていなければ、使われなかったボタンなので外す
+  queueMicrotask(() => {
+    if (!btn.isConnected) off();
   });
   void refreshLibraryCount();
 }

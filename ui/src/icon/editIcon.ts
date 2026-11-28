@@ -16,6 +16,8 @@ export type IconEditPlan =
 export function iconEditPlan(path: Path | null | undefined): { plan: IconEditPlan } | { reason: string } {
   const store = app.store;
   if (!store || !path) return { reason: t('アイコンを持つコントロール（ボタンなど）を選ぶと使えます') };
+  // 構文エラー中は、画像の保存も付け替えも断られる。描いた絵を失わないよう、入口で断る
+  if (store.syncError) return { reason: t('XML に構文エラーがあるため、アイコンを編集できません。先に XML エディタでエラーを直してください') };
   const target = iconTargetPath(store.doc, path);
   const el = target ? elementAt(store.doc, target) : null;
   if (!target || !el) return { reason: t('ボタンなど、アイコンを持てるコントロールを選ぶと使えます') };

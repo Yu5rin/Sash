@@ -33,7 +33,6 @@ export interface InspectorHooks {
   pickIdMso(current: string, apply: (v: string) => void): void;
   pickImageMso(current: string, apply: (v: string) => void): void;
   editImage(existing?: ImageEntry): void;
-  pickFromLibrary(): void;
   /** 何も選んでいないときに案内する、よく使う操作（省略可）。 */
   quickStart?(): { label: string; run: () => void }[];
 }
@@ -1106,7 +1105,7 @@ function describeForMacro(el: Element): string {
 
 /** ［ライブラリ］（ライブラリから選ぶ）。ライブラリが空のときは押せず、理由を添える（SPEC §25.17）。 */
 function libraryChoiceButton(o: { type: 'button'; class: string; onclick: () => void }): HTMLButtonElement {
-  const b = h('button', o, t('ライブラリ')) as HTMLButtonElement;
-  bindLibraryChoice(b, t('アイコンライブラリから選ぶ'));
+  const b = h('button', { type: o.type, class: o.class }, t('ライブラリ')) as HTMLButtonElement;
+  bindLibraryChoice(b, t('アイコンライブラリから選ぶ'), o.onclick);
   return b;
 }

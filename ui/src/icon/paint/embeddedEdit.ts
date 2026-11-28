@@ -12,7 +12,7 @@ import { allElements, elementAt, pathOf, samePath, setAttr, type Path } from '..
 import { ID_PATTERN } from '../../schema';
 import type { ImageEntry } from '../../store';
 import type { CanvasSize } from './doc';
-import { createPixels, setPixel, type Pixels } from './pixels';
+import { createPixels, equalPixels, setPixel, type Pixels } from './pixels';
 import { decodePng, encodePng } from './png';
 import { openPaintDialog } from './paintDialog';
 import { resizeSquare, sourceScale, upscaleNearest, type ResizeMode } from './transform';
@@ -36,16 +36,19 @@ export function nearestCanvas(side: number): CanvasSize {
 export interface FittedPicture {
   pixels: Pixels;
   canvas: CanvasSize;
-  /** 元の大きさ（一辺。正方形でないときは長い辺）と、大きさを変えたか。 */
+  /** 元の大きさ。 */
   from: { width: number; height: number };
+  /** 拡大縮小をしたか（キャンバスの大きさに合わせて、画素を作り直した）。 */
   resized: boolean;
+  /** 正方形でないために、透明の余白を足したか（拡大縮小はしない）。 */
+  padded: boolean;
   mode: ResizeMode | null;
 }
 
 /**
  * 画像をキャンバス（16／32／64）に合わせる。
  * - 一辺が 16／32／64 の正方形なら、そのまま（変えない）。
- * - 正方形でなければ、縦横の比を保って、透明の余白で正方形にする（中央）。
+ * - 正方形でなければ、縦横の比を保って、透明の余白で正方形にする（中央）。長い辺が 16／32／64 なら、拡大縮小はしない（余白を足すだけ）。
  * - 大きさが違えば、最も近いキャンバスへ。整数倍に拡大するときは最近傍（ドットを保つ）、それ以外はなめらか（面積平均・双一次）。透明は保つ。
  */
 export function fitToCanvas(px: Pixels): FittedPicture {
@@ -63,12 +66,14 @@ export function fitToCanvas(px: Pixels): FittedPicture {
     }
   }
   const from = { width: px.width, height: px.height };
-  if (square.width === side && px.width === px.height && (CANVASES as readonly number[]).includes(side)) {
-    return { pixels: square, canvas: side as CanvasSize, from, resized: false, mode: null };
+  const padded = px.width !== px.height;
+  // 長い辺がすでに 16／32／64 なら、拡大縮小はしない（正方形でなければ、余白を足すだけ）
+  if ((CANVASES as readonly number[]).includes(side)) {
+    return { pixels: square, canvas: side as CanvasSize, from, resized: false, padded, mode: null };
   }
   const canvas = nearestCanvas(side);
   const mode: ResizeMode = canvas > side && canvas % side === 0 ? 'nearest' : 'smooth';
-  return { pixels: resizeSquare(square, canvas, mode), canvas, from, resized: true, mode };
+  return { pixels: resizeSquare(square, canvas, mode), canvas, from, resized: true, padded, mode };
 }
 
 /** 一辺の表示（正方形なら「24」、そうでなければ「24 × 16」）。 */
@@ -134,7 +139,7 @@ function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; name: string; onD
   openPaintDialog({
     canvas: opts.canvas,
     pixels: opts.pixels,
-    outputSize: app.settings.iconSize,
+    // 埋め込み画像の編集では、保存するのはキャンバスと同じ大きさの PNG なので、「出力」の大きさは出さない
     name: opts.name,
     onDone: (r) => opts.onDone(r.pixels, r.canvas),
     onClose: () => {
@@ -143,17 +148,33 @@ function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; name: string; onD
   });
 }
 
-/** 大きさが変わるときの確認。続けてよければ true。 */
+/** 大きさや形が変わるときの確認。続けてよければ true。 */
 async function confirmResize(fit: FittedPicture, what: string): Promise<boolean> {
-  if (!fit.resized) return true;
-  const msg = fit.mode === 'nearest'
-    ? t('{what}は、最も近い {to} × {to} のキャンバスに合わせて、整数倍に拡大して開きます（ドットは保たれます）。透明な部分はそのままです。', { what, to: fit.canvas })
-    : t('{what}は、最も近い {to} × {to} のキャンバスに、なめらかに合わせて開きます。細かい部分はにじむことがあります。透明な部分はそのままです。', { what, to: fit.canvas });
-  const a = await ask(t('サイズが変わります（元 {from} px → {to} px）', { from: sizeText(fit.from), to: fit.canvas }), msg, [
+  if (!fit.resized && !fit.padded) return true;
+  let title: string;
+  let msg: string;
+  if (!fit.resized) {
+    // 拡大縮小はなく、透明の余白を足して正方形にするだけ
+    title = t('形が変わります（元 {from} px → {to} × {to} px）', { from: sizeText(fit.from), to: fit.canvas });
+    msg = t('{what}は正方形ではないので、透明の余白で正方形にして開きます。絵の大きさは変わりません。', { what });
+  } else {
+    title = t('サイズが変わります（元 {from} px → {to} px）', { from: sizeText(fit.from), to: fit.canvas });
+    msg = fit.mode === 'nearest'
+      ? t('{what}は、最も近い {to} × {to} のキャンバスに合わせて、整数倍に拡大して開きます（ドットは保たれます）。透明な部分はそのままです。', { what, to: fit.canvas })
+      : t('{what}は、最も近い {to} × {to} のキャンバスに、なめらかに合わせて開きます。細かい部分はにじむことがあります。透明な部分はそのままです。', { what, to: fit.canvas });
+  }
+  const a = await ask(title, msg, [
     { value: 'ok', label: t('続ける'), primary: true },
     { value: 'cancel', label: t('キャンセル') },
   ]);
   return a === 'ok';
+}
+
+/** 構文エラー中は、画像の追加・付け替えを断られる。描いた絵を捨てないよう、先に断って理由を出す。断ったら true。 */
+function refusedBySyntaxError(): boolean {
+  if (!app.store?.syncError) return false;
+  notify({ kind: 'warning', message: t('XML に構文エラーがあるため、アイコンを保存できません。先に XML エディタでエラーを直してください') });
+  return true;
 }
 
 /**
@@ -163,6 +184,7 @@ async function confirmResize(fit: FittedPicture, what: string): Promise<boolean>
 export async function editEmbeddedImage(id: string, target: Path | null): Promise<void> {
   const store = app.store;
   if (!store || open) return;
+  if (refusedBySyntaxError()) return;
   const entry = store.images.get(id);
   if (!entry) {
     notify({ kind: 'warning', message: t('画像「{id}」がブックに見つかりません', { id }) });
@@ -184,6 +206,13 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
     onDone: async (px, canvas) => {
       const live = app.store;
       if (!live) return true;
+      // 構文エラー中は、上書きも付け替えも断られる。画面を残して理由を出す（使用数を古い文書から数えて少なく見積もることもなくなる）
+      if (refusedBySyntaxError()) return false;
+      // 何も描いていない（サイズ合わせも余白もない）なら、画像を作り直さず、履歴も増やさない
+      if (!fit.resized && !fit.padded && canvas === fit.canvas && equalPixels(px, fit.pixels)) {
+        notify({ kind: 'info', message: t('変更がないので、画像は変えませんでした') });
+        return true;
+      }
       const users = usageCount(live.doc, id);
       const targetEl = target ? elementAt(live.doc, target) : null;
       // 入口の要素がこの画像を使っていなければ（付け替えた後など）、その要素は対象にしない
@@ -223,7 +252,7 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
         // 同じ id の上書き（1 つの履歴）。元に戻すと、前の絵に戻る
         live.addImage(done, t('画像「{id}」を描き直す', { id }));
       } else if (attachTo) {
-        live.addImageAndApply(done, (doc) => {
+        const ok = live.addImageAndApply(done, (doc) => {
           const el = elementAt(doc, attachTo);
           if (!el) return undefined;
           setAttr(el, 'imageMso', null);
@@ -231,6 +260,8 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
           setAttr(el, 'image', newId);
           return samePath(live.selection, attachTo) ? pathOf(el) : undefined;
         }, t('画像「{id}」を別の名前で保存', { id: newId }));
+        // 断られたときは、描いた絵を捨てないよう画面を残す
+        if (!ok) return false;
       } else {
         live.addImage(done, t('画像「{id}」を別の名前で保存', { id: newId }));
       }
@@ -246,6 +277,7 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
 export async function importMsoAndEdit(name: string, target: Path): Promise<void> {
   const store = app.store;
   if (!store || open) return;
+  if (refusedBySyntaxError()) return;
   const r = await invoke('excel.imageMso', { names: [name], size: 128 });
   const b64 = r[name];
   if (!b64) {
@@ -261,6 +293,7 @@ export async function importMsoAndEdit(name: string, target: Path): Promise<void
     onDone: async (px, canvas) => {
       const live = app.store;
       if (!live) return true;
+      if (refusedBySyntaxError()) return false;
       const ascii = name.match(/[A-Za-z0-9]+/g)?.join('_') ?? 'mso';
       const id = freeImageName(`img_${ascii}`, new Set(live.images.keys()));
       const ok = live.addImageAndApply(buildEntry(id, px, canvas), (doc) => {

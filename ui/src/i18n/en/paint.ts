@@ -250,4 +250,9 @@ export const en: Readonly<Record<string, string>> = {
   '別の名前で保存（新しい画像として）': 'Save under a different name (as a new image)',
   '別の名前で保存するときの名前': 'Name when saving under a different name',
   '画像「{id}」がブックに見つかりません': 'Image "{id}" was not found in the workbook.',
+  '形が変わります（元 {from} px → {to} × {to} px）': 'The shape will change (from {from} px to {to} × {to} px)',
+  '{what}は正方形ではないので、透明の余白で正方形にして開きます。絵の大きさは変わりません。': '{what} is not square, so it will open as a square with transparent margins. The picture itself is not resized.',
+  'XML に構文エラーがあるため、アイコンを保存できません。先に XML エディタでエラーを直してください': 'The XML has a syntax error, so the icon cannot be saved. Fix the error in the XML editor first.',
+  '変更がないので、画像は変えませんでした': 'Nothing changed, so the image was left as it is.',
+  'キャンバス {size} × {size}': 'Canvas {size} × {size}',
 };

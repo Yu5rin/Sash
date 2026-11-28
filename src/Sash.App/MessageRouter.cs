@@ -54,6 +54,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
                 "update.status" => UpdateStatus(),
                 "update.openPage" => OpenPage(Read<UrlRequest>(body)),
                 "library.list" => await Task.Run(LibraryList),
+                // 件数だけ（PNG を読まない軽い呼び出し。UI が「ライブラリが空か」を知るのに使う）
+                "library.count" => await Task.Run(() => (object)new { count = Library().Count() }),
                 "library.get" => await RunOffUiAsync(Read<IdRequest>(body), LibraryGet),
                 "library.save" => await RunOffUiAsync(Read<LibrarySaveRequest>(body), LibrarySave),
                 "library.update" => await RunOffUiAsync(Read<LibraryUpdateRequest>(body), LibraryUpdate),

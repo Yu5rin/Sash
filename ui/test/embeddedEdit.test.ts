@@ -81,9 +81,43 @@ describe('サイズ合わせ', () => {
     const f = fitToCanvas(pic(32, 16));
     expect(f.canvas).toBe(32);
     expect(f.pixels.width).toBe(32);
-    expect(f.resized).toBe(true);
+    // 長い辺がすでに 32 なので、拡大縮小はなく、余白を足すだけ
+    expect(f.resized).toBe(false);
+    expect(f.padded).toBe(true);
     expect(getPixel(f.pixels, 16, 2).a).toBe(0);
     expect(getPixel(f.pixels, 16, 16).a).toBe(255);
+  });
+});
+
+describe('サイズ合わせ：余白だけの長方形', () => {
+  it('長い辺が 16／32／64 の長方形は、拡大縮小せず、余白を足すだけ（画素はそのまま）', () => {
+    const px = pic(16, 8);
+    setPixel(px, 3, 3, { r: 1, g: 2, b: 3, a: 255 });
+    const f = fitToCanvas(px);
+    expect(f).toMatchObject({ canvas: 16, resized: false, padded: true, mode: null });
+    // 縦は (16-8)/2 = 4 だけ下がる
+    expect(getPixel(f.pixels, 3, 7)).toEqual({ r: 1, g: 2, b: 3, a: 255 });
+  });
+
+  it('長い辺が 16／32／64 でない長方形は、拡大縮小もする（余白も足す）', () => {
+    const f = fitToCanvas(pic(24, 12));
+    expect(f).toMatchObject({ canvas: 32, resized: true, padded: true });
+  });
+
+  it('正方形の 16／32／64 は、余白も拡大縮小もない', () => {
+    expect(fitToCanvas(pic(32, 32))).toMatchObject({ resized: false, padded: false });
+  });
+});
+
+describe('構文エラー中の入口', () => {
+  it('XML に構文エラーがあるときは、編集の入口を断る（理由つき）', () => {
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
+    const p = pathOf(app.store!.doc.querySelector('[id="b1"]')!);
+    expect(canEditIcon(p)).toBe(true);
+    app.store!.setText(XML.replace('</customUI>', '<broken'));
+    expect(app.store!.syncError).toBeTruthy();
+    expect(canEditIcon(p)).toBe(false);
+    expect(editIconHint(p)).toContain('構文エラー');
   });
 });
 
@@ -194,7 +228,7 @@ describe('インスペクタの［描いて編集…］', () => {
   beforeAll(() => {
     insp = document.createElement('div');
     document.body.append(insp);
-    mountInspector(insp, { pickIdMso: () => undefined, pickImageMso: () => undefined, editImage: () => undefined, pickFromLibrary: () => undefined });
+    mountInspector(insp, { pickIdMso: () => undefined, pickImageMso: () => undefined, editImage: () => undefined });
   });
   afterEach(() => localStorage.clear());
   beforeEach(() => {

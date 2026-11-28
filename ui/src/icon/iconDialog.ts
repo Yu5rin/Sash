@@ -172,9 +172,9 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
 
   const fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, onchange: () => fileInput.files?.[0] && void loadFile(fileInput.files[0]).catch(reportError) });
   const folderInput = h('input', { type: 'file', hidden: true, multiple: true, webkitdirectory: true, onchange: () => folderInput.files && void bulkImport(Array.from(folderInput.files)) });
-  const libraryButton = h('button', { type: 'button', onclick: () => fromLibrary() }, tr('ライブラリ')) as HTMLButtonElement;
+  const libraryButton = h('button', { type: 'button' }, tr('ライブラリ')) as HTMLButtonElement;
   // ライブラリが空のときは押せない（SPEC §25.17）
-  bindLibraryChoice(libraryButton, tr('アイコンライブラリから選ぶ（元画像と設定があれば加工し直せます）'));
+  bindLibraryChoice(libraryButton, tr('アイコンライブラリから選ぶ（元画像と設定があれば加工し直せます）'), () => fromLibrary());
   const sources = h(
     'div',
     { class: 'icon-sources' },
