@@ -228,3 +228,54 @@ describe('インスペクタの［描いて編集…］', () => {
     expect(b.title).toContain('Excel');
   });
 });
+
+describe('いろいろな要素での入口（書き込み先の決め方は iconTarget.ts のまま）', () => {
+  const X = `<customUI xmlns="${NS}">
+  <ribbon>
+    <tabs>
+      <tab id="t" label="T">
+        <group id="g" label="G">
+          <menu id="m" label="M" image="img_a"><button id="mi" label="項目" image="img_a" /><toggleButton id="mt" label="トグル" image="img_a" /></menu>
+          <dialogBoxLauncher><button id="dbl" /></dialogBoxLauncher>
+          <splitButton id="spm"><button id="spmb" label="S" image="img_a" /><menu id="spmm"><button id="spmi" label="i" image="img_a" /></menu></splitButton>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+  <contextMenus><contextMenu idMso="ContextMenuCell"><button id="cb" label="C" image="img_a" /><menu id="cm" label="M"><button id="cmi" label="i" image="img_a" /></menu></contextMenu></contextMenus>
+  <backstage>
+    <tab id="bt" label="BT"><firstColumn><group id="bg" label="BG"><primaryItem><button id="bb" label="BB" image="img_a" /></primaryItem></group></firstColumn></tab>
+    <button id="bs" label="BS" image="img_a" />
+  </backstage>
+</customUI>
+`;
+  beforeEach(() => {
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: X, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
+  });
+  const at = (id: string) => pathOf(app.store!.doc.querySelector(`[id="${id}"]`)!);
+
+  it('image を持てる要素（メニューの中のボタン・コンテキストメニュー・Backstage のボタン）で、編集の計画が立つ', () => {
+    for (const id of ['mi', 'mt', 'm', 'cb', 'cmi', 'bb', 'bs', 'spmb']) {
+      expect(canEditIcon(at(id)), id).toBe(true);
+    }
+  });
+
+  it('分割ボタンは中の先頭のボタンへ。dialogBoxLauncher の中のボタンは、アイコンを設定できない要素（理由が出る）', () => {
+    const sp = iconEditPlan(at('spm'));
+    expect('plan' in sp && sp.plan.target).toEqual(at('spmb'));
+    expect(canEditIcon(at('dbl'))).toBe(false);
+    expect(editIconHint(at('dbl'))).toBeDefined();
+  });
+});
+
+describe('上書きした画像は、保存で書き込む対象になる', () => {
+  it('ブックから読んだ画像（isNew: false）を同じ id で上書きすると、pendingImageChanges に入る。元に戻すと外れる', () => {
+    app.open({ path: 't.xlam', parts: [{ version: 'office2010', xml: XML, images: [{ id: 'img_a', contentType: 'image/png', base64: url(pic(16, 16)).split(',')[1]! }] }] });
+    const store = app.store!;
+    expect(store.pendingImageChanges().add.map((i) => i.id)).not.toContain('img_a');
+    store.addImage(buildEntry('img_a', pic(32, 32), 32), '描き直す');
+    expect(store.pendingImageChanges().add.map((i) => i.id)).toContain('img_a');
+    store.undo();
+    expect(store.pendingImageChanges().add.map((i) => i.id)).not.toContain('img_a');
+  });
+});

@@ -1043,6 +1043,7 @@ console.log('== 16. 設定済みの埋め込み画像を、あとから描いて
   check('edit が無いので［加工し直す］は出ない', (await page.locator('.insp-image button:has-text("加工し直す")').count()) === 0);
   await page.screenshot({ path: `${SHOTS}/16-inspector-edit-button.png` });
   const before = await storedPixels(page, sel.image);
+  const imagesBefore = await storeOf(page, 'return app.store.images.size;');
   const size = before.width;
   console.log(`      元の画像：${before.width}×${before.height}`);
   await page.click('[data-act="paint-edit"]');
@@ -1066,7 +1067,8 @@ console.log('== 16. 設定済みの埋め込み画像を、あとから描いて
   // 使っている要素が 1 つなら、確認なしで上書きされる
   const after = await storedPixels(page, sel.image);
   check('同じ画像 id が上書きされ、左上が描いた色になる', after !== null && same(rgbaAt(after, 0, 0), [255, 0, 255, 255]), JSON.stringify(after && rgbaAt(after, 0, 0)));
-  check('画像の数は増えない（上書き）', (await storeOf(page, 'return app.store.images.size;')) === (await storeOf(page, 'return new Set(model.allElements(app.store.doc).map((e) => e.getAttribute("image")).filter(Boolean)).size;')) || true);
+  check('画像の数は増えない（上書き）', (await storeOf(page, 'return app.store.images.size;')) === imagesBefore, `${imagesBefore}`);
+  check('上書きした画像は、保存で書き込む対象になる（pendingImageChanges に入る）', await storeOf(page, `return app.store.pendingImageChanges().add.some((i) => i.id === '${sel.image}');`));
   check('上書きした画像に、描いた絵の edit（paint 印）が付く', (await storedPixels(page, sel.image)).options?.paint?.v === 1);
   await storeOf(page, 'app.store.undo();');
   const undone = await storedPixels(page, sel.image);
@@ -1307,12 +1309,56 @@ console.log('== 20. ライブラリが空のときは、ライブラリから選
   await ctx.close();
 }
 
+
+console.log('== 22. ライブラリの空の扱いを、実際の保存・削除の操作で確かめる（アイコンエディタの［ライブラリにも保存］とライブラリの削除）');
+{
+  const page = await newPage();
+  await selectImageButton(page);
+  await page.waitForTimeout(500);
+  const inspBtn = page.locator('.insp-image button:has-text("ライブラリ")');
+  check('0 件：インスペクタの［ライブラリ］は無効', await inspBtn.isDisabled());
+  await page.locator('.insp-image button:has-text("新しく作る")').click();
+  await page.waitForTimeout(500);
+  const edBtn = page.locator('.icon-sources button:has-text("ライブラリ")');
+  check('0 件：アイコンエディタの［ライブラリ］も無効（理由つき）', (await edBtn.isDisabled()) && /まだありません/.test((await edBtn.getAttribute('title')) ?? ''));
+  await page.click('.icon-draw-new');
+  await page.waitForTimeout(250);
+  await topModal(page).locator('footer button:has-text("16 × 16")').click();
+  await page.waitForSelector('.paint-canvas');
+  await setPrimary(page, '#ff0000');
+  await drag(page, 16, [[2, 2], [10, 2]]);
+  await finishPaint(page);
+  await page.locator('.icon-options input[type=checkbox]').last().check();
+  await apply(page);
+  await page.waitForTimeout(600);
+  await selectImageButton(page);
+  await page.waitForTimeout(300);
+  check('［ライブラリにも保存］で 1 件になると、インスペクタの［ライブラリ］が有効になる', !(await page.locator('.insp-image button:has-text("ライブラリ")').isDisabled()));
+  // ライブラリを開いて削除する
+  await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+  await page.waitForTimeout(250);
+  await page.locator('text=/アイコンライブラリ…/').first().click();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${SHOTS}/28-library-one.png` });
+  await topModal(page).locator('.library-item button[title="削除"], .library-grid button[title="削除"]').first().click();
+  await page.waitForTimeout(300);
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await selectImageButton(page);
+  await page.waitForTimeout(300);
+  check('ライブラリの画面で削除して 0 件になると、［ライブラリ］が無効になる', await page.locator('.insp-image button:has-text("ライブラリ")').isDisabled());
+  await page.screenshot({ path: `${SHOTS}/29-library-after-delete.png` });
+  await page.close();
+}
+
 console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
 {
-  for (const o of [{ dark: true, height: 768 }, { en: true, height: 700 }, { height: 700 }]) {
+  for (const o of [{ dark: true, height: 768, size: 32 }, { en: true, height: 700, size: 32 }, { height: 700, size: 32 }, { en: true, height: 700, size: 64 }, { height: 700, size: 64 }, { en: true, height: 700, size: 16 }, { height: 700, size: 16 }]) {
     const page = await newPage(o);
     await openIconEditor(page);
-    await drawNew(page, 32);
+    await drawNew(page, o.size);
     await page.keyboard.press('b');
     const m = await page.evaluate(() => {
       const modal = document.querySelector('.modal.size-xl').getBoundingClientRect();
@@ -1321,15 +1367,15 @@ console.log('== 21. 見た目（ダーク・英語・1366×768・700）');
       return { modal: [Math.round(modal.width), Math.round(modal.height)], stageH: Math.round(stage.height), footerBelow: footer.top >= stage.bottom, within: modal.bottom <= innerHeight + 1, hScroll: document.querySelector('.paint-editor').scrollWidth > document.querySelector('.paint-editor').clientWidth + 1 };
     });
     console.log('     ', JSON.stringify(o), JSON.stringify(m));
-    check(`収まる（${o.dark ? 'ダーク' : o.en ? 'English' : 'ライト'} ${o.height}）`, m.within && m.footerBelow && !m.hScroll, JSON.stringify(m));
-    await page.screenshot({ path: `${SHOTS}/30-${o.dark ? 'dark' : o.en ? 'en' : 'light'}-${o.height}.png` });
-    // ツールを替えても、キャンバスの位置が動かない
-    const y1 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
-    await page.keyboard.press('g');
-    const y2 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
-    await page.keyboard.press('r');
-    const y3 = await page.evaluate(() => document.querySelector('.paint-stage').getBoundingClientRect().top);
-    check('ツールを替えても、キャンバスが上下に動かない', y1 === y2 && y2 === y3, `${y1} ${y2} ${y3}`);
+    check(`収まる（${o.dark ? 'ダーク' : o.en ? 'English' : 'ライト'} ${o.height}・キャンバス ${o.size}）`, m.within && m.footerBelow && !m.hScroll, JSON.stringify(m));
+    await page.screenshot({ path: `${SHOTS}/30-${o.dark ? 'dark' : o.en ? 'en' : 'light'}-${o.height}-${o.size}.png` });
+    // どのツールに替えても、キャンバスの位置が動かない（動くと、ツールを替えた直後のクリックが別の画素に当たる）
+    const tops = [];
+    for (const k of ['p', 'b', 'e', 'g', 'i', 'l', 'r', 'o', 'm', 'w', 'Shift+m', 'Shift+l']) {
+      await page.keyboard.press(k);
+      tops.push(await page.evaluate(() => Math.round(document.querySelector('.paint-stage').getBoundingClientRect().top * 100) / 100));
+    }
+    check('どのツールに替えても、キャンバスが上下に動かない', new Set(tops).size === 1, tops.join(' '));
     await page.close();
   }
 }
