@@ -3,15 +3,23 @@
 
 import { h } from '../../dom';
 import { t } from '../../i18n';
-import { smoothControl, type Panel } from './paintPanels';
-import { STAMP_SIZE_MIN } from './placed';
+import { colorField, smoothControl, type Panel } from './paintPanels';
+import { TEXT_MAX_LENGTH, STAMP_SIZE_MIN } from './placed';
 import type { PaintSession } from './session';
+import { needsJapaneseFallback } from './text';
+
+export interface FontOption {
+  family: string;
+  label: string;
+  available: boolean;
+}
 
 export interface PlaceHooks {
   /** スタンプに使う絵を、アイコン集かライブラリから選び直す。 */
   pickStamp(source: 'icons' | 'library'): void;
   /** 選ぶ手段があるか（なければ、ボタンを押せなくして、理由を出す）。 */
   canPick: boolean;
+  fonts: FontOption[];
 }
 
 const btn = (text: string, title: string, key: string, onclick: () => void): HTMLButtonElement =>
@@ -84,6 +92,52 @@ export function buildStampSettings(session: PaintSession, hooks: PlaceHooks): Pa
       if (!text && !pl) text = !hooks.canPick ? t('この画面では、スタンプに使う絵を選べません') : session.lastStamp ? t('キャンバスを押すと、同じスタンプを置きます') : t('［アイコン集…］か［ライブラリ…］で、絵を選んでください');
       note.textContent = text ?? '';
       note.classList.toggle('warn', !!session.placedNote);
+    },
+  };
+}
+
+/** 文字の道具の行：フォント・大きさ・太字・縁取り・すき間・なめらか。文字の入力欄は、キャンバスの上に重ねる（paintDialog.ts）。 */
+export function buildTextSettings(session: PaintSession, hooks: PlaceHooks): Panel {
+  const font = h('select', { 'aria-label': t('フォント'), dataset: { text: 'font' }, title: t('フォント。この PC にないものは選べません。ないフォントを選ぶと、別のフォントで描かれます'),
+    onchange: () => session.editText({ font: font.value }) },
+  hooks.fonts.map((f) => h('option', { value: f.family, disabled: !f.available }, f.available ? f.label : t('{name}（この PC にありません）', { name: f.label })))) as HTMLSelectElement;
+  const px = numberField(t('文字の大きさ'), t('文字の大きさ（画素）。[ ] キーでも 1 ずつ（Shift で 4）変えられます。目安：16 × 16 では漢字 1 文字、32 × 32 では 2〜3 文字までが読めます。小さい漢字は潰れるので、太字にして、なめらかを「なし」にすると読みやすくなります'), 'px', (v) => session.editText({ px: v }));
+  const boldBox = h('input', { type: 'checkbox', dataset: { text: 'bold' }, onchange: () => session.editText({ bold: boldBox.checked }) }) as HTMLInputElement;
+  const bold = h('label', { class: 'check', title: t('太字。小さな文字は、太字にすると潰れにくくなります') }, boldBox, t('太字'));
+  const outline = h('select', { 'aria-label': t('文字の縁取り'), dataset: { text: 'outline' }, title: t('文字の外側に付ける縁取りの太さ（画素）。色は右の欄で決めます'),
+    onchange: () => session.editText({ outlineWidth: Number(outline.value) as 0 | 1 | 2 }) },
+  h('option', { value: '0' }, t('縁取りなし')), h('option', { value: '1' }, t('縁取り 1')), h('option', { value: '2' }, t('縁取り 2'))) as HTMLSelectElement;
+  const outlineColor = colorField(t('縁取りの色'), session.textStyle.outlineColor, (c) => session.editText({ outlineColor: c }));
+  const gap = gapSelect(session);
+  const smooth = smoothControl(session);
+  const note = h('span', { class: 'paint-place-note small', role: 'status', dataset: { place: 'note' } });
+  const el = h('div', { class: 'paint-settings paint-place-settings', dataset: { placeFor: 'text' } },
+    font, px.el, bold, outline, outlineColor.el, gap.el, smooth.el, note);
+  return {
+    el,
+    sync() {
+      el.hidden = session.tool !== 'text';
+      const pl = session.placed?.kind === 'text' ? session.placed : null;
+      const st = session.textStyle;
+      const cur = pl?.p ?? { font: st.font, px: st.px, bold: st.bold, outline: { width: st.outlineWidth, color: st.outlineColor }, gap: st.gap, text: '' };
+      px.input.min = '6';
+      px.input.max = String(session.doc.size);
+      if (document.activeElement !== px.input) px.input.value = String(cur.px);
+      if (document.activeElement !== font) font.value = hooks.fonts.some((f) => f.family === cur.font && f.available) ? cur.font : (hooks.fonts.find((f) => f.available)?.family ?? '');
+      boldBox.checked = cur.bold;
+      outline.value = String(cur.outline.width);
+      outlineColor.set(cur.outline.color);
+      gap.select.value = String(cur.gap);
+      smooth.sync();
+      // 注意（フォント・日本語・はみ出し・色）。そのときの状態から決める
+      let text = session.placedNote;
+      const choice = hooks.fonts.find((f) => f.family === cur.font);
+      if (!text && pl && choice && !choice.available) text = t('このフォントはこの PC にないので、別のフォントで描かれています');
+      if (!text && pl && needsJapaneseFallback(pl.p.text, pl.p.font)) text = t('日本語の部分は、別のフォントで描かれます');
+      if (!text && pl && session.primary.a === 0) text = t('前景色が透明なので、色は変わりません');
+      if (!text && !pl) text = t('キャンバスを押すと、その位置から文字を入力できます（{n} 文字まで）', { n: TEXT_MAX_LENGTH });
+      note.textContent = text ?? '';
+      note.classList.toggle('warn', !!text && !!pl);
     },
   };
 }

@@ -17,9 +17,10 @@ import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
 import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
 import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
-import { buildStampSettings } from './paintPlace';
-import { placedOverlay } from './placed';
+import { buildStampSettings, buildTextSettings, type FontOption } from './paintPlace';
+import { placedOverlay, TEXT_MAX_LENGTH } from './placed';
 import { loadStampArt } from './stampSource';
+import { FONT_CHOICES, glyphMaker, pickDefaultFont, systemFontAvailable } from './text';
 import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
@@ -234,6 +235,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   let previewTimer = 0;
   /** ダイアログが閉じたか（選ぶ画面が閉じたあとに返ってきたスタンプを、閉じた画面に置かないため）。 */
   let closed = false;
+  /** 文字の入力欄で、日本語の変換中か（compositionstart〜compositionend）。変換中の Enter・Esc は、変換のもの。 */
+  let composing = false;
   let stampPicking = false;
 
   // ---- 部品 ----
@@ -261,10 +264,14 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
-  // スタンプの道具の行（ツールを選んだときだけ出る）
-  const placeHooks = { pickStamp: (source: 'icons' | 'library') => void pickStampArt(source), canPick: true };
+  // スタンプ・文字の道具の行（ツールを選んだときだけ出る）。フォントは、この PC にあるものだけ選べる
+  const fonts: FontOption[] = FONT_CHOICES.map((f) => ({ family: f.family, label: f.family === '' ? t('システムの既定') : f.family, available: systemFontAvailable(f.family) }));
+  session.glyphMaker = glyphMaker;
+  session.textStyle.font = pickDefaultFont((f) => fonts.find((x) => x.family === f)?.available ?? false);
+  const placeHooks = { pickStamp: (source: 'icons' | 'library') => void pickStampArt(source), canPick: true, fonts };
   const stampSettings = buildStampSettings(session, placeHooks);
-  toolSettings.el.append(stampSettings.el);
+  const textSettings = buildTextSettings(session, placeHooks);
+  toolSettings.el.append(stampSettings.el, textSettings.el);
   const mirrorControl = buildMirrorControl(session);
   const stabilizerControl = buildStabilizerControl(session);
   const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
@@ -400,7 +407,11 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       h('p', null, t('左クリックで前景色、右クリックで背景色（最初は透明）で描きます。Ctrl+Z で元に戻せます。')),
       h('button', { type: 'button', class: 'small', onclick: () => dismissGuide() }, t('わかった')));
   }
-  const stageWrap = h('div', { class: 'paint-stage-wrap' }, stage, guide);
+  // 文字の入力欄（キャンバスの上に重ねる。stage の中に入れない：stage の押下がフォーカスを奪うため）。文字は透明で、カーソルだけ見せる
+  // （絵に出る文字は、すぐ画素にして canvas に描く）。日本語の変換中だけ、変換中の文字が見えるようにする
+  const textInput = h('input', { type: 'text', class: 'paint-text-input', maxlength: TEXT_MAX_LENGTH, spellcheck: false, autocomplete: 'off', hidden: true,
+    'aria-label': t('文字を入力（Enter か Esc で確定）'), dataset: { textInput: '' } }) as HTMLInputElement;
+  const stageWrap = h('div', { class: 'paint-stage-wrap' }, stage, textInput, guide);
   const dismissGuide = () => {
     guide?.remove();
     guide = null;
@@ -432,6 +443,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     footer: [statusBox, cancelBtn, doneBtn],
     // Esc は内側から順に処理する（プレビュー → ドラッグの取り消し → 置いているものの確定 → 浮いた選択の確定 → 選択の解除）。何もなければ閉じる確認へ
     onEscape: () => {
+      // 日本語の変換中の Esc は、変換を取り消すためのもの（確定も、閉じる確認も起こさない。modal.ts は isComposing を見ないので、ここで止める）
+      if (composing) return true;
       // スポイト（色の置き換えの元の色を絵から取る）の途中なら、それをやめる
       if (pickingHandler) {
         pickingHandler = null;
@@ -490,6 +503,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     zoomIn.toggleAttribute('disabled', view.zoom >= ZOOMS[ZOOMS.length - 1]!);
     stage.classList.toggle('can-pan', view.canPan);
     syncCursorAttr();
+    // 拡大・全体表示・ウィンドウの大きさが変わったら、文字の入力欄も絵の上の位置に合わせ直す
+    syncTextInput();
   }
 
   function schedulePreview(): void {
@@ -574,7 +589,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     mirrorControl.sync();
     stabilizerControl.sync();
     stampSettings.sync();
+    textSettings.sync();
     view.placed = placedOverlay(session.placed);
+    syncTextInput();
     stage.dataset['placed'] = session.placed?.kind ?? '';
     // 検査のために、置いているものの位置（スタンプは x,y,大きさ,角度、文字は x,y）を属性にも出す
     const pl = session.placed;
@@ -658,6 +675,75 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   }
   session.onNeedStamp = (source) => void pickStampArt(source);
 
+  let textShown = false;
+  /** 文字の入力欄を、置いている文字に合わせる（位置・値・表示。出す／消すのは、そのときの状態から決める）。 */
+  function syncTextInput(): void {
+    const pl = session.placed;
+    const show = pl?.kind === 'text';
+    textInput.hidden = !show;
+    if (!show || pl.kind !== 'text') {
+      textShown = false;
+      return;
+    }
+    const o = view.origin;
+    const z = view.zoom;
+    const wrapW = stage.clientWidth;
+    textInput.style.left = `${Math.max(0, Math.min(o.x + pl.p.x * z, wrapW - 90))}px`;
+    textInput.style.top = `${Math.max(0, o.y + pl.p.y * z)}px`;
+    // 入力欄の大きさは、絵の上の文字の大きさそのものではなく、打ちやすい大きさ（14〜28px）にする（絵の文字は、canvas に画素で出ている）
+    const fs = Math.max(14, Math.min(pl.p.px * z, 28));
+    textInput.style.fontSize = `${fs}px`;
+    textInput.style.width = `${Math.max(90, Math.min(Array.from(pl.p.text).length * fs + 24, wrapW - 8))}px`;
+    textInput.classList.toggle('composing', composing);
+    // 変換中は、入力欄の値を上書きしない（変換中の文字が消えてしまう）。元に戻す・やり直しで、置いている文字が変わったときだけ合わせる
+    if (!composing && textInput.value !== pl.p.text) textInput.value = pl.p.text;
+    if (!textShown) {
+      textShown = true;
+      focusTextInput();
+    }
+  }
+
+  /**
+   * 文字の入力欄にフォーカスを移す。すぐ移し（クリックの直後に打ち始めても、ショートカットとして受けないように）、さらに少し待って、
+   * 押した要素へフォーカスを移すブラウザの動きに取られていたら、移し直す。
+   */
+  function focusTextInput(): void {
+    if (closed || textInput.hidden || session.placed?.kind !== 'text') return;
+    if (document.activeElement !== textInput) textInput.focus({ preventScroll: true });
+    window.setTimeout(() => {
+      if (!closed && !textInput.hidden && session.placed?.kind === 'text' && document.activeElement !== textInput) textInput.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  textInput.addEventListener('compositionstart', () => {
+    composing = true;
+    textInput.classList.add('composing');
+  });
+  textInput.addEventListener('compositionend', () => {
+    composing = false;
+    textInput.classList.remove('composing');
+    if (session.placed?.kind === 'text') session.editText({ text: textInput.value });
+  });
+  textInput.addEventListener('input', () => {
+    if (session.placed?.kind === 'text') session.editText({ text: textInput.value });
+  });
+  textInput.addEventListener('keydown', (e) => {
+    // 日本語の変換中の Enter・Esc・矢印は、変換のもの（確定も移動もしない）
+    if (e.isComposing || composing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      session.commitPlaced();
+      stage.focus({ preventScroll: true });
+    } else if (e.altKey && e.key.startsWith('Arrow')) {
+      // Alt＋矢印は、入力欄の中でも、文字を動かす（Shift で 4 画素）
+      e.preventDefault();
+      e.stopPropagation();
+      const n = e.shiftKey ? 4 : 1;
+      session.nudgePlaced(e.key === 'ArrowLeft' ? -n : e.key === 'ArrowRight' ? n : 0, e.key === 'ArrowUp' ? -n : e.key === 'ArrowDown' ? n : 0);
+    }
+  });
+
   // ---- ポインタ ----
 
   let lastPointer: PointerInfo | null = null;
@@ -712,6 +798,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     if (panning) {
       view.panBy(e.clientX - panning.x, e.clientY - panning.y);
       panning = { x: e.clientX, y: e.clientY };
+      syncTextInput();
       return;
     }
     if (active && e.pointerId === active.id) {
@@ -751,6 +838,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const a = active;
     active = null;
     session.pointerUp(infoOf(e, a.button, a.eraser));
+    focusTextInput();
   };
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', (e) => {
@@ -772,6 +860,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     else if (e.shiftKey) view.panBy(-e.deltaY, 0);
     else view.panBy(0, -e.deltaY);
     syncCursorAttr();
+    syncTextInput();
   }, { passive: false });
 
   // ---- キー（root で受ける。dialog には付けない） ----
