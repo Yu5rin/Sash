@@ -74,7 +74,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
    */
   const recover = async (icon: LibraryIconDto): Promise<boolean> => {
     const how = await ask<'retry' | 'restoreSaved' | 'keepCurrent' | 'cancel'>(tr('前回の保存が途中で止まっています'),
-      tr('「{name}」の前回の保存が途中で止まったままで、自動では回復できません。どれを選んでも、保存前の版と今の中身のどちらも消えずに残ります（残るのは、前の版として）。\n\n・回復を試みる：何も変えず、もう一度試します（ほかで保存中のときなど）。\n・保存前の版に戻す：保存前の版を本体に戻します。今の中身（食い違っているかもしれません）は、前の版に移ります。\n・今の状態を使う：今の中身を本体として使います。保存前の版は、前の版に移ります。\n\nどちらでも抜けられないときは、アイコンを削除してください。', { name: icon.name }), [
+      tr('「{name}」の前回の保存が途中で止まったままで、自動では回復できません。どれを選んでも、保存前の版は消えません。\n\n・回復を試みる：何も変えず、もう一度試します（ほかで保存中のときなど）。回復できないままのことがあります。\n・保存前の版に戻す：保存前の版を本体に戻します。今の中身は、読める状態なら前の版に移ります。読めない・食い違っているときは前の版にはせず、アイコンのフォルダの .previous\\.quarantine に残します。\n・今の状態を使う：今の中身を本体として使い、保存前の版を前の版にします。\n\nこれまでの前の版は、置き換える前に .previous\\.quarantine に残します。どれでも抜けられないときは、アイコンを削除してください。', { name: icon.name }), [
         { value: 'retry', label: tr('回復を試みる'), primary: true },
         { value: 'restoreSaved', label: tr('保存前の版に戻す') },
         { value: 'keepCurrent', label: tr('今の状態を使う'), danger: true },
@@ -90,11 +90,15 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       toast?.(tr('まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。'), 'error');
       return false;
     }
+    if (res.reason === 'alreadyResolved') toast?.(tr('「{name}」は、先に自動で回復されていました。選んだ操作は行っていません。', { name: icon.name }), 'info');
     icon.previousPreparing = false;
     const now = await invoke('library.get', { id: icon.id });
     if (now) {
       icon.hasPrevious = now.hasPrevious;
       icon.png = now.png;
+      icon.name = now.name;
+      icon.tags = now.tags;
+      icon.hasSource = now.source !== null;
     }
     render();
     return true;

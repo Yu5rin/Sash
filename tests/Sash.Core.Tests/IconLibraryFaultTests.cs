@@ -1077,6 +1077,8 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         CrashAt(a, "replace", "live.json");
         var r = new IconLibrary(a.Root).Resolve(a.Id, IconLibrary.ResolveChoice.KeepCurrent);
         Assert.True(r.Ok);
+        // 先に自動で片づいたので、選んだ操作は行っていない（UI が知らせる）
+        Assert.Equal(ReplaceReason.AlreadyResolved, r.Reason);
         Assert.True(Live(a.Root, a.Id).Same(a.A));
         Assert.True(Prev(a.Root, a.Id).Same(a.P));
 
@@ -1088,5 +1090,135 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         Assert.False(busy.Ok);
         Assert.Equal(ReplaceReason.Busy, busy.Reason);
         Assert.True(Journal(b.Root, b.Id));
+    }
+
+    // ---- 出口が、壊れた中身を前の版にしない・有効な前の版を上書きして失わない ----
+
+    private static string Rev(Snap s) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(
+        $"{H(s.Json)}|{H(s.Png)}|{H(s.Source)}"))).ToLowerInvariant();
+
+    private static string H(byte[]? b) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b ?? [])).ToLowerInvariant();
+
+    private static string Quar(Scenario sc, string kind, string ext) => Path.Combine(sc.Root, ".previous", ".quarantine", sc.Id + "." + kind + ext);
+
+    [Fact]
+    public void G_壊れたjsonでの保存前の版に戻すは_壊れた中身を前の版にせず別の場所へ残し_前の版は変えない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), "{ これは壊れた json");
+
+        var r = new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved);
+
+        Assert.True(r.Ok);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        // 前の版は、元の P のまま（壊れた中身は、前の版にならない）
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        Assert.Equal("{ これは壊れた json", File.ReadAllText(Quar(sc, "broken", ".json")));
+        var lib = new IconLibrary(sc.Root);
+        Assert.Contains(sc.Id, lib.List().Select(i => i.Id));
+        // ［前の版に戻す］を押しても、アイコンが消えない（前の版は有効な P）
+        Assert.True(lib.HasPrevious(sc.Id));
+        Assert.True(lib.RestorePrevious(sc.Id, lib.Revision(sc.Id)).Ok);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.P));
+        Assert.Contains(sc.Id, lib.List().Select(i => i.Id));
+    }
+
+    [Fact]
+    public void 別のアイコンのjsonも_前の版にしない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), "{\"id\":\"" + sc.Id + "\",\"name\":\"別物\",\"tags\":[],\"createdAt\":\"2031-02-03T04:05:06+00:00\"}");
+
+        Assert.True(new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved).Ok);
+
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        Assert.True(File.Exists(Quar(sc, "broken", ".json")));
+    }
+
+    [Theory]
+    [InlineData("読めない")]
+    [InlineData("別のid")]
+    [InlineData("作った日が違う")]
+    public void 前の版のjsonが読めないか別のアイコンのものなら_印とハッシュが合っていても使わない(string kind)
+    {
+        using var sc = Scenario.Create();
+        var bad = kind switch
+        {
+            "読めない" => "{ 壊れた",
+            "別のid" => "{\"id\":\"other\",\"name\":\"n\",\"tags\":[],\"createdAt\":\"2026-01-02T03:04:05+00:00\"}",
+            _ => "{\"id\":\"" + sc.Id + "\",\"name\":\"n\",\"tags\":[],\"createdAt\":\"2000-01-01T00:00:00+00:00\"}",
+        };
+        File.WriteAllText(Path.Combine(sc.Root, ".previous", sc.Id + ".json"), bad);
+        var snap = Prev(sc.Root, sc.Id);
+        var gen = File.ReadAllText(Path.Combine(sc.Root, ".previous", sc.Id + ".gen")).Split('\n');
+        File.WriteAllText(Path.Combine(sc.Root, ".previous", sc.Id + ".gen"), Rev(snap) + "\n" + gen[1] + "\n" + gen[2]);
+
+        var lib = new IconLibrary(sc.Root);
+
+        Assert.False(lib.HasPrevious(sc.Id));
+        Assert.Equal(ReplaceReason.NotFound, lib.RestorePrevious(sc.Id, lib.Revision(sc.Id)).Reason);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+    }
+
+    [Fact]
+    public void D_戻す操作の止まったあとの出口でも_有効な前の版Pは上書きして失わず別の場所へ残す()
+    {
+        // 戻す操作では、P が B（戻したあとの本体になるはずの版）なので、前の版の唯一の複製のことがある
+        foreach (var choice in new[] { IconLibrary.ResolveChoice.KeepCurrent, IconLibrary.ResolveChoice.RestoreSaved })
+        {
+            using var sc = Scenario.Create();
+            CrashAt(sc, "restore", "live.json");
+            File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+
+            Assert.True(new IconLibrary(sc.Root).Resolve(sc.Id, choice).Ok);
+
+            Assert.True(File.Exists(Quar(sc, "prevold", ".png")), choice.ToString());
+            Assert.Equal(sc.P.Png, File.ReadAllBytes(Quar(sc, "prevold", ".png")));
+            Assert.Equal(sc.P.Json, File.ReadAllBytes(Quar(sc, "prevold", ".json")));
+            Assert.True(new IconLibrary(sc.Root).HasPrevious(sc.Id));
+        }
+    }
+
+    [Fact]
+    public void 削除すると_別の場所に残した中身も消える()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "restore", "live.json");
+        File.WriteAllText(JournalPath(sc), "{\"v\":2}");
+        Assert.True(new IconLibrary(sc.Root).Resolve(sc.Id, IconLibrary.ResolveChoice.KeepCurrent).Ok);
+        Assert.True(File.Exists(Quar(sc, "prevold", ".png")));
+
+        new IconLibrary(sc.Root).Delete(sc.Id);
+
+        Assert.False(File.Exists(Quar(sc, "prevold", ".png")));
+    }
+
+    // ---- 昇格済みの証拠があるとき、B の画像を A へ戻して B を捨てない ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 昇格済みなら_Bの画像とAのjsonの組は_Bを捨てずに回復待ちにする(bool renamed)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "cleanup.png");
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
+        // 本体を、B の画像に A の json（旧版の名前変更つきの場合もある）にする
+        File.WriteAllBytes(Path.Combine(sc.Root, sc.Id + ".json"), sc.A.Json!);
+        if (renamed)
+        {
+            OldUpdate(sc.Root, sc.Id, "旧版");
+        }
+
+        var before = Live(sc.Root, sc.Id);
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(before));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.A));
     }
 }

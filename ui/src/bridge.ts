@@ -758,10 +758,14 @@ const mock = {
       case 'library.get':
         return r(mockLibrary.has((payload as { id: string }).id) ? mockDetail(mockLibrary.get((payload as { id: string }).id)!) : null);
       case 'library.resolve': {
+        // 本物のホストと同じく：回復待ちでなければ、何もせず alreadyResolved。回復待ちのときだけ、選んだ操作を行う（再試行は、回復待ちのまま）
         const p = payload as { id: string; choice: string };
-        mockPending.delete(p.id);
         const cur = mockLibrary.get(p.id);
-        return r({ ok: !!cur, revision: cur ? mockRevision(cur) : null });
+        if (!cur) return r({ ok: false, reason: 'notFound' });
+        if (!mockPending.has(p.id)) return r({ ok: true, revision: mockRevision(cur), reason: 'alreadyResolved' });
+        if (p.choice === 'retry') return r({ ok: false, revision: mockRevision(cur), reason: 'pending', pending: true });
+        mockPending.delete(p.id);
+        return r({ ok: true, revision: mockRevision(cur) });
       }
       case 'library.probe':
         // ?libraryShared：共有フォルダのつもり。?libraryReadonly：書き込めない共有フォルダのつもり

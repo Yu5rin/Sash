@@ -2155,11 +2155,19 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await page.waitForTimeout(300);
   const mt = await topModal(page).locator('h2').first().textContent();
   const mm = await topModal(page).locator('.modal-message').textContent();
-  check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /前の版として/.test(mm ?? '') && /削除してください/.test(mm ?? ''), `${mt} / ${mm}`);
+  check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /消えません/.test(mm ?? '') && /quarantine/.test(mm ?? '') && /削除してください/.test(mm ?? ''), `${mt} / ${mm}`);
   await page.screenshot({ path: `${SHOTS}/84-manager-recover.png` });
+  // ［回復を試みる］は、回復できなければ回復待ちのまま（本物のホストと同じ）。失敗の通知が出る
   await topModal(page).locator('footer button.primary').click();
   await page.waitForTimeout(500);
-  check('［回復を試みる］のあと、準備中の表示が消え、前の版の操作が戻る', (await page.locator('.library-item .recover').count()) === 0);
+  check('［回復を試みる］で回復できないときは、失敗を知らせ、回復待ちのまま', (await page.locator('.library-item .recover').count()) === 1 && (await page.locator('.toast, [role=status]').allTextContents()).join('').includes('まだ回復できませんでした'));
+  // ［今の状態を使う］で抜ける
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(300);
+  await topModal(page).locator('footer button:has-text("今の状態を使う")').click();
+  await page.waitForTimeout(500);
+  check('［今の状態を使う］で、準備中の表示が消え、前の版の操作が戻る', (await page.locator('.library-item .recover').count()) === 0);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   await lib(page, `hook.setPending('${id}');`);
@@ -2168,9 +2176,9 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   const opts = await topModal(page).locator('footer button').allTextContents();
   check('回復待ちのアイコンを選ぶと、回復の方法（回復を試みる・保存前の版に戻す・今の状態を使う）を選べる', /途中で止まっています/.test(ttl ?? '') && opts.some((o) => /回復を試みる/.test(o)) && opts.some((o) => /保存前の版/.test(o)) && opts.some((o) => /今の状態/.test(o)), `${ttl} / ${opts.join('|')}`);
   await page.screenshot({ path: `${SHOTS}/82-pending-choice.png` });
-  await topModal(page).locator('footer button.primary').click();
+  await topModal(page).locator('footer button:has-text("今の状態を使う")').click();
   await page.waitForTimeout(900);
-  check('［回復を試みる］のあと、アイコンエディタで開ける', (await page.locator('.library-mode').count()) === 1);
+  check('［今の状態を使う］のあと、アイコンエディタで開ける', (await page.locator('.library-mode').count()) === 1);
   await page.context().close();
 
   // English
