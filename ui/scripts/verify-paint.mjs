@@ -1003,7 +1003,7 @@ console.log('== 15. Space を押したままの矢印・画面の外のカーソ
   // 大きさを変える（32 → 64）：カーソルは消え、次に出す位置は中央
   await page.keyboard.press('Control+ArrowLeft');
   await page.locator('#paint-tab-image').click();
-  await page.locator('.paint-image select').first().selectOption('64');
+  await page.locator('.paint-image select[aria-label="キャンバスの大きさ"]').selectOption('64');
   await page.locator('.paint-image button:has-text("大きさを変える"), .paint-image button:has-text("Resize")').click();
   await page.waitForTimeout(200);
   check('大きさを変えると、カーソルが消える', (await cur()) === '');
