@@ -22,6 +22,10 @@ const FILES = [
   '../src/icon/paint/paintDialog.ts',
   '../src/icon/paint/session.ts',
   '../src/icon/paint/paintPanels.ts',
+  // 0.5.2：スタンプ・文字（SPEC §28）
+  '../src/icon/paint/paintPlace.ts',
+  '../src/icon/paint/stampSource.ts',
+  '../src/icon/stampPick.ts',
   // 0.5.0：リボンでの見え方（動的 import の塊。訳はその塊の中で足される）
   '../src/icon/ribbonLook.ts',
 ];
