@@ -734,3 +734,63 @@ describe('履歴：置き始めからの手をまとめる（History.findFirst�
     expect(hist.count).toBe(1);
   });
 });
+
+describe('プレビューを出したまま置く／手のまとめ方の条件', () => {
+  it('プレビュー（色の変更）を出したままスタンプ・文字を置くと、プレビューを先に捨てて（パネルを戻す）、置いたものだけが残る', () => {
+    for (const how of ['stamp', 'text'] as const) {
+      const { s } = fresh();
+      let dropped = 0;
+      s.onPreviewDropped = () => dropped++;
+      s.setPreview(invertColorsMasked);
+      expect(s.preview).not.toBeNull();
+      if (how === 'stamp') s.placeStamp(art(), 'a');
+      else s.startText(2, 2);
+      expect(s.preview, how).toBeNull();
+      expect(dropped, how).toBe(1);
+      expect(s.placed, how).not.toBeNull();
+    }
+  });
+
+  it('縁取り・影のプレビューを出したままでも同じ', () => {
+    const { s } = fresh();
+    s.setEffectPreview(() => undefined);
+    s.startText(2, 2);
+    expect(s.preview).toBeNull();
+    expect(s.previewEffect).toBe(false);
+  });
+
+  it('同じ種類の操作でも、元に戻すをはさんだらまとめない', () => {
+    const { s } = fresh();
+    s.placeStamp(art(), 'a');
+    s.key(key('ArrowLeft'));
+    const n = s.history.count;
+    s.undo();
+    s.key(key('ArrowLeft'));
+    expect(s.history.count).toBe(n);
+    s.key(key('ArrowLeft'));
+    expect(s.history.count).toBe(n);
+    // やり直しの列が消え、1 手として積まれている
+    expect(s.history.canRedo).toBe(false);
+  });
+
+  it('ほかの手（別の操作）をはさんだら、同じ種類でも別の手になる', () => {
+    const { s } = fresh();
+    s.placeStamp(art(), 'a');
+    s.key(key('ArrowLeft'));
+    s.setStampAngle(30);
+    const n = s.history.count;
+    s.key(key('ArrowLeft'));
+    expect(s.history.count).toBe(n + 1);
+    s.undo();
+    expect(sp(s).x).toBe(6);
+  });
+
+  it('コードポイントで数える：絵文字（サロゲートペア）を 32 個入れても、途中で切れない', () => {
+    const { s } = fresh();
+    s.startText(0, 0);
+    s.editText({ text: '😀'.repeat(40) });
+    const t = s.placed!.kind === 'text' ? s.placed!.p.text : '';
+    expect(Array.from(t)).toHaveLength(32);
+    expect(t.endsWith('😀')).toBe(true);
+  });
+});

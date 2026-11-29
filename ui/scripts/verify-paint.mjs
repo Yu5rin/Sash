@@ -2946,6 +2946,65 @@ console.log('== 40. 英語の画面：スタンプ・文字の道具の行と注
   await page.close();
 }
 
+console.log('== 41. 見直し対応：文字の入力欄の背景（ライト・ダーク）・ボタンのあとのフォーカス・プレビューを出したまま置く');
+for (const dark of [false, true]) {
+  const page = await newPage({ dark });
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  await page.keyboard.press('t');
+  await click(page, 16, 2, 2);
+  await page.waitForTimeout(300);
+  await page.keyboard.type('AB');
+  await page.waitForTimeout(250);
+  const st = await page.locator('.paint-text-input').evaluate((e) => { const c = getComputedStyle(e); const r = e.getBoundingClientRect(); return { bg: c.backgroundColor, h: Math.round(r.height), fs: parseFloat(c.fontSize), color: c.color }; });
+  check(`${dark ? 'ダーク' : 'ライト'}：文字の入力欄の背景は透明で、文字も透明（打っている文字を隠さない）・高さは文字 1 行ぶん（フォントの大きさの 1.6 倍以内）`, st.bg === 'rgba(0, 0, 0, 0)' && st.color === 'rgba(0, 0, 0, 0)' && st.h <= st.fs * 1.6, JSON.stringify(st));
+  await page.screenshot({ path: `${SHOTS}/107-text-input-${dark ? 'dark' : 'light'}.png` });
+  if (!dark) {
+    await page.locator('input[data-text="bold"]:visible').check();
+    await page.keyboard.type('p');
+    await page.waitForTimeout(200);
+    check('［太字］を触ったあとに文字キー（p）を打っても、鉛筆に替わらず、文字として入る', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text' && (await placedKind(page)) === 'text' && (await page.locator('.paint-text-input').inputValue()) === 'ABp', await page.locator('.paint-text-input').inputValue());
+    await page.locator('.paint-undo').click();
+    await page.keyboard.type('e');
+    await page.waitForTimeout(200);
+    check('［元に戻す］のあとも、同じ（e で消しゴムに替わらない）', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text');
+    await page.locator('input[data-place="px"]:visible').fill('14');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('x');
+    await page.waitForTimeout(200);
+    check('文字の大きさの数値欄を直したあとも、入力欄で打てる', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text' && (await placedKind(page)) === 'text');
+  }
+  await page.close();
+}
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  await setPrimary(page, '#424242');
+  await page.keyboard.press('p');
+  await drag(page, 32, [[4, 16], [26, 16]]);
+  await page.locator('#paint-tab-adjust').click();
+  const light = page.locator('.paint-adjust input[type=range][aria-label="明るさ"]').first();
+  await light.fill('60');
+  await page.waitForTimeout(250);
+  const lit = await paintPreview(page);
+  check('（準備）明るさのプレビューで、線が明るくなって見える', rgbaAt(lit, Math.round(10 * lit.width / 32), Math.round(16 * lit.width / 32))[0] > 120);
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('t');
+  await click(page, 32, 8, 4);
+  await page.waitForTimeout(250);
+  check('プレビューを出したまま文字を置くと、プレビューは先に捨てられ、スライダーも 0 に戻る', (await light.inputValue()) === '0' && rgbaAt(await paintPreview(page), Math.round(10 * lit.width / 32), Math.round(16 * lit.width / 32))[0] < 100);
+  await page.keyboard.type('H');
+  await page.waitForTimeout(200);
+  await finishPaint(page);
+  await apply(page);
+  const out = await storedPixels(page);
+  const k = out.width / 32;
+  const c = rgbaAt(out, Math.round(10 * k), Math.round(16 * k));
+  check('［完了］：線は灰色（66,66,66）のまま（プレビューが黙って焼かれていない）・文字は入っている', c[0] === 66 && c[1] === 66 && c[2] === 66 && inkBox(out, (q) => q[3] === 255 && q[0] === 66).n > 30, `${c}`);
+  await page.close();
+}
+
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);
 process.exit(failures === 0 ? 0 : 1);

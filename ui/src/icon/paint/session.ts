@@ -753,6 +753,8 @@ export class PaintSession {
       return false;
     }
     this.commitPlaced();
+    // 新しく置くときは、プレビュー（色の変更・縁取り・影）を先に捨てる（どの編集でも捨てる決まり。確定の中で黙って捨てたり、置いたものだけ先に焼かれたりしないように）
+    this.dropPreview();
     this.lastStamp = { art, name };
     const cv = this.doc.size;
     this.tool = 'stamp';
@@ -771,6 +773,7 @@ export class PaintSession {
   startText(x: number, y: number): void {
     if (this.drag) return;
     this.commitPlaced();
+    this.dropPreview();
     const cv = this.doc.size;
     const st = this.textStyle;
     const id = this.nextPlacedId++;

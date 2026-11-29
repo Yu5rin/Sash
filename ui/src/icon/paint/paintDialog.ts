@@ -18,7 +18,7 @@ import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
 import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
 import { buildStampSettings, buildTextSettings, type FontOption } from './paintPlace';
-import { placedOverlay, TEXT_MAX_LENGTH } from './placed';
+import { placedOverlay } from './placed';
 import { loadStampArt } from './stampSource';
 import { FONT_CHOICES, glyphMaker, pickDefaultFont, systemFontAvailable } from './text';
 import { encodePng } from './png';
@@ -409,7 +409,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   }
   // 文字の入力欄（キャンバスの上に重ねる。stage の中に入れない：stage の押下がフォーカスを奪うため）。文字は透明で、カーソルだけ見せる
   // （絵に出る文字は、すぐ画素にして canvas に描く）。日本語の変換中だけ、変換中の文字が見えるようにする
-  const textInput = h('input', { type: 'text', class: 'paint-text-input', maxlength: TEXT_MAX_LENGTH, spellcheck: false, autocomplete: 'off', hidden: true,
+  const textInput = h('input', { type: 'text', class: 'paint-text-input', spellcheck: false, autocomplete: 'off', hidden: true,
     'aria-label': t('文字を入力（Enter か Esc で確定）'), dataset: { textInput: '' } }) as HTMLInputElement;
   const stageWrap = h('div', { class: 'paint-stage-wrap' }, stage, textInput, guide);
   const dismissGuide = () => {
@@ -714,6 +714,16 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       if (!closed && !textInput.hidden && session.placed?.kind === 'text' && document.activeElement !== textInput) textInput.focus({ preventScroll: true });
     }, 0);
   }
+
+  // 文字を置いたまま、ボタン・選択欄・チェックボックス・数値欄（変更が済んだとき）を触ったら、入力欄へフォーカスを戻す
+  // （戻さないと、続けて打つ文字キーがショートカットになって、ツールが替わり、文字が確定してしまう）
+  root.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    if (el !== textInput && el.closest('button')) focusTextInput();
+  });
+  root.addEventListener('change', (e) => {
+    if (e.target !== textInput) focusTextInput();
+  });
 
   textInput.addEventListener('compositionstart', () => {
     composing = true;
@@ -1049,8 +1059,6 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   }
 
   async function finish(): Promise<void> {
-    // 置いているもの（スタンプ・文字）は、先に確定する（出力にそのまま入る）
-    session.commitPlaced();
     // 色の変更をプレビューしたままなら、適用するか尋ねる（黙って捨てない）
     if (session.preview) {
       const effect = session.previewEffect;
@@ -1063,6 +1071,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       else if (a === 'skip') session.setPreview(null);
       else return;
     }
+    // 置いているもの（スタンプ・文字）は、プレビューの確認のあとで確定する（出力にそのまま入る。先に確定すると、プレビューが黙って捨てられる）
+    session.commitPlaced();
     // 浮いた選択も重ねた、見たままの絵を返す
     // onDone が false を返したら（確認で「戻る」・断られた）、描いた絵を残して画面を開いたままにする
     const accepted = await o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
