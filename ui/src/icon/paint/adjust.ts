@@ -9,6 +9,13 @@ export type Mask = Uint8Array | null | undefined;
 /** 絵（または浮いた選択）に対する、色の変更の 1 つ。プレビューと適用が同じ関数を使う。 */
 export type ColorOp = (px: Pixels, mask: Mask) => void;
 
+/**
+ * 絵への加工 1 つ（プレビューと適用が同じ関数を使う）。ColorOp と同じ型。
+ * ただし mask の意味は加工によって違う：色の変更では「書き込める範囲」、縁取り・影（effects.ts）では「元にする中身の範囲」で、
+ * 縁取り・影は mask の外にもはみ出して書く（影がずれて出るため）。
+ */
+export type PixelOp = ColorOp;
+
 export interface RgbColor {
   r: number;
   g: number;

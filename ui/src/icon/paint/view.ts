@@ -53,6 +53,8 @@ export class PaintView {
   hoverCells: [number, number][] | null = null;
   /** キーボードのカーソルの画素（矢印で動かしているとき）。 */
   cursor: { x: number; y: number } | null = null;
+  /** グラデーションをドラッグしている間の線（始点と終点の画素）。出さないときは null。 */
+  guide: { a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
   /** 対称の軸の点線（mode が off なら出さない）。軸は、画素の縁の座標を 2 倍した整数（mirror.ts）。 */
   mirror: { mode: MirrorMode; axis: MirrorAxis } = { mode: 'off', axis: { x2: 0, y2: 0 } };
   private panX = 0;
@@ -252,6 +254,7 @@ export class PaintView {
     if (this.gridOn && this.zoom >= 6) this.drawGrid(ctx, o, doc.size);
     if (doc.selection) this.drawSelection(ctx, o, doc);
     if (this.mirror.mode !== 'off') this.drawAxes(ctx, o, doc.size);
+    if (this.guide) this.drawGuide(ctx, o, this.guide);
     if (this.hover && this.hoverCells) this.drawHover(ctx, o, this.hover, false);
     if (this.cursor) this.drawHover(ctx, o, this.cursor, true);
   }
@@ -298,6 +301,31 @@ export class PaintView {
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
       }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** グラデーションの線とつまみ（始点は塗りつぶし、終点は輪）。白の縁つきの青で、市松模様の上でも絵の上でも見える。 */
+  private drawGuide(ctx: CanvasRenderingContext2D, o: { x: number; y: number }, g: { a: { x: number; y: number }; b: { x: number; y: number } }): void {
+    const z = this.zoom;
+    const pt = (p: { x: number; y: number }): [number, number] => [o.x + (p.x + 0.5) * z, o.y + (p.y + 0.5) * z];
+    const [ax, ay] = pt(g.a);
+    const [bx, by] = pt(g.b);
+    ctx.save();
+    for (const [color, width] of [['#ffffff', 4], ['#0f6cbd', 2]] as const) {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ax, ay, Math.max(3, z / 3) + (width === 4 ? 1.5 : 0), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(4, z / 2.5) + (width === 4 ? 1.5 : 0), 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();

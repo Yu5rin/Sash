@@ -9,6 +9,8 @@ import {
 import { parseRgba, rgbaToHex, type Rgba } from './color';
 import type { CanvasSize } from './doc';
 import { strokeSample, SAMPLE_SIZE } from './sample';
+import { GRADIENT_KINDS, type GradientEnd, type GradientKind } from './gradient';
+import { OUTLINE_SHAPES, OUTLINE_WIDTH_MAX, SHADOW_BLUR_MAX, SHADOW_OFFSET_MAX, outlineOp, shadowOp, type OutlineShape } from './effects';
 import { MIRROR_MODES, type MirrorMode } from './mirror';
 import type { PaintSession, ToolId } from './session';
 import { STABILIZER_LEVELS, type StabilizerLevel } from './stabilizer';
@@ -88,6 +90,15 @@ export function buildToolSettings(session: PaintSession): Panel {
     h('option', { value: 'outline' }, t('線だけ')), h('option', { value: 'fill' }, t('塗りだけ')), h('option', { value: 'both' }, t('線と塗り'))) as HTMLSelectElement;
   const tol = sliderRowLite(t('許容差'), 0, 100, 0, (v) => session.setSettings({ tolerance: v }), t('0 は同じ色だけ。上げると近い色もまとめて扱います'));
   const contig = check(t('つながった所だけ'), t('クリックした所とつながった範囲だけにします。切ると、絵の全体から同じ色を探します'), (v) => session.setSettings({ contiguous: v }));
+  const gradKind = h('select', { 'aria-label': t('グラデーションの種類'), title: t('線形：始点から終点へ。円形：始点を中心に、終点までを半径とします'), dataset: { gradientKind: '' },
+    onchange: () => session.setSettings({ gradientKind: gradKind.value as GradientKind }) },
+  GRADIENT_KINDS.map((k) => h('option', { value: k }, k === 'linear' ? t('線形') : t('円形')))) as HTMLSelectElement;
+  const gradEnd = h('select', { 'aria-label': t('グラデーションの色'), title: t('前景色から、背景色へ、または前景色のまま透明へ変わります（背景色が透明なら、どちらも透明へ）'), dataset: { gradientEnd: '' },
+    onchange: () => session.setSettings({ gradientEnd: gradEnd.value as GradientEnd }) },
+  h('option', { value: 'secondary' }, t('前景色 → 背景色')), h('option', { value: 'transparent' }, t('前景色 → 透明'))) as HTMLSelectElement;
+  const gradDither = h('select', { 'aria-label': t('グラデーションの段'), title: t('なめらか：色を少しずつ変えます。ディザ：2 色を細かい点で混ぜます（16 × 16 など、段が目立つ小さな絵やドット絵向き）'), dataset: { gradientDither: '' },
+    onchange: () => session.setSettings({ gradientDither: gradDither.value === 'dither' }) },
+  h('option', { value: 'smooth' }, t('なめらか')), h('option', { value: 'dither' }, t('ディザ（ドット絵向き）'))) as HTMLSelectElement;
   const opacity = sliderRowLite(t('不透明度'), 0, 100, 100, (v) => session.setSettings({ opacity: v }), t('描く色の濃さ。100 で不透明、小さいほど下の色が透けます'));
 
   const groups = [
@@ -95,7 +106,8 @@ export function buildToolSettings(session: PaintSession): Panel {
     group(['brush'], brushSize.el, hardness.el, smoothBrush.el),
     group(['line', 'rect', 'ellipse'], shapeSize.el, h('label', { class: 'paint-shape-fill' }, t('塗り'), fill), smoothShape.el),
     group(['fill', 'wand'], tol.el, contig.el),
-    group(['pencil', 'brush', 'eraser', 'fill', 'line', 'rect', 'ellipse'], opacity.el),
+    group(['gradient'], gradKind, gradEnd, gradDither),
+    group(['pencil', 'brush', 'eraser', 'fill', 'gradient', 'line', 'rect', 'ellipse'], opacity.el),
   ];
 
   return {
@@ -113,6 +125,9 @@ export function buildToolSettings(session: PaintSession): Panel {
       tol.set(s().tolerance);
       contig.box.checked = s().contiguous;
       opacity.set(s().opacity);
+      gradKind.value = s().gradientKind;
+      gradEnd.value = s().gradientEnd;
+      gradDither.value = s().gradientDither ? 'dither' : 'smooth';
     },
   };
 }
@@ -413,11 +428,89 @@ export interface ImageHooks {
   afterResize(): void;
 }
 
+/** 縁取り・影（SPEC §27.3）。値を変えるとプレビュー（見た目だけ）に出て、［適用］で 1 手になる。透明部分を守るは効かない。 */
+function buildEffectsSection(session: PaintSession): Panel {
+  // 区画を開いているか。ダイアログごとに閉じた状態から始め、開いている間（同じ画面の中）は覚える
+  let fxOpen = false;
+  const outline: { width: number; shape: OutlineShape; color: Rgba } = { width: 1, shape: 'corner', color: { r: 255, g: 255, b: 255, a: 255 } };
+  const shadow = { dx: 1, dy: 1, color: { r: 0, g: 0, b: 0, a: 255 } as Rgba, opacity: 40, blur: 0 };
+  const outlineOpNow = () => outlineOp(outline.width, outline.shape, { ...outline.color });
+  const shadowOpNow = () => shadowOp(shadow.dx, shadow.dy, { ...shadow.color }, shadow.opacity, shadow.blur);
+  // プレビューを断られたとき（preview が null のまま）は、見える形でも知らせる
+  const showPreview = (op: ReturnType<typeof outlineOpNow>) => {
+    session.setEffectPreview(op);
+    refused.hidden = session.preview !== null;
+  };
+  const previewOutline = () => showPreview(outlineOpNow());
+  const previewShadow = () => showPreview(shadowOpNow());
+
+  const widthRow = sliderRow(t('太さ'), 1, OUTLINE_WIDTH_MAX, outline.width, (v) => { outline.width = v; previewOutline(); }, t('縁取りの太さ（画素）'));
+  const shapeSel = h('select', { 'aria-label': t('縁取りの形'), title: t('角まで：斜めにも広げて、四角く囲みます（8 方向）。丸：上下左右だけに広げます（4 方向。太さ 1 では角が付きません）'), dataset: { fx: 'outline-shape' },
+    onchange: () => { outline.shape = shapeSel.value as OutlineShape; previewOutline(); } },
+  OUTLINE_SHAPES.map((k) => h('option', { value: k }, k === 'corner' ? t('角まで（8 方向）') : t('丸（4 方向）')))) as HTMLSelectElement;
+  const outlineColor = colorField(t('縁取りの色'), outline.color, (c) => { outline.color = c; previewOutline(); });
+
+  const dxRow = sliderRow(t('右へ'), -SHADOW_OFFSET_MAX, SHADOW_OFFSET_MAX, shadow.dx, (v) => { shadow.dx = v; previewShadow(); }, t('影を右へずらす画素数（マイナスは左）'));
+  const dyRow = sliderRow(t('下へ'), -SHADOW_OFFSET_MAX, SHADOW_OFFSET_MAX, shadow.dy, (v) => { shadow.dy = v; previewShadow(); }, t('影を下へずらす画素数（マイナスは上）'));
+  const shadowColor = colorField(t('影の色'), shadow.color, (c) => { shadow.color = c; previewShadow(); });
+  const shadowOpacity = sliderRow(t('不透明度'), 0, 100, shadow.opacity, (v) => { shadow.opacity = v; previewShadow(); }, t('影の濃さ'));
+  const blurRow = sliderRow(t('ぼかし'), 0, SHADOW_BLUR_MAX, shadow.blur, (v) => { shadow.blur = v; previewShadow(); }, t('0 はドットのまま。上げると、影の縁がぼけます'));
+
+  const lockNote = h('p', { class: 'muted small paint-fx-note', role: 'status', hidden: true }, t('透明部分を守る設定は、縁取り・影には効きません（透明な所に足すための機能です）'));
+  const fxButton = (text: string, title: string, key: string, onclick: () => void) => h('button', { type: 'button', class: 'small', title, dataset: { fx: key }, onclick }, text) as HTMLButtonElement;
+  const done = (message: string) => session.onAnnounce(message);
+  // ［適用］を断ったとき（浮いた選択が全部絵の外）に、画面に見える形でも知らせる欄
+  const refused = h('p', { class: 'small paint-fx-refused', hidden: true }, t('動かした選択が絵の外に出ているので、縁取り・影は付けられません')) as HTMLElement;
+  const applyFx = (label: string, op: ReturnType<typeof outlineOpNow>, message: string) => {
+    const ok = session.applyEffect(label, op);
+    refused.hidden = ok;
+    if (ok) done(message);
+  };
+
+  return {
+    // 区画が大きく、開いたままだと［選択］などの操作が表示領域の外へ押し出されるので、折りたたんでおく（開閉は、この画面を開いている間は覚える）
+    el: h('details', { class: 'paint-section paint-fx', open: fxOpen, ontoggle: (e: Event) => {
+      fxOpen = (e.target as HTMLDetailsElement).open;
+      // 閉じると［やめる］［適用］が隠れるので、プレビュー中なら捨てる（Esc と同じ）
+      if (!fxOpen && session.preview && session.previewEffect) session.setEffectPreview(null);
+    } },
+      h('summary', null, t('縁取り・影')),
+      h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます。縁がなめらかな絵に太さ 2〜3 で付けると、縁取りの内側に透けた輪が残ることがあります')),
+      lockNote,
+      refused,
+      h('div', { class: 'paint-fx-block' },
+        h('span', { class: 'paint-size-label' }, t('縁取り')),
+        widthRow.el,
+        h('div', { class: 'paint-replace-row' }, h('span', { class: 'paint-slider-label' }, t('形')), shapeSel),
+        h('div', { class: 'paint-replace-row' }, h('span', { class: 'paint-slider-label' }, t('色')), outlineColor.el,
+          small(t('前景色'), t('前景色を、縁取りの色にします'), () => { outline.color = { ...session.primary }; outlineColor.set(outline.color); previewOutline(); })),
+        h('div', { class: 'paint-actions' },
+          fxButton(t('プレビュー'), t('縁取りを、見た目だけに出します'), 'outline-preview', previewOutline),
+          fxButton(t('適用'), t('縁取りを付けます（元に戻せます）'), 'outline-apply', () => applyFx(t('縁取り'), outlineOpNow(), t('縁取りを付けました'))))),
+      h('div', { class: 'paint-fx-block' },
+        h('span', { class: 'paint-size-label' }, t('影')),
+        dxRow.el, dyRow.el,
+        h('div', { class: 'paint-replace-row' }, h('span', { class: 'paint-slider-label' }, t('色')), shadowColor.el),
+        shadowOpacity.el, blurRow.el,
+        h('div', { class: 'paint-actions' },
+          fxButton(t('プレビュー'), t('影を、見た目だけに出します'), 'shadow-preview', previewShadow),
+          fxButton(t('適用'), t('影を付けます（元に戻せます）'), 'shadow-apply', () => applyFx(t('影'), shadowOpNow(), t('影を付けました'))))),
+      h('div', { class: 'paint-actions' },
+        fxButton(t('プレビューをやめる'), t('プレビューを捨てます。値はそのまま残ります'), 'cancel', () => session.setEffectPreview(null)))),
+    sync() {
+      lockNote.hidden = !session.settings.lockAlpha;
+      // 断りの警告は、そのときの状態から決める（元に戻す・プレビューをやめる・タブの行き来で、状況が変われば消える／出る）
+      refused.hidden = !session.floatingOutside;
+    },
+  };
+}
+
 export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel {
   const scope = h('p', { class: 'paint-scope muted small', role: 'status' });
   const sizeSel = h('select', { 'aria-label': t('キャンバスの大きさ') }, [16, 32, 64].map((n) => h('option', { value: String(n) }, `${n} × ${n}`))) as HTMLSelectElement;
   const modeSel = h('select', { 'aria-label': t('大きさを変えるときの補間'), title: t('最近傍はドットを保ちます。なめらかは、縮小で面積の平均、拡大で補間して混ぜます') },
     h('option', { value: 'nearest' }, t('最近傍（ドットを保つ）')), h('option', { value: 'smooth' }, t('なめらか'))) as HTMLSelectElement;
+  const effects = buildEffectsSection(session);
   const invertBtn = small(t('選択範囲を反転'), t('選択している所と、していない所を入れ替えます'), () => session.invertSelectionMask());
   const section = (title: string, ...children: HTMLElement[]) => h('section', { class: 'paint-section' }, h('h3', null, title), children);
 
@@ -442,8 +535,11 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
             session.resizeCanvas(Number(sizeSel.value) as CanvasSize, modeSel.value as ResizeMode);
             hooks.afterResize();
           }),
-          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins())))),
+          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins()))),
+      // 縁取り・影は、よく使う［選択］などの操作を表示領域の外へ押し出さないよう、いちばん下に置く（閉じた区画の見出しは、スクロールすると見える）
+      effects.el),
     sync() {
+      effects.sync();
       scope.textContent = session.doc.selection || session.doc.floating ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');
       invertBtn.disabled = !session.doc.selection;
       sizeSel.value = String(session.doc.size);
