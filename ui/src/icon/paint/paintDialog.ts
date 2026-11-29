@@ -51,6 +51,7 @@ const ICONS = {
   pencil: wrap('<path d="M4 20l1-4L16.5 4.5a2 2 0 013 3L8 19z"/><path d="M14.5 6.5l3 3"/>'),
   eraser: wrap('<path d="M20 20H9L4 15a2 2 0 010-3L13 3a2 2 0 013 0l5 5a2 2 0 010 3L13 20"/><path d="M8 11l6 6"/>'),
   fill: wrap('<path d="M5 12L12 5l7 7-7 7z"/><path d="M3 12h16"/><path d="M20.5 15.5s2 2.3 2 3.7a2 2 0 01-4 0c0-1.4 2-3.7 2-3.7z"/>'),
+  gradient: wrap('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 4v16" stroke-opacity=".9"/><path d="M12 4v16" stroke-opacity=".6"/><path d="M16 4v16" stroke-opacity=".3"/>'),
   picker: wrap('<path d="M15 4l5 5-3 1-1.5-1.5L6 18l-3 3v-3l9.5-9.5L11 7z"/><path d="M14 5l5 5"/>'),
   select: wrap('<rect x="4" y="4" width="16" height="16" stroke-dasharray="3 3"/>'),
   brush: wrap('<path d="M18.5 3.5a2.1 2.1 0 013 3L12 16l-4 1 1-4z"/><path d="M8 17c-2 0-3 1.5-3 3.5C7 21 9.5 20 8 17z"/>'),
@@ -65,7 +66,7 @@ const ICONS = {
   help: wrap('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.7-2.5 2-2.5 3.5M12 17v.2"/>', 16),
 } as const;
 
-const TOOL_KEYS: Record<ToolId, string> = { pencil: 'P', brush: 'B', eraser: 'E', fill: 'G', picker: 'I', line: 'L', rect: 'R', ellipse: 'O', select: 'M', ellipseSelect: 'Shift+M', lasso: 'Shift+L', wand: 'W' };
+const TOOL_KEYS: Record<ToolId, string> = { pencil: 'P', brush: 'B', eraser: 'E', fill: 'G', gradient: 'Shift+G', picker: 'I', line: 'L', rect: 'R', ellipse: 'O', select: 'M', ellipseSelect: 'Shift+M', lasso: 'Shift+L', wand: 'W' };
 
 /** 使い方の一行（状態の行に出す。初めての人向けの手引き）。 */
 function toolHint(id: ToolId): string {
@@ -74,6 +75,7 @@ function toolHint(id: ToolId): string {
     case 'brush': return t('ブラシ：太さ・硬さ・不透明度を変えて描きます。なめらかさを上げると、縁がなめらかになります');
     case 'eraser': return t('消しゴム：ドラッグしたところを透明にします。右の太さで大きさを変えます');
     case 'fill': return t('塗りつぶし：クリックした所と同じ色の範囲を塗ります。許容差を上げると、近い色もまとめて塗ります');
+    case 'gradient': return t('グラデーション：始点から終点へドラッグして、前景色から背景色（または透明）へ変わる色を塗ります。Shift で 0°・45°・90° に揃います。選択があればその中だけ');
     case 'picker': return t('スポイト：クリックした所の色を前景色に取ります（右クリックは背景色）。透明も取れます');
     case 'line': return t('直線：ドラッグで引きます。Shift で水平・垂直・45° に揃います');
     case 'rect': return t('四角形：ドラッグで描きます。Shift で正方形。線・塗り・両方を選べます');
@@ -92,6 +94,7 @@ function toolTip(id: ToolId): string {
     brush: t('太さ・硬さ・不透明度を変えて描きます。1 回のなぞりの中では、重ねても濃くなりません'),
     eraser: t('描いたところを透明にします。太さは上の欄で変えられます'),
     fill: t('クリックした所とつながった同じ色の範囲を、前景色で塗ります。右クリックは背景色で塗ります'),
+    gradient: t('ドラッグで、始点から終点へ変わる色を塗ります（離すまではプレビュー。Esc でやめます）。線形と円形、なめらかとディザ（2 色の細かい点。16 × 16 など小さな絵向き）を選べます。透明部分を守るがオンなら、色だけが変わります'),
     picker: t('絵の中の色を取って、前景色にします。右クリックは背景色にします。鉛筆・ブラシ・塗りつぶしの途中でも、Alt を押している間はスポイトになります'),
     line: t('ドラッグで直線を引きます（離すまではプレビュー）。Shift で水平・垂直・45° に揃えます'),
     rect: t('ドラッグで四角形を描きます。Shift で正方形。線だけ・塗りだけ・両方を選べます'),
@@ -333,7 +336,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const tabButtons = new Map<TabId, HTMLButtonElement>();
   const showTab = (id: TabId, focus = false) => {
     // 色の変更のプレビューは、そのタブの中だけのもの（ほかのタブでは適用も取り消しもできないので、捨てる）
-    if (id !== 'adjust' && session.preview) {
+    // 縁取り・影のプレビューは［画像］タブの中のもの（色の変更は［選択範囲の色］タブの中のもの）
+    if (session.preview && id !== (session.previewEffect ? 'image' : 'adjust')) {
       session.setPreview(null);
       adjustPanel.reset();
     }
@@ -565,6 +569,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     hint.textContent = toolHint(session.tool);
     hint.title = hint.textContent;
     view.hoverCells = session.hoverCells;
+    view.guide = session.gradientGuide;
     // 画面のカーソルは、セッションのカーソルそのもの（食い違わない）。検査のために、描いている位置を属性にも出す
     view.cursor = session.cursor;
     // カーソルを動かした・出したときは、カーソルが見えるように表示を動かす（画面の外のカーソルで描かないため）
@@ -877,6 +882,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   function showHelp(): void {
     const rows: [string, string][] = [
       ['P / B / E / G / I', t('鉛筆 / ブラシ / 消しゴム / 塗りつぶし / スポイト')],
+      ['Shift+G', t('グラデーション（G で塗りつぶしに戻る）')],
       ['L / R / O', t('直線 / 四角形 / 楕円（Shift で 45°・正方形・正円）')],
       ['M / Shift+M / Shift+L / W', t('四角形の選択 / 楕円の選択 / なげなわ / 自動選択（Shift で足す、Alt で引く）')],
       ['[ / ]', t('いまのツールの太さを 1 小さく / 大きく')],
@@ -903,12 +909,13 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   async function finish(): Promise<void> {
     // 色の変更をプレビューしたままなら、適用するか尋ねる（黙って捨てない）
     if (session.preview) {
-      const a = await ask(t('色の変更をプレビューしたままです'), t('プレビュー中の色の変更を適用して完了しますか？'), [
+      const effect = session.previewEffect;
+      const a = await ask(effect ? t('縁取り・影をプレビューしたままです') : t('色の変更をプレビューしたままです'), effect ? t('プレビュー中の縁取り・影を適用して完了しますか？') : t('プレビュー中の色の変更を適用して完了しますか？'), [
         { value: 'apply', label: t('適用して完了'), primary: true },
         { value: 'skip', label: t('適用せずに完了') },
         { value: 'cancel', label: t('戻る') },
       ]);
-      if (a === 'apply') session.commitPreview(t('色の変更'));
+      if (a === 'apply') session.commitPreview(effect ? t('縁取り・影') : t('色の変更'));
       else if (a === 'skip') session.setPreview(null);
       else return;
     }

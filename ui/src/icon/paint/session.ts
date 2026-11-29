@@ -2,18 +2,19 @@
 // 座標は絵の上の整数の画素（外の点も来る）。ポインタの位置からの換算は view.ts が行う。
 
 import { t } from '../../i18n';
-import type { ColorOp } from './adjust';
+import type { ColorOp, PixelOp } from './adjust';
 import { TRANSPARENT, rgbaToHex, sameRgba, type Rgba } from './color';
 import { createDoc, flatten, restoreDoc, sameSnapshot, setTarget, snapshotBytes, snapshotDoc, target, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
 import { floodFillSeeds, regionMask } from './fill';
+import { gradientCoverage, renderGradient, type GradientEnd, type GradientKind } from './gradient';
 import { History } from './history';
 import { centerAxis, clampAxis, mirrorCoverage, mirrorPoints, nextMirrorMode, type MirrorAxis, type MirrorMode } from './mirror';
 import { normStabilizer, Stabilizer, type StabilizerLevel } from './stabilizer';
 import { clonePixels, equalPixels, type Pixels } from './pixels';
 import { brushOffsets, type Brush } from './raster';
 import {
-  applyColorOp, combineMask, copySelection, deleteSelection, deselect, dropFloating, inSelection, invertSelection, liftSelection, maskEllipse, maskPolygon, maskRect,
-  pasteAsFloating, previewColorOp, sampleDoc, selectAll, setFloatingPos, transformContent, type SelectMode, type TransformKind,
+  applyColorOp, applyEffectOp, combineMask, copySelection, deleteSelection, deselect, dropFloating, inSelection, invertSelection, liftSelection, maskEllipse, maskPolygon, maskRect,
+  pasteAsFloating, previewColorOp, previewEffectOp, sampleDoc, selectAll, setFloatingPos, transformContent, type SelectMode, type TransformKind,
 } from './selection';
 import {
   brushFootprint, constrainLine, normSmooth, type SmoothLevel, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
@@ -21,9 +22,9 @@ import {
 import { maxSize, stepPreset, type SizeKind } from './sizes';
 import { resizeSquare, trimToCenter, type ResizeMode } from './transform';
 
-export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand';
+export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'gradient' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand';
 /** ツールの並び（描く・図形・選択の順）。 */
-export const TOOL_IDS: readonly ToolId[] = ['pencil', 'brush', 'eraser', 'fill', 'picker', 'line', 'rect', 'ellipse', 'select', 'ellipseSelect', 'lasso', 'wand'];
+export const TOOL_IDS: readonly ToolId[] = ['pencil', 'brush', 'eraser', 'fill', 'gradient', 'picker', 'line', 'rect', 'ellipse', 'select', 'ellipseSelect', 'lasso', 'wand'];
 
 /** 選択を作るツール（持ち上げて動かせるものと、自動選択）。 */
 const MARQUEE_TOOLS: readonly ToolId[] = ['select', 'ellipseSelect', 'lasso'];
@@ -51,6 +52,12 @@ export interface ToolSettings {
   lockAlpha: boolean;
   /** 鉛筆・ブラシ・消しゴムの手ぶれ補正（0＝なし／1＝弱／2＝中／3＝強）。既定は 0。なめらか（縁のぼやけ）とは別の設定（SPEC §26.3）。 */
   stabilizer: StabilizerLevel;
+  /** グラデーションの種類（線形／円形）。 */
+  gradientKind: GradientKind;
+  /** グラデーションの終わりの色（背景色／前景色のまま透明）。背景色が既定で透明なので、既定はどちらでも「透明へ」になる。 */
+  gradientEnd: GradientEnd;
+  /** グラデーションをディザ（4×4 の Bayer。2 色だけ）にするか。16px などで段が目立つとき向き。 */
+  gradientDither: boolean;
   /** 図形の線の太さ（1〜8）。 */
   shapeWidth: number;
   /** 図形の塗り：線だけ／塗りだけ／両方。 */
@@ -86,6 +93,7 @@ export const DEFAULT_PRIMARY: Readonly<Rgba> = Object.freeze({ r: 0x42, g: 0x42,
 type Drag =
   | { kind: 'stroke'; tool: 'pencil' | 'brush' | 'eraser'; color: Rgba; cov: Coverage; base: Pixels; last: { x: number; y: number }; label: string; stab: Stabilizer | null }
   | { kind: 'shape'; tool: 'line' | 'rect' | 'ellipse'; button: 0 | 2; ax: number; ay: number; base: Pixels; end: { x: number; y: number }; label: string }
+  | { kind: 'gradient'; button: 0 | 2; ax: number; ay: number; base: Pixels; end: { x: number; y: number }; guide: { a: { x: number; y: number }; b: { x: number; y: number } } | null }
   | { kind: 'pick'; which: 'primary' | 'secondary' }
   | { kind: 'sel'; tool: 'select' | 'ellipseSelect' | 'lasso'; ax: number; ay: number; moved: boolean; mode: SelectMode; baseMask: Uint8Array | null; points: [number, number][] }
   | { kind: 'move'; sx: number; sy: number; ox: number; oy: number; duplicate: boolean };
@@ -107,7 +115,7 @@ export class PaintSession {
   primary: Rgba = { ...DEFAULT_PRIMARY };
   secondary: Rgba = { ...TRANSPARENT };
   settings: ToolSettings = {
-    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, smooth: 0, lockAlpha: false, stabilizer: 0, shapeWidth: 1, shapeFill: 'outline',
+    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, smooth: 0, lockAlpha: false, stabilizer: 0, gradientKind: 'linear', gradientEnd: 'secondary', gradientDither: false, shapeWidth: 1, shapeFill: 'outline',
   };
   /** 対称の向き（なし／左右／上下／両方）と軸の位置。設定だけで、履歴にも、キーボードのカーソルにも触らない（SPEC §26.2）。 */
   mirror: MirrorMode = 'off';
@@ -133,8 +141,10 @@ export class PaintSession {
     return this.cursorPos;
   }
 
-  /** 色の変更のプレビュー（適用するまで、見た目だけに出す）。 */
-  preview: ColorOp | null = null;
+  /** 色の変更・縁取り・影のプレビュー（適用するまで、見た目だけに出す）。 */
+  preview: PixelOp | null = null;
+  /** preview が縁取り・影のとき true（選択の外にもはみ出して書くので、適用の仕方が違う。SPEC §27.3）。 */
+  previewEffect = false;
   /** 状態が変わったとき（画面の描き直しと、ボタンの表示の更新）。 */
   onChange: () => void = () => undefined;
   /** 読み上げ・状態の行に出す短い文。 */
@@ -172,7 +182,8 @@ export class PaintSession {
 
   /** 画面に出す絵（浮いた選択と、色の変更のプレビューを含む）。 */
   displayPixels(): Pixels {
-    return this.preview ? previewColorOp(this.doc, this.preview) : flatten(this.doc);
+    if (!this.preview) return flatten(this.doc);
+    return this.previewEffect ? previewEffectOp(this.doc, this.preview) : previewColorOp(this.doc, this.preview);
   }
 
   // ---- 履歴 ----
@@ -202,6 +213,7 @@ export class PaintSession {
   private dropPreview(): void {
     if (!this.preview) return;
     this.preview = null;
+    this.previewEffect = false;
     this.onPreviewDropped();
   }
 
@@ -287,6 +299,8 @@ export class PaintSession {
     n.brushSize = clamp(Math.round(n.brushSize), 1, maxSize('brush', cv));
     n.smooth = normSmooth(n.smooth);
     n.stabilizer = normStabilizer(n.stabilizer);
+    if (n.gradientKind !== 'radial') n.gradientKind = 'linear';
+    if (n.gradientEnd !== 'transparent') n.gradientEnd = 'secondary';
     n.hardness = clamp(Math.round(n.hardness), 0, 100);
     n.opacity = clamp(Math.round(n.opacity), 0, 100);
     n.tolerance = clamp(Math.round(n.tolerance), 0, 100);
@@ -372,7 +386,7 @@ export class PaintSession {
   get hoverCells(): [number, number][] | null {
     if (this.tool === 'pencil' || this.tool === 'eraser') return brushOffsets(this.brush);
     if (this.tool === 'brush') return brushFootprint({ size: this.settings.brushSize, hardness: this.settings.hardness, smooth: this.settings.smooth });
-    if (this.tool === 'fill' || this.tool === 'picker' || this.tool === 'wand' || SHAPE_TOOLS.includes(this.tool)) return [[0, 0]];
+    if (this.tool === 'fill' || this.tool === 'gradient' || this.tool === 'picker' || this.tool === 'wand' || SHAPE_TOOLS.includes(this.tool)) return [[0, 0]];
     return null;
   }
 
@@ -399,6 +413,7 @@ export class PaintSession {
     const tool = this.effectiveTool(p);
     if (tool === 'pencil' || tool === 'brush' || tool === 'eraser') this.downStroke(p, tool);
     else if (tool === 'fill') this.downFill(p);
+    else if (tool === 'gradient') this.downGradient(p);
     else if (tool === 'picker') this.downPick(p);
     else if (tool === 'wand') this.downWand(p);
     else if (tool === 'line' || tool === 'rect' || tool === 'ellipse') this.downShape(p, tool);
@@ -414,6 +429,9 @@ export class PaintSession {
     } else if (d.kind === 'shape') {
       d.end = { x: p.x, y: p.y };
       this.renderShape(d, p.shift);
+    } else if (d.kind === 'gradient') {
+      d.end = { x: p.x, y: p.y };
+      this.renderGradientDrag(d, p.shift);
     } else if (d.kind === 'pick') {
       this.pick(p.x, p.y, d.which);
     } else if (d.kind === 'sel') {
@@ -450,6 +468,8 @@ export class PaintSession {
     } else if (d.kind === 'shape') {
       this.commit(d.label);
       this.colorUsed(this.colorFor(d));
+    } else if (d.kind === 'gradient') {
+      this.commit(t('グラデーション'));
     } else if (d.kind === 'sel') {
       // 動かさずに離した（クリックだけ）ときは、選択を外す。外した状態を 1 手として積む（足す・引くでは、何も変えない）
       if (!d.moved && d.mode === 'replace') deselect(this.doc);
@@ -554,6 +574,44 @@ export class PaintSession {
     else this.secondary = c;
     const hex = rgbaToHex(c);
     this.onAnnounce(hex ? t('スポイト：{color}', { color: hex }) : t('スポイト：透明'));
+  }
+
+  // ---- グラデーション（SPEC §27.2）。対称・手ぶれ補正は通らない（範囲を塗るので、折り返す形も、なぞる線もない） ----
+
+  private downGradient(p: PointerInfo): void {
+    this.begin();
+    dropFloating(this.doc);
+    const d: Extract<Drag, { kind: 'gradient' }> = { kind: 'gradient', button: p.button, ax: p.x, ay: p.y, base: clonePixels(target(this.doc)), end: { x: p.x, y: p.y }, guide: null };
+    this.drag = d;
+    this.renderGradientDrag(d, p.shift);
+  }
+
+  /** 終点（Shift で 0°・45°・90° にそろえる。直線と同じ）。始点と同じ点のときは null（何も塗らない）。 */
+  private gradientEnd(d: Extract<Drag, { kind: 'gradient' }>, shift: boolean): { x: number; y: number } | null {
+    let [x1, y1] = [d.end.x, d.end.y];
+    if (shift) [x1, y1] = constrainLine(d.ax, d.ay, x1, y1);
+    return x1 === d.ax && y1 === d.ay ? null : { x: x1, y: y1 };
+  }
+
+  /** グラデーションを、始める前の絵の上に描き直す（ドラッグの間はプレビュー、離すと確定）。右ボタンは、前景色と背景色を逆にする。 */
+  private renderGradientDrag(d: Extract<Drag, { kind: 'gradient' }>, shift: boolean): void {
+    target(this.doc).data.set(d.base.data);
+    d.guide = null;
+    const end = this.gradientEnd(d, shift);
+    if (!end) return;
+    d.guide = { a: { x: d.ax, y: d.ay }, b: end };
+    const s = this.settings;
+    const first = d.button === 2 ? this.secondary : this.primary;
+    const second = d.button === 2 ? this.primary : this.secondary;
+    // 「前景色 → 透明」は、始めの色のまま、アルファだけが 0 になる終わりの色
+    const last = s.gradientEnd === 'transparent' ? { ...first, a: 0 } : second;
+    const t = gradientCoverage(this.doc.size, d.guide.a, end, s.gradientKind, s.gradientDither);
+    renderGradient(target(this.doc), t, first, last, s.opacity, this.doc.selection, s.lockAlpha);
+  }
+
+  /** ドラッグ中のグラデーションの線（画面に始点と終点のつまみを出す）。ドラッグでなければ null。 */
+  get gradientGuide(): { a: { x: number; y: number }; b: { x: number; y: number } } | null {
+    return this.drag?.kind === 'gradient' ? this.drag.guide : null;
   }
 
   // ---- 図形 ----
@@ -702,16 +760,37 @@ export class PaintSession {
     });
   }
 
-  /** プレビュー中の色の変更を、そのまま適用する（［完了］のときに使う）。プレビューがなければ何もしない。 */
+  /** 選択範囲（なければ全体）に、縁取り・影を適用する（1 手）。選択の外にもはみ出して書く。浮いた選択は先に確定する（SPEC §27.3）。 */
+  applyEffect(label: string, op: PixelOp): void {
+    this.step(label, () => {
+      applyEffectOp(this.doc, op);
+    });
+  }
+
+  /** プレビュー中の色の変更・縁取り・影を、そのまま適用する（［完了］のときに使う）。プレビューがなければ何もしない。 */
   commitPreview(label: string): void {
     const op = this.preview;
     if (!op) return;
-    this.applyColor(label, op);
+    if (this.previewEffect) this.applyEffect(label, op);
+    else this.applyColor(label, op);
   }
 
   /** 色の変更のプレビューを出す（null で消す）。適用はしない。 */
   setPreview(op: ColorOp | null): void {
     this.preview = op;
+    this.previewEffect = false;
+    this.onChange();
+  }
+
+  /**
+   * 縁取り・影のプレビューを出す（null で消す）。適用はしない。
+   * 浮いた選択があるときは、持ち上げた囲みで切れないよう、先に確定する（1 手。プレビューより前に行う：確定がプレビューを捨てるため）。
+   * 縁取り・影は選択の外にもはみ出すので、確定した位置の選択範囲を「元にする中身」として使う。
+   */
+  setEffectPreview(op: PixelOp | null): void {
+    if (op && this.doc.floating && !this.drag) this.commitFloating();
+    this.preview = op;
+    this.previewEffect = op !== null;
     this.onChange();
   }
 
@@ -848,6 +927,10 @@ export class PaintSession {
     }
     if (k === '/' && !e.shift) {
       this.toggleLockAlpha();
+      return true;
+    }
+    if (e.shift && k === 'g') {
+      this.setTool('gradient');
       return true;
     }
     if (e.shift && (k === 'm' || k === 'l')) {
@@ -998,6 +1081,7 @@ export function toolName(id: ToolId): string {
     case 'brush': return t('ブラシ');
     case 'eraser': return t('消しゴム');
     case 'fill': return t('塗りつぶし');
+    case 'gradient': return t('グラデーション');
     case 'picker': return t('スポイト');
     case 'line': return t('直線');
     case 'rect': return t('四角形');

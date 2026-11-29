@@ -126,3 +126,10 @@
 /* ツールを替えても、上の帯の高さが変わらないようにする（キャンバスが上下に動かないため）。設定の行は、いつも 2 段目に置く */
 .paint-top .paint-tool-settings { flex: 1 1 100%; order: 10; min-height: 54px; }
 .paint-top .paint-info { order: 5; }
+
+/* 縁取り・影（［画像］タブ）とグラデーションの道具の行 */
+.paint-fx { gap: var(--sp-2); }
+.paint-fx-hint, .paint-fx-note { margin: 0; }
+.paint-fx-block { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.paint-fx-block > .paint-size-label { font-weight: 600; }
+.paint-fx-block .paint-slider { grid-template-columns: 48px minmax(0, 1fr) 54px; }

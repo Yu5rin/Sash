@@ -1,7 +1,7 @@
 // 選択（マスク）と、浮いた選択（持ち上げ・移動・確定）、コピー・貼り付け。DOM に触らない。
 // 浮いた選択を確定するとき、透明な部分は下の絵を消さない（blendOver）。はみ出した部分は捨てる。
 
-import type { ColorOp } from './adjust';
+import type { ColorOp, PixelOp } from './adjust';
 import { TRANSPARENT, type Rgba } from './color';
 import { flatten, setTarget, snapshotDoc, target, type Floating, type PaintDoc } from './doc';
 import { blendOver, clonePixels, createPixels, getPixel, inBounds, setPixel, type Pixels } from './pixels';
@@ -326,5 +326,21 @@ export function applyColorOp(doc: PaintDoc, op: ColorOp): void {
 export function previewColorOp(doc: PaintDoc, op: ColorOp): Pixels {
   const copy: PaintDoc = { ...snapshotDoc(doc) };
   applyColorOp(copy, op);
+  return flatten(copy);
+}
+
+/**
+ * 縁取り・影を適用する。選択範囲（なければ全体）を「元にする中身」として渡し、書き込みは切らない（選択の外にもはみ出す）。
+ * 浮いた選択があると、持ち上げた囲みの大きさで切れてしまうので、先に確定してから呼ぶ（session が確定する）。ここでも念のため確定する。
+ */
+export function applyEffectOp(doc: PaintDoc, op: PixelOp): void {
+  dropFloating(doc);
+  op(target(doc), doc.selection);
+}
+
+/** 縁取り・影を適用したあとの、見たままの絵（doc は変えない）。プレビューに使う。 */
+export function previewEffectOp(doc: PaintDoc, op: PixelOp): Pixels {
+  const copy: PaintDoc = { ...snapshotDoc(doc) };
+  applyEffectOp(copy, op);
   return flatten(copy);
 }
