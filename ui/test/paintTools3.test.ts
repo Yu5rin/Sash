@@ -759,7 +759,7 @@ describe('プレビューを出したまま置く／手のまとめ方の条件'
     expect(s.previewEffect).toBe(false);
   });
 
-  it('同じ種類の操作でも、元に戻すをはさんだらまとめない', () => {
+  it('同じ種類の操作でも、元に戻すをはさんだらまとめない（まとめの印のリセットと、「いちばん新しい手」の確認の二重の守り。それぞれの単独の試験は下）', () => {
     const { s } = fresh();
     s.placeStamp(art(), 'a');
     s.key(key('ArrowLeft'));
@@ -773,6 +773,29 @@ describe('プレビューを出したまま置く／手のまとめ方の条件'
     expect(s.history.canRedo).toBe(false);
   });
 
+  it('守り 1（いちばん新しい手の確認）：ほかの手が履歴に積まれていたら、印が残っていても、まとめない', () => {
+    const { s } = fresh();
+    s.placeStamp(art(), 'a');
+    s.key(key('ArrowLeft'));
+    const n = s.history.count;
+    // 外から別の手を積む（まとめの印は、そのまま）
+    const e = s.history.last!;
+    s.history.push({ label: 'ほかの手', before: e.before, after: e.after });
+    s.key(key('ArrowLeft'));
+    expect(s.history.count).toBe(n + 2);
+  });
+
+  it('守り 2（元に戻す・やり直しで印をリセット）：動かす → 元に戻す → やり直す → 動かす は、やり直した手にまとめず別の手', () => {
+    const { s } = fresh();
+    s.placeStamp(art(), 'a');
+    s.key(key('ArrowLeft'));
+    const n = s.history.count;
+    s.undo();
+    s.redo();
+    s.key(key('ArrowLeft'));
+    expect(s.history.count).toBe(n + 1);
+  });
+
   it('ほかの手（別の操作）をはさんだら、同じ種類でも別の手になる', () => {
     const { s } = fresh();
     s.placeStamp(art(), 'a');
@@ -783,6 +806,17 @@ describe('プレビューを出したまま置く／手のまとめ方の条件'
     expect(s.history.count).toBe(n + 1);
     s.undo();
     expect(sp(s).x).toBe(6);
+  });
+
+  it('32 文字に達したあとに打ち足しても、置いている文字は 32 文字のまま（onChange は呼ばれない）', () => {
+    const { s } = fresh();
+    s.startText(0, 0);
+    s.editText({ text: 'a'.repeat(32) });
+    let changes = 0;
+    s.onChange = () => changes++;
+    s.editText({ text: `${'a'.repeat(32)}XYZ` });
+    expect(s.placed!.kind === 'text' && s.placed!.p.text).toBe('a'.repeat(32));
+    expect(changes).toBe(0);
   });
 
   it('コードポイントで数える：絵文字（サロゲートペア）を 32 個入れても、途中で切れない', () => {

@@ -13,7 +13,7 @@ const BASE = process.argv[2] ?? 'http://localhost:5411';
 const SHOTS = process.env.SHOTS ?? 'paint-shots';
 mkdirSync(SHOTS, { recursive: true });
 
-// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜40 は 0.5.2 の節）
+// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節）
 const ONLY_NEW = process.env.ONLY === 'new';
 
 let failures = 0;
@@ -2961,19 +2961,70 @@ for (const dark of [false, true]) {
   await page.screenshot({ path: `${SHOTS}/107-text-input-${dark ? 'dark' : 'light'}.png` });
   if (!dark) {
     await page.locator('input[data-text="bold"]:visible').check();
+    await page.waitForTimeout(100);
     await page.keyboard.type('p');
     await page.waitForTimeout(200);
     check('［太字］を触ったあとに文字キー（p）を打っても、鉛筆に替わらず、文字として入る', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text' && (await placedKind(page)) === 'text' && (await page.locator('.paint-text-input').inputValue()) === 'ABp', await page.locator('.paint-text-input').inputValue());
     await page.locator('.paint-undo').click();
+    await page.waitForTimeout(100);
     await page.keyboard.type('e');
     await page.waitForTimeout(200);
     check('［元に戻す］のあとも、同じ（e で消しゴムに替わらない）', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text');
     await page.locator('input[data-place="px"]:visible').fill('14');
-    await page.keyboard.press('Tab');
+    await page.locator('input[data-text="bold"]:visible').click();
+    await page.waitForTimeout(100);
+    const v0 = await page.locator('.paint-text-input').inputValue();
     await page.keyboard.type('x');
     await page.waitForTimeout(200);
-    check('文字の大きさの数値欄を直したあとも、入力欄で打てる', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text' && (await placedKind(page)) === 'text');
+    check('文字の大きさの数値欄を直し、［太字］を押したあとも、入力欄で打てる（x が入力欄に入る）', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'text' && (await page.locator('.paint-text-input').inputValue()) === `${v0}x`, await page.locator('.paint-text-input').inputValue());
+
+    // 次に触った欄を、文字の入力欄に奪われない
+    const active = () => page.evaluate(() => `${document.activeElement?.tagName}:${document.activeElement?.getAttribute('data-place') ?? document.activeElement?.getAttribute('data-text') ?? document.activeElement?.className}`);
+    const hex = page.locator('.paint-place-settings[data-place-for="text"] .paint-hex');
+    await hex.click();
+    await page.keyboard.type('#ff0000');
+    await page.locator('input[data-place="px"]:visible').click();
+    await page.waitForTimeout(150);
+    const before = await page.locator('.paint-text-input').inputValue();
+    await page.keyboard.type('9');
+    await page.waitForTimeout(150);
+    check('縁取りの色の欄に打ったあと、文字の大きさの欄を押して 9 を打つと、9 は大きさの欄に入る（入力欄に奪われない）', (await page.locator('.paint-text-input').inputValue()) === before && /9/.test(await page.locator('input[data-place="px"]:visible').inputValue()), `${await active()} ${before}`);
+    await page.locator('input[data-place="px"]:visible').fill('14');
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(150);
+    check('大きさの欄で Tab：フォーカスは次の欄（［太字］）へ進み、入力欄に引き戻されない', (await active()) === 'INPUT:bold', await active());
+    const sel = page.locator('select[data-text="outline"]:visible');
+    await sel.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(150);
+    check('縁取りの選択欄で矢印を 2 回：フォーカスは選択欄に残り、2 回とも変わる', (await active()) === 'SELECT:outline' && (await sel.inputValue()) === '2', `${await active()} ${await sel.inputValue()}`);
   }
+  await page.close();
+}
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 32);
+  await page.keyboard.press('t');
+  await click(page, 32, 2, 2);
+  await page.waitForTimeout(300);
+  const inp = page.locator('.paint-text-input');
+  const run = (n) => 'abcdefghij'.repeat(Math.ceil(n / 10)).slice(0, n);
+  await inp.fill(run(32));
+  await page.keyboard.type('XYZ');
+  await page.waitForTimeout(200);
+  check('32 文字に達したあとに打ち足しても、入力欄は 32 文字のまま（超えた分が見えないまま残らない）', (await inp.inputValue()).length === 32, `${(await inp.inputValue()).length}`);
+  await inp.fill(run(1000));
+  await page.waitForTimeout(150);
+  await inp.fill(run(1000) + 'Q');
+  await page.waitForTimeout(150);
+  const w = await inp.evaluate((e) => ({ n: e.value.length, w: e.getBoundingClientRect().width }));
+  check('1000 文字の貼り付けを 2 回しても、入力欄は 32 文字のまま（幅は、32 文字ぶんまで）', w.n === 32, JSON.stringify(w));
+  await inp.fill('');
+  await inp.evaluate((e, v) => { e.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); e.value = v; e.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); }, run(40));
+  await page.waitForTimeout(150);
+  check('変換が終わったとき（compositionend）に 33 文字以上でも、入力欄は 32 文字に戻る', (await inp.inputValue()).length === 32);
   await page.close();
 }
 {

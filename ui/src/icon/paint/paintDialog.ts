@@ -717,13 +717,44 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // 文字を置いたまま、ボタン・選択欄・チェックボックス・数値欄（変更が済んだとき）を触ったら、入力欄へフォーカスを戻す
   // （戻さないと、続けて打つ文字キーがショートカットになって、ツールが替わり、文字が確定してしまう）
+  // 直前の操作がキーボードか（キーボードで変えたときは、入力欄へ戻さない：矢印・Tab で先へ進めなくなるため）
+  let byKey = false;
+  root.addEventListener('keydown', () => (byKey = true), true);
+  root.addEventListener('pointerdown', () => (byKey = false), true);
+  /**
+   * 触った欄の操作が済んだあと、フォーカスがどこにも移っていない（body・stage・ダイアログの外）か、触った欄に残っている（マウスの操作のとき）場合だけ、入力欄へ戻す。
+   * 利用者が別の入力欄・選択欄・ボタンへ移っていたら、奪わない（change は欄を離れたときに起きるので、次に触った欄を奪ってしまうため）。
+   */
+  const returnFocusAfter = (target: EventTarget | null) => window.setTimeout(() => {
+    if (closed || textInput.hidden || session.placed?.kind !== 'text') return;
+    const a = document.activeElement;
+    if (a === textInput) return;
+    if (!a || a === document.body || a === stage || !root.contains(a) || (a === target && !byKey)) textInput.focus({ preventScroll: true });
+  }, 0);
   root.addEventListener('click', (e) => {
     const el = e.target as HTMLElement;
-    if (el !== textInput && el.closest('button')) focusTextInput();
+    if (el !== textInput && el.closest('button')) returnFocusAfter(el.closest('button'));
   });
   root.addEventListener('change', (e) => {
-    if (e.target !== textInput) focusTextInput();
+    if (e.target !== textInput) returnFocusAfter(e.target);
   });
+
+  /**
+   * 入力欄の文字を、置いている文字へ渡す。32 文字を超えた分は session が切るが、切った結果が元と同じだと何も変わらず onChange も起きないので、
+   * 入力欄に超えた分が残る。そこで、渡したあとに入力欄と置いている文字を直接比べ、違えば書き戻す（カーソルの位置は残す）。
+   */
+  function applyTextInput(): void {
+    const pl = session.placed;
+    if (pl?.kind !== 'text') return;
+    session.editText({ text: textInput.value });
+    const now = session.placed;
+    // 変換中は、変換中の文字を消さないよう書き戻さない（compositionend で書き戻す）
+    if (!composing && now?.kind === 'text' && textInput.value !== now.p.text) {
+      const pos = Math.min(textInput.selectionStart ?? now.p.text.length, now.p.text.length);
+      textInput.value = now.p.text;
+      textInput.setSelectionRange(pos, pos);
+    }
+  }
 
   textInput.addEventListener('compositionstart', () => {
     composing = true;
@@ -732,11 +763,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   textInput.addEventListener('compositionend', () => {
     composing = false;
     textInput.classList.remove('composing');
-    if (session.placed?.kind === 'text') session.editText({ text: textInput.value });
+    applyTextInput();
   });
-  textInput.addEventListener('input', () => {
-    if (session.placed?.kind === 'text') session.editText({ text: textInput.value });
-  });
+  textInput.addEventListener('input', () => applyTextInput());
   textInput.addEventListener('keydown', (e) => {
     // 日本語の変換中の Enter・Esc・矢印は、変換のもの（確定も移動もしない）
     if (e.isComposing || composing || e.keyCode === 229) return;
