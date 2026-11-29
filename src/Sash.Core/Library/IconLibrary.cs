@@ -62,12 +62,12 @@ public static class ReplaceReason
     /// <summary>出口を選んだが、先に自動で回復済みだった（選んだ操作は行っていない）。</summary>
     public const string AlreadyResolved = "alreadyResolved";
 
-    /// <summary>今の本体が、記録済みの版のどれとも一致しない（混ざった組・壊れた組）ので、「今の状態を使う」は選べない。</summary>
-    public const string NotKnown = "notKnown";
+    /// <summary>出口を使えない（journal が読めない・将来の版、退避が壊れている・ない、退避が journal の A と違う）。手で確かめてもらう。</summary>
+    public const string NoExit = "noExit";
 }
 
 /// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
-public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious, bool Pending = false, bool Busy = false, bool CanKeepCurrent = false);
+public sealed record LibraryDetail(LibraryIcon Icon, byte[] Png, byte[]? Source, string Revision, bool HasPrevious, bool Pending = false, bool Busy = false, bool CanRestoreSaved = false);
 
 /// <summary>保存先の状態（書き込めるか・共有フォルダか）。</summary>
 public sealed record LibraryProbe(string Root, bool Exists, bool Writable, bool Network);
@@ -254,24 +254,6 @@ public sealed partial class IconLibrary(string root)
     private void DeletePreviousFiles(string id, bool includeLock = true)
     {
         var paths = new List<string> { PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id), NextPath(id, ".json"), NextPath(id, ".png"), NextPath(id, ".source"), NextPath(id, ".gen"), NextPath(id, ".journal") };
-        try
-        {
-            if (Directory.Exists(QuarantineDir))
-            {
-                foreach (var f in Directory.EnumerateFiles(QuarantineDir))
-                {
-                    if (IsQuarantineFileOf(Path.GetFileName(f), id))
-                    {
-                        paths.Add(f);
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 数えられなければ、そのまま
-        }
-
         if (includeLock)
         {
             paths.Add(LockPath(id));
@@ -467,98 +449,46 @@ public sealed partial class IconLibrary(string root)
 
     private string QuarantinePath(string id, string tag, string ext) => Path.Combine(QuarantineDir, $"{id}.{tag}{ext}");
 
-    /// <summary>.quarantine のファイル名が、このアイコンのもの（&lt;id&gt;.&lt;rev の先頭 8 桁&gt;.png|source|json|ok）か。別のアイコン（id が前方一致）のものは含まない。</summary>
-    private static bool IsQuarantineFileOf(string name, string id)
-    {
-        if (!name.StartsWith(id + ".", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var rest = name[(id.Length + 1)..];
-        var dot = rest.IndexOf('.');
-        if (dot != 8)
-        {
-            return false;
-        }
-
-        return rest[..8].All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')) && rest[9..] is "png" or "source" or "json" or "ok";
-    }
-
     /// <summary>
-    /// 規則 N（消さない）：本体から外す版・退避の版は、同じ revision の複製が他になければ、ここへ残す。名前は中身で決める
-    /// （.previous\.quarantine\&lt;id&gt;.&lt;revision の先頭 8 桁&gt;.*）。完全さの印（.ok、revision を書く）は最後に書く。
-    /// 同じ revision がすでにあれば書かない。別の revision を上書きしない（先頭 8 桁が重なったら、書かずに失敗する）。
-    /// 一覧には出ない。UI から開く場所ではなく、手で取り出す場所。
+    /// 規則 N（消さない）：本体から外す版は、同じ revision の複製が他になければ、ここへ残す。名前は中身で決める
+    /// （.previous\.quarantine\&lt;id&gt;.&lt;revision の先頭 16 桁&gt;.*）。3 ファイルは、ディスクへ書き出して（durable）から、
+    /// 完全さの印（.ok、revision を書く）を最後に書く。印がすでにあっても、3 ファイルから revision を計算し直して、印と合うときだけ「ある」とする
+    /// （合わなければ不完全として書き直す）。別の revision の完全な版がすでにあれば、上書きせず失敗する。
+    /// 一覧には出ない。削除でも消さない。UI から開く場所ではなく、手で取り出す場所。
     /// </summary>
     private void Quarantine(string id, Snapshot snap)
     {
         var rev = RevisionOf(snap);
-        var tag = rev[..8];
+        var tag = rev[..16];
         Step("q.dir");
         Directory.CreateDirectory(QuarantineDir);
         var ok = QuarantinePath(id, tag, ".ok");
         if (File.Exists(ok))
         {
-            if (File.ReadAllText(ok) == rev)
+            var okRev = File.ReadAllText(ok);
+            var stored = new Snapshot(ReadOrNull(QuarantinePath(id, tag, ".json")), ReadOrNull(QuarantinePath(id, tag, ".png")), ReadOrNull(QuarantinePath(id, tag, ".source")));
+            if (RevisionOf(stored) == okRev)
             {
-                return;
-            }
+                // 完全な版がある：同じ版なら書かない。別の版（先頭が同じ）なら、上書きしない
+                if (okRev == rev)
+                {
+                    return;
+                }
 
-            throw new IOException(L("退避先に、先頭が同じ別の版があります。", "A different version with the same prefix already exists in the quarantine."));
+                throw new IOException(L("退避先に、先頭が同じ別の版があります。", "A different version with the same prefix already exists in the quarantine."));
+            }
         }
 
-        Put("q.png", QuarantinePath(id, tag, ".png"), snap.Png);
-        Put("q.source", QuarantinePath(id, tag, ".source"), snap.Source);
-        Put("q.json", QuarantinePath(id, tag, ".json"), snap.Json);
+        Put("q.png", QuarantinePath(id, tag, ".png"), snap.Png, durable: true);
+        Put("q.source", QuarantinePath(id, tag, ".source"), snap.Source, durable: true);
+        Put("q.json", QuarantinePath(id, tag, ".json"), snap.Json, durable: true);
         Put("q.ok", ok, System.Text.Encoding.ASCII.GetBytes(rev), durable: true);
     }
 
     /// <summary>
-    /// 記録済みの完全な版の revision（規則 V）：journal の A・B、退避の A、今の有効な前の版。.gen（有効の印）を書いてよいのは、
-    /// これらのどれかと revision が一致する組だけ。id・作った日・core ハッシュは「どの版か」の見分けにだけ使い、有効にする根拠にしない。
+    /// 有効の印（.gen）を書く。規則 V は、呼び出し側の作りで守る（.gen を書く 2 か所は、どちらも journal の A・B と同じ revision の組しか渡さない）。
+    /// ここでの確認は、作りを間違えたときの最後の砦（記録済みの版でなければ、書かずに例外）。
     /// </summary>
-    private HashSet<string> KnownRevisions(string id, (Snapshot Snap, Gen Gen)? next)
-    {
-        var set = new HashSet<string>(StringComparer.Ordinal);
-        string? created = next?.Gen.CreatedAt;
-        if (next is not null)
-        {
-            set.Add(next.Value.Gen.Revision);
-        }
-
-        try
-        {
-            if (File.Exists(NextPath(id, ".journal")))
-            {
-                var (kind, dto) = ReadJournal(id);
-                if (kind == JournalKind.Ok && dto is not null)
-                {
-                    set.Add(RevisionOfHashes(dto.A.J, dto.A.P, dto.A.S));
-                    set.Add(RevisionOfHashes(dto.B.J, dto.B.P, dto.B.S));
-                    created ??= dto.Created;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 読めなければ、journal の版は数えない
-        }
-
-        if (created is null)
-        {
-            created = CreatedOf(Read(LivePaths(id)));
-        }
-
-        if (created is not null && ValidPrevious(id, created) is { } prev)
-        {
-            set.Add(RevisionOf(prev));
-        }
-
-        return set;
-    }
-
-    /// <summary>有効の印（.gen）を書く。書いてよいのは、組の revision が記録済みの版のどれかと一致するときだけ（規則 V）。</summary>
     internal void PutGen(string step, string path, Snapshot s, string genText, ISet<string> known, bool durable = false)
     {
         if (!known.Contains(RevisionOf(s)))
@@ -600,7 +530,7 @@ public sealed partial class IconLibrary(string root)
         }
 
         var png = snap.Png ?? throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found."));
-        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery is not (Recovery.Pending or Recovery.Busy) && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending, recovery == Recovery.Busy, recovery == Recovery.Pending && KnownRevisions(id, ValidNext(id)).Contains(RevisionOf(snap)));
+        return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery is not (Recovery.Pending or Recovery.Busy) && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending, recovery == Recovery.Busy, recovery == Recovery.Pending && RestorableNext(id) is not null);
     }
 
     /// <summary>
@@ -701,7 +631,7 @@ public sealed partial class IconLibrary(string root)
             PutGen("next.gen", NextPath(id, ".gen"), a, genText, new HashSet<string> { RevisionOf(a), RevisionOf(b) }, durable: true);
             Put("journal.write", NextPath(id, ".journal"), System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new JournalDto(1, op, HashesOf(a), HashesOf(b), CreatedText(createdAt), number), JournalJson)), durable: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             DropStaging(id);
             throw;
@@ -730,7 +660,7 @@ public sealed partial class IconLibrary(string root)
         {
             PromoteFrom(id, a, genText, new HashSet<string> { RevisionOf(a), RevisionOf(b) });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             pending = true;
         }
@@ -1018,7 +948,7 @@ public sealed partial class IconLibrary(string root)
                     return Recovery.Pending;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or InvalidOperationException)
         {
             return Recovery.Pending;
         }
@@ -1133,19 +1063,42 @@ public sealed partial class IconLibrary(string root)
         }
     }
 
-    /// <summary>回復できない（Pending）ときの出口。再試行・現在の本体を採用（退避と journal を捨てる）・退避の版に戻す。削除は Delete でできる。</summary>
+    /// <summary>回復待ちの出口。保存前の版に戻す（RestoreSaved）の 1 つだけ（SPEC §26.1 手順 8）。再試行（Retry）は、何も変えずに、もう一度試すだけ。</summary>
     public enum ResolveChoice
     {
         Retry,
-        KeepCurrent,
         RestoreSaved,
     }
 
     /// <summary>
+    /// 出口が使える退避：journal が読めて（現在の版）、退避が完全で（3 ファイルのハッシュが印と一致）、退避が journal の A と同じ版であるときだけ。
+    /// 満たさなければ（journal が読めない・将来の版・退避が壊れている・ない・別の版）、出口は出さず、利用者に手で確かめてもらう。
+    /// </summary>
+    private (Snapshot Snap, Gen Gen, JournalDto Journal)? RestorableNext(string id)
+    {
+        try
+        {
+            // ReadJournal が dto を返すのは、journal が読めて現在の版のときだけ（読めない・将来の版は null）
+            var (_, dto) = ReadJournal(id);
+            var next = ValidNext(id);
+            if (dto is null || next is null || next.Value.Gen.Revision != RevisionOfHashes(dto.A.J, dto.A.P, dto.A.S))
+            {
+                return null;
+            }
+
+            return (next.Value.Snap, next.Value.Gen, dto);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 回復待ちの出口（Pending のときだけ実行する。錠を取ったあと、先に自動回復を試み、回復できたら何もしない）。錠が取れなければ Busy。
-    ///   Retry＝何もしない（もう一度試すだけ）。
-    ///   KeepCurrent＝今の本体を使う。退避の A は捨てず、前の版へ昇格して残す（退避が完全でなければ、退避と journal だけ捨てる）。
-    ///   RestoreSaved＝退避の A に戻す。今の本体は、前の版へ移してから戻す（混ざっているかもしれない状態のまま、前の版に残る。もう一度戻せる）。
+    ///   Retry＝何も変えない（もう一度試すだけ）。
+    ///   RestoreSaved＝退避の A を本体へ書く。外す今の本体は、他に同じ revision の複製がなければ、先に .quarantine へ残す。前の版（.previous\&lt;id&gt;.*・.gen）は書かない。
+    ///     使えるのは、有効な退避があり、journal が読めて、A が完全に確かめられるときだけ（そうでなければ NoExit）。
     /// </summary>
     public ReplaceResult Resolve(string id, ResolveChoice choice)
     {
@@ -1170,46 +1123,28 @@ public sealed partial class IconLibrary(string root)
                 return new ReplaceResult(true, Revision(id), ReplaceReason.AlreadyResolved);
             }
 
-            var next = ValidNext(id);
-            var current = Read(LivePaths(id));
-            var currentRev = RevisionOf(current);
-            var prevValid = next is null ? null : ValidPrevious(id, next.Value.Gen.CreatedAt);
-            var prevRev = prevValid is null ? null : RevisionOf(prevValid);
-            // 出口は前の版の場所を書かない（書くのは本体だけ）。本体から外す版は、他に複製がなければ .quarantine に残す（規則 N）
-            switch (choice)
+            if (choice == ResolveChoice.Retry)
             {
-                case ResolveChoice.Retry:
-                    return new ReplaceResult(false, Revision(id), ReplaceReason.Pending, true);
-                case ResolveChoice.KeepCurrent:
-                    // 今の本体が、記録済みの版（journal の A・B、退避の A、有効な前の版）と一致するときだけ。混ざった組・壊れた組は使えない
-                    if (!KnownRevisions(id, next).Contains(currentRev))
-                    {
-                        return Fail(ReplaceReason.NotKnown, pending: true);
-                    }
-
-                    if (next is not null && next.Value.Gen.Revision != currentRev && next.Value.Gen.Revision != prevRev)
-                    {
-                        Quarantine(id, next.Value.Snap);
-                    }
-
-                    DropStaging(id);
-                    break;
-                case ResolveChoice.RestoreSaved:
-                    if (next is null)
-                    {
-                        return Fail(ReplaceReason.NotFound);
-                    }
-
-                    if ((current.Json is not null || current.Png is not null) && currentRev != next.Value.Gen.Revision && currentRev != prevRev)
-                    {
-                        Quarantine(id, current);
-                    }
-
-                    PutSet("rb", LivePaths(id), next.Value.Snap);
-                    DropStaging(id);
-                    break;
+                return new ReplaceResult(false, Revision(id), ReplaceReason.Pending, true);
             }
 
+            var restorable = RestorableNext(id);
+            if (restorable is null)
+            {
+                return Fail(ReplaceReason.NoExit, pending: true);
+            }
+
+            var (a, gen, journal) = restorable.Value;
+            var current = Read(LivePaths(id));
+            var currentRev = RevisionOf(current);
+            var prevValid = ValidPrevious(id, journal.Created);
+            if ((current.Json is not null || current.Png is not null) && currentRev != gen.Revision && (prevValid is null || RevisionOf(prevValid) != currentRev))
+            {
+                Quarantine(id, current);
+            }
+
+            PutSet("rb", LivePaths(id), a);
+            DropStaging(id);
             return new ReplaceResult(true, Revision(id), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

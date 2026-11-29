@@ -560,8 +560,9 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
             pending = d.Pending,
             // ほかで保存中（錠が取れない）。回復できないのではなく、待てば済む
             busy = d.Busy,
-            // 回復待ちのとき、「今の状態を使う」を選べるか（今の本体が記録済みの版と一致するか）
-            canKeepCurrent = d.CanKeepCurrent,
+            // 回復待ちのとき、「保存前の版に戻す」を選べるか（有効な退避があり、journal が読めるか）。選べなければ、フォルダを手で確かめてもらう
+            canRestoreSaved = d.CanRestoreSaved,
+            folder = Library().Root,
         };
     }
 
@@ -595,7 +596,6 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
     {
         var choice = req.Choice switch
         {
-            "keepCurrent" => Sash.Core.Library.IconLibrary.ResolveChoice.KeepCurrent,
             "restoreSaved" => Sash.Core.Library.IconLibrary.ResolveChoice.RestoreSaved,
             _ => Sash.Core.Library.IconLibrary.ResolveChoice.Retry,
         };
