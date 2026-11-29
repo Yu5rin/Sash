@@ -17,6 +17,9 @@ import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
 import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
 import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
+import { buildStampSettings } from './paintPlace';
+import { placedOverlay } from './placed';
+import { loadStampArt } from './stampSource';
 import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
@@ -229,10 +232,13 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   /** ドラッグを始めたポインタの情報（ボタン・消しゴム側）。 */
   let active: { id: number; button: 0 | 2; eraser: boolean } | null = null;
   let previewTimer = 0;
+  /** ダイアログが閉じたか（選ぶ画面が閉じたあとに返ってきたスタンプを、閉じた画面に置かないため）。 */
+  let closed = false;
+  let stampPicking = false;
 
   // ---- 部品 ----
 
-  const stage = h('div', { class: 'paint-stage', tabIndex: 0, role: 'application', 'aria-roledescription': t('ドット絵のキャンバス'), 'aria-label': t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: o.canvas }) });
+  const stage = h('div', { class: 'paint-stage', tabIndex: 0, role: 'application', 'aria-roledescription': t('ドット絵のキャンバス'), 'aria-label': t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W・S・T のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: o.canvas }) });
   const live = h('div', { class: 'sr-only', 'aria-live': 'polite', role: 'status' });
 
   const btn = (cls: string, icon: string, label: string, onclick: () => void) =>
@@ -255,6 +261,10 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
+  // スタンプの道具の行（ツールを選んだときだけ出る）
+  const placeHooks = { pickStamp: (source: 'icons' | 'library') => void pickStampArt(source), canPick: true };
+  const stampSettings = buildStampSettings(session, placeHooks);
+  toolSettings.el.append(stampSettings.el);
   const mirrorControl = buildMirrorControl(session);
   const stabilizerControl = buildStabilizerControl(session);
   const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
@@ -420,7 +430,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     submitOnEnter: false,
     initialFocus: stage,
     footer: [statusBox, cancelBtn, doneBtn],
-    // Esc は内側から順に処理する（ドラッグの取り消し → 浮いた選択の確定 → 選択の解除）。何もなければ閉じる確認へ
+    // Esc は内側から順に処理する（プレビュー → ドラッグの取り消し → 置いているものの確定 → 浮いた選択の確定 → 選択の解除）。何もなければ閉じる確認へ
     onEscape: () => {
       // スポイト（色の置き換えの元の色を絵から取る）の途中なら、それをやめる
       if (pickingHandler) {
@@ -439,6 +449,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       return a === 'discard';
     },
     onClose: () => {
+      closed = true;
       window.removeEventListener('blur', onBlur);
       window.clearTimeout(previewTimer);
       view.dispose();
@@ -562,6 +573,12 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     toolSettings.sync();
     mirrorControl.sync();
     stabilizerControl.sync();
+    stampSettings.sync();
+    view.placed = placedOverlay(session.placed);
+    stage.dataset['placed'] = session.placed?.kind ?? '';
+    // 検査のために、置いているものの位置（スタンプは x,y,大きさ,角度、文字は x,y）を属性にも出す
+    const pl = session.placed;
+    stage.dataset['placedAt'] = !pl ? '' : pl.kind === 'stamp' ? `${pl.p.x},${pl.p.y},${pl.p.size},${pl.p.angle}` : `${pl.p.x},${pl.p.y}`;
     view.mirror = { mode: session.mirror, axis: session.mirrorAxis };
     stage.dataset['mirror'] = session.mirror;
     rememberStabilizer(session.settings.stabilizer);
@@ -571,7 +588,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     adjustPanel.sync();
     imagePanel.sync();
     canvasInfo.textContent = infoText();
-    stage.setAttribute('aria-label', t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: canvasSize() }));
+    stage.setAttribute('aria-label', t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W・S・T のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: canvasSize() }));
     hint.textContent = toolHint(session.tool);
     hint.title = hint.textContent;
     view.hoverCells = session.hoverCells;
@@ -613,6 +630,34 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     coords.textContent = parts.join(t('・'));
   }
 
+  // ---- スタンプ・文字 ----
+
+  /** スタンプに使う絵をアイコン集かライブラリから選んで、置く。選ばなかった・読めなかったときは、置かない（置いたと知らせない）。 */
+  async function pickStampArt(source: 'icons' | 'library'): Promise<void> {
+    if (stampPicking) return;
+    stampPicking = true;
+    try {
+      const { pickStamp } = await import('../stampPick');
+      const pick = await pickStamp(source);
+      if (closed) return;
+      if (!pick) {
+        session.onAnnounce(t('スタンプの絵を選びませんでした'));
+        return;
+      }
+      const art = await loadStampArt(pick.blob);
+      if (closed) return;
+      session.placeStamp(art, pick.name);
+    } catch (e) {
+      const message = t('スタンプの絵を読み込めませんでした：{message}', { message: e instanceof Error ? e.message : String(e) });
+      session.onAnnounce(message);
+      notify({ kind: 'error', message });
+    } finally {
+      stampPicking = false;
+      if (!closed) stage.focus({ preventScroll: true });
+    }
+  }
+  session.onNeedStamp = (source) => void pickStampArt(source);
+
   // ---- ポインタ ----
 
   let lastPointer: PointerInfo | null = null;
@@ -620,7 +665,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const p = view.toPixel(e.clientX, e.clientY);
     // 小数の座標は、手ぶれ補正のために渡す（なしのときは session が読まない）
     const f = view.toPixelF(e.clientX, e.clientY);
-    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser, fx: f.x, fy: f.y };
+    // つまみの当たりは、画面の 9px ぶん（拡大率で、キャンバスの画素の単位に換算する）
+    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser, fx: f.x, fy: f.y, hr: Math.max(0.7, 9 / view.zoom) };
     return lastPointer;
   };
 
@@ -889,6 +935,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const rows: [string, string][] = [
       ['P / B / E / G / I', t('鉛筆 / ブラシ / 消しゴム / 塗りつぶし / スポイト')],
       ['Shift+G', t('グラデーション（G で塗りつぶしに戻る）')],
+      ['S / T', t('スタンプ / 文字（置いている間は、矢印で動かし、[ ] で大きさ、, . で回転、Enter で確定、Delete で捨てる）')],
       ['L / R / O', t('直線 / 四角形 / 楕円（Shift で 45°・正方形・正円）')],
       ['M / Shift+M / Shift+L / W', t('四角形の選択 / 楕円の選択 / なげなわ / 自動選択（Shift で足す、Alt で引く）')],
       ['[ / ]', t('いまのツールの太さを 1 小さく / 大きく')],
@@ -902,7 +949,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       ['Delete', t('選択範囲を消す')],
       ['← ↑ → ↓', t('キーボードのカーソルを動かす（選択があるときは選択範囲を動かす。Ctrl でいつもカーソル。Shift で 4 ドット）')],
       ['Enter / Space', t('カーソルの位置で描く（押している間。矢印で動かすと線になる。Shift で前の点から直線）')],
-      ['Esc', t('プレビュー・ドラッグの取り消し → 浮いた選択の確定 → 選択の解除 → 閉じる確認の順')],
+      ['Esc', t('プレビュー・ドラッグの取り消し → 置いているもの・浮いた選択の確定 → 選択の解除 → 閉じる確認の順（日本語の変換中は変換のもの）')],
       [t('Space + ドラッグ'), t('画面を動かす（中ボタンのドラッグ、ホイールでも）')],
       ['1〜6 / 0 / + / -', t('拡大（1・2・4・8・16・32 倍）/ 全体 / 拡大 / 縮小')],
     ];
@@ -913,6 +960,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   }
 
   async function finish(): Promise<void> {
+    // 置いているもの（スタンプ・文字）は、先に確定する（出力にそのまま入る）
+    session.commitPlaced();
     // 色の変更をプレビューしたままなら、適用するか尋ねる（黙って捨てない）
     if (session.preview) {
       const effect = session.previewEffect;
