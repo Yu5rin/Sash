@@ -79,6 +79,87 @@ describe('outlineOp：縁取り', () => {
     expect(getPixel(px, 4, 0).a).toBe(0);
   });
 
+  describe('半透明の画素：内側は変えず、外に面した縁の下にだけ入る', () => {
+    const half = { r: 255, g: 0, b: 0, a: 128 };
+    const filled = (n: number, c: typeof half) => {
+      const px = createPixels(n, n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) setPixel(px, x, y, c);
+      return px;
+    };
+
+    it('(1) 一様に半透明の図形：中央の画素は変わらない。外に面した縁の画素の下には入る', () => {
+      const px = createPixels(9, 9);
+      for (let y = 2; y < 7; y++) for (let x = 2; x < 7; x++) setPixel(px, x, y, half);
+      outlineOp(1, 'corner', WHITE)(px, null);
+      expect(getPixel(px, 4, 4)).toEqual(half);
+      expect(getPixel(px, 3, 3)).toEqual(half);
+      // 縁（外に面している）は、下に白が入って不透明になる
+      expect(getPixel(px, 2, 4).a).toBe(255);
+      // 外側には白
+      expect(getPixel(px, 1, 4)).toEqual(WHITE);
+    });
+
+    it('(1) 絵の全体が半透明（透明な画素がない）なら、何も変わらない', () => {
+      const px = filled(5, half);
+      const before = clonePixels(px);
+      outlineOp(1, 'corner', WHITE)(px, null);
+      expect(equalPixels(px, before)).toBe(true);
+    });
+
+    it('(2) 影を付けてから縁取り：影の内側の画素は不透明に埋まらない', () => {
+      const px = createPixels(12, 12);
+      for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) setPixel(px, x, y, RED);
+      shadowOp(1, 1, BLACK, 40, 0)(px, null);
+      outlineOp(1, 'corner', WHITE)(px, null);
+      // 赤は影の上を覆っているので、影のうち透明に面した画素（右の列）だけが、縁取りの下に入って不透明になる
+      const c = getPixel(px, 7, 6);
+      expect(c.a).toBe(255);
+      // 赤い中身は変わらない
+      expect(getPixel(px, 4, 4)).toEqual(RED);
+    });
+
+    it('(2) 厚い半透明の影（3×3 以上）の内側は、縁取りで不透明にならない', () => {
+      const px = createPixels(12, 12);
+      for (let y = 2; y < 9; y++) for (let x = 2; x < 9; x++) setPixel(px, x, y, { r: 0, g: 0, b: 0, a: 102 });
+      outlineOp(1, 'corner', WHITE)(px, null);
+      expect(getPixel(px, 5, 5)).toEqual({ r: 0, g: 0, b: 0, a: 102 });
+      expect(getPixel(px, 3, 5)).toEqual({ r: 0, g: 0, b: 0, a: 102 });
+      expect(getPixel(px, 2, 5).a).toBe(255);
+    });
+
+    it('(3) 不透明な画素の隣の a=40 の縁：下に縁取りが入る（透けた輪が出ない）', () => {
+      const px = createPixels(5, 1);
+      setPixel(px, 0, 0, RED);
+      setPixel(px, 1, 0, RED);
+      setPixel(px, 2, 0, { r: 255, g: 0, b: 0, a: 40 });
+      outlineOp(1, 'corner', WHITE)(px, null);
+      const c = getPixel(px, 2, 0);
+      expect(c.a).toBe(255);
+      expect(c.g).toBeGreaterThan(150);
+      expect(getPixel(px, 3, 0)).toEqual(WHITE);
+    });
+
+    it('(4) 不透明な画素は変わらない（透明に面していても）', () => {
+      const px = dot();
+      outlineOp(2, 'round', WHITE)(px, null);
+      expect(getPixel(px, 3, 3)).toEqual(BLACK);
+    });
+
+    it('(5) アルファ 254・255・1 の境界：255 は変わらず、254 と 1 は外に面しているときだけ下に入り、内側では変わらない', () => {
+      for (const a of [254, 1]) {
+        const px = createPixels(7, 7);
+        for (let y = 1; y < 6; y++) for (let x = 1; x < 6; x++) setPixel(px, x, y, { r: 255, g: 0, b: 0, a });
+        outlineOp(1, 'corner', WHITE)(px, null);
+        expect(getPixel(px, 3, 3).a, `内側 a=${a}`).toBe(a);
+        expect(getPixel(px, 1, 3).a, `縁 a=${a}`).toBe(255);
+      }
+      const px = createPixels(7, 7);
+      for (let y = 1; y < 6; y++) for (let x = 1; x < 6; x++) setPixel(px, x, y, RED);
+      outlineOp(1, 'corner', WHITE)(px, null);
+      expect(getPixel(px, 1, 3)).toEqual(RED);
+    });
+  });
+
   it('選択範囲の外にもはみ出して書く（範囲は元にする中身だけを決める）。範囲の外の中身は元にならない', () => {
     const px = fromTable(['#..#.']);
     // 左の 1 画素だけを元にする：その外側（右隣）に付く。右の黒い画素の周りには付かない
@@ -304,6 +385,45 @@ describe('セッション：プレビュー・適用・履歴', () => {
     s.undo();
     s.undo();
     expect(s.doc.floating).not.toBeNull();
+  });
+
+  describe('浮いた選択が全部絵の外：確定もせず、全体にも付けない', () => {
+    const outside = () => {
+      const s = fresh();
+      s.setTool('select');
+      s.pointerDown(P(6, 6));
+      s.pointerMove(P(9, 9));
+      s.pointerUp(P(9, 9));
+      s.pointerDown(P(7, 7));
+      s.pointerMove(P(40, 40));
+      s.pointerUp(P(40, 40));
+      expect(s.doc.floating).not.toBeNull();
+      return s;
+    };
+
+    it('2 回目のプレビューも出さない（1 回目で確定されて全体が対象になることがない）', () => {
+      const s = outside();
+      const n = s.history.count;
+      s.setEffectPreview(outlineOp(1, 'corner', WHITE));
+      s.setEffectPreview(outlineOp(1, 'corner', WHITE));
+      expect(s.preview).toBeNull();
+      expect(s.doc.floating).not.toBeNull();
+      expect(s.history.count).toBe(n);
+    });
+
+    it('［適用］を直接押しても、何も変えず、履歴も作らず、知らせる', () => {
+      const s = outside();
+      const n = s.history.count;
+      const before = clonePixels(s.doc.pixels);
+      const said: string[] = [];
+      s.onAnnounce = (m) => said.push(m);
+      s.applyEffect('縁取り', outlineOp(1, 'corner', WHITE));
+      s.applyEffect('影', shadowOp(1, 1, BLACK, 100, 0));
+      expect(equalPixels(s.doc.pixels, before)).toBe(true);
+      expect(s.history.count).toBe(n);
+      expect(s.doc.floating).not.toBeNull();
+      expect(said.join('')).toContain('絵の外');
+    });
   });
 
   it('適用が何も変えないとき（絵が空）は、履歴を作らない', () => {

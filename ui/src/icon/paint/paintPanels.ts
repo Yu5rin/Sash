@@ -428,6 +428,9 @@ export interface ImageHooks {
   afterResize(): void;
 }
 
+/** 縁取り・影の区画を開いているか（画面を開いている間は覚える。開くたびに閉じた状態に戻さない）。 */
+let fxOpen = false;
+
 /** 縁取り・影（SPEC §27.3）。値を変えるとプレビュー（見た目だけ）に出て、［適用］で 1 手になる。透明部分を守るは効かない。 */
 function buildEffectsSection(session: PaintSession): Panel {
   const outline: { width: number; shape: OutlineShape; color: Rgba } = { width: 1, shape: 'corner', color: { r: 255, g: 255, b: 255, a: 255 } };
@@ -454,8 +457,11 @@ function buildEffectsSection(session: PaintSession): Panel {
   const done = (message: string) => session.onAnnounce(message);
 
   return {
-    el: h('section', { class: 'paint-section paint-fx' },
-      h('h3', null, t('縁取り・影')),
+    // 区画が大きく、開いたままだと［選択］などの操作が表示領域の外へ押し出されるので、折りたたんでおく（開閉は、この画面を開いている間は覚える）
+    el: h('details', { class: 'paint-section paint-more paint-fx', open: fxOpen, ontoggle: (e: Event) => {
+      fxOpen = (e.target as HTMLDetailsElement).open;
+    } },
+      h('summary', null, t('縁取り・影')),
       h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます')),
       lockNote,
       h('div', { class: 'paint-fx-block' },

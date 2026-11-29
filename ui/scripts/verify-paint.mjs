@@ -2318,10 +2318,13 @@ console.log('== 32. 縁取り 1 と影 (1,1)：プレビュー → 適用 → �
   await page.keyboard.press('p');
   await click(page, S, 8, 8);
   await page.locator('#paint-tab-image').click();
-  check('［画像］タブに「縁取り・影」の区画が出る', (await page.locator('.paint-fx:visible').count()) === 1);
-  // :visible は、スクロールで隠れていても真になる。見出しが表示領域（タブの中身の枠）に入っているかを、矩形で確かめる
-  const inView = await page.evaluate(() => { const h = document.querySelector('.paint-fx h3').getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom + 1; });
-  check('［画像］タブを開いただけで、「縁取り・影」の見出しが見える（スクロール不要）', inView);
+  check('［画像］タブに「縁取り・影」の区画が出る（既定は閉じている）', (await page.locator('.paint-fx:visible').count()) === 1 && (await page.locator('.paint-fx').getAttribute('open')) === null);
+  // :visible は、スクロールで隠れていても真になる。要素の矩形が、タブの中身の枠に入っているかを確かめる
+  const inFrame = (what) => page.evaluate((w) => { const el = w === 'summary' ? document.querySelector('.paint-fx > summary') : [...document.querySelectorAll('.paint-image button')].find((e) => e.textContent.trim() === w); if (!el) return false; const h = el.getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.height > 0 && h.top >= b.top - 1 && h.bottom <= b.bottom + 1; }, what);
+  check('閉じた状態でも、区画の見出しが表示領域に入っている（1366×700）', await inFrame('summary'));
+  check('閉じた状態でも、［すべて選択］が表示領域に入っている（押し出されない）', await inFrame('すべて選択'));
+  await page.locator('.paint-fx > summary').click();
+  check('見出しを押すと開く', (await page.locator('.paint-fx').getAttribute('open')) !== null && (await page.locator('[data-fx="outline-preview"]:visible').count()) === 1);
   const px0 = await paintPreview(page);
   const k = px0.width / S;
   const cellAt = (px, x, y) => rgbaAt(px, x * k, y * k);
@@ -2372,11 +2375,12 @@ console.log('== 33. 英語の画面：グラデーション・縁取り・影');
   check('English：グラデーションの選択肢が英語', labels.join('|') === 'Linear|Radial|Primary → Secondary|Primary → Transparent|Smooth|Dither (for pixel art)', labels.join('|'));
   await page.screenshot({ path: `${SHOTS}/94-en-gradient.png` });
   await page.locator('#paint-tab-image').click();
-  const h3 = await page.locator('.paint-fx:visible h3').textContent();
+  const h3 = await page.locator('.paint-fx:visible > summary').textContent();
   check('English：「縁取り・影」の区画', h3 === 'Outline / Shadow', h3 ?? '');
+  await page.locator('.paint-fx > summary').click();
   const clipped = await page.evaluate(() => [...document.querySelectorAll('.paint-fx .paint-slider-label')].filter((e) => e.scrollWidth > e.clientWidth + 0.5).map((e) => e.textContent));
   check('English：縁取り・影のラベルが列からはみ出さない', clipped.length === 0, clipped.join(','));
-  const inView = await page.evaluate(() => { const h = document.querySelector('.paint-fx h3').getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom + 1; });
+  const inView = await page.evaluate(() => { const h = document.querySelector('.paint-fx > summary').getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.top >= b.top - 1 && h.bottom <= b.bottom + 1; });
   check('English：見出しが見える', inView);
   await page.screenshot({ path: `${SHOTS}/95-en-fx.png` });
   await page.close();

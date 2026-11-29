@@ -14,7 +14,7 @@ import { clonePixels, equalPixels, type Pixels } from './pixels';
 import { brushOffsets, type Brush } from './raster';
 import {
   applyColorOp, applyEffectOp, combineMask, copySelection, deleteSelection, deselect, dropFloating, inSelection, invertSelection, liftSelection, maskEllipse, maskPolygon, maskRect,
-  pasteAsFloating, previewColorOp, previewEffectOp, sampleDoc, selectAll, setFloatingPos, transformContent, type SelectMode, type TransformKind,
+  maskBounds, pasteAsFloating, placeMask, previewColorOp, previewEffectOp, sampleDoc, selectAll, setFloatingPos, transformContent, type SelectMode, type TransformKind,
 } from './selection';
 import {
   brushFootprint, constrainLine, normSmooth, type SmoothLevel, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
@@ -762,8 +762,19 @@ export class PaintSession {
     });
   }
 
+  /** 浮いた選択があり、その形が全部キャンバスの外にあるか（確定すると選択が消え、縁取り・影の対象が全体になってしまう）。 */
+  private floatingOutsideCanvas(): boolean {
+    const f = this.doc.floating;
+    if (!f) return false;
+    return maskBounds(placeMask(f.mask, f.pixels.width, f.pixels.height, f.x, f.y, this.doc.size), this.doc.size) === null;
+  }
+
   /** 選択範囲（なければ全体）に、縁取り・影を適用する（1 手）。選択の外にもはみ出して書く。浮いた選択は先に確定する（SPEC §27.3）。 */
   applyEffect(label: string, op: PixelOp): void {
+    if (this.floatingOutsideCanvas()) {
+      this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
+      return;
+    }
     this.step(label, () => {
       applyEffectOp(this.doc, op);
     });
@@ -791,15 +802,15 @@ export class PaintSession {
    */
   setEffectPreview(op: PixelOp | null): void {
     if (op && this.doc.floating && !this.drag) {
-      this.commitFloating();
-      // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。出さずに知らせる
-      if (!this.doc.selection) {
+      // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。確定する前に判定して、確定せずに知らせる
+      if (this.floatingOutsideCanvas()) {
         this.preview = null;
         this.previewEffect = false;
         this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
         this.onChange();
         return;
       }
+      this.commitFloating();
     }
     this.preview = op;
     this.previewEffect = op !== null;
