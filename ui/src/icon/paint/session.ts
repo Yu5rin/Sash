@@ -4,7 +4,7 @@
 import { t } from '../../i18n';
 import type { ColorOp } from './adjust';
 import { TRANSPARENT, rgbaToHex, sameRgba, type Rgba } from './color';
-import { createDoc, flatten, restoreDoc, sameSnapshot, snapshotBytes, snapshotDoc, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
+import { createDoc, flatten, restoreDoc, sameSnapshot, setTarget, snapshotBytes, snapshotDoc, target, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
 import { floodFillSeeds, regionMask } from './fill';
 import { History } from './history';
 import { centerAxis, clampAxis, mirrorCoverage, mirrorPoints, nextMirrorMode, type MirrorAxis, type MirrorMode } from './mirror';
@@ -157,7 +157,7 @@ export class PaintSession {
     this.doc = createDoc(size, pixels);
     this.mirrorAxis = centerAxis(size);
     this.axisFor = size;
-    this.initial = clonePixels(this.doc.pixels);
+    this.initial = clonePixels(target(this.doc));
     this.now = opts.now ?? (() => Date.now());
   }
 
@@ -505,9 +505,9 @@ export class PaintSession {
 
   /** ストロークを始める前の絵に、いまのカバレッジで色を重ね直す（1 回のストロークの中で、重ね塗りで濃くならない）。対称なら、反対側にも同じ形を作る。 */
   private renderStroke(d: Extract<Drag, { kind: 'stroke' }>): void {
-    this.doc.pixels.data.set(d.base.data);
+    target(this.doc).data.set(d.base.data);
     // 消しゴムは透明部分を守るモードの影響を受けない（消すための道具のため）
-    renderCoverage(this.doc.pixels, this.mirrored(d.cov), d.color, this.settings.opacity, this.doc.selection, this.settings.lockAlpha && d.tool !== 'eraser');
+    renderCoverage(target(this.doc), this.mirrored(d.cov), d.color, this.settings.opacity, this.doc.selection, this.settings.lockAlpha && d.tool !== 'eraser');
   }
 
   private downStroke(p: PointerInfo, tool: 'pencil' | 'brush' | 'eraser'): void {
@@ -519,7 +519,7 @@ export class PaintSession {
     // 手ぶれ補正は、ポインタ（小数の座標がある）で、Shift+クリックの直線でないときだけ
     const stab = this.settings.stabilizer > 0 && p.fx !== undefined && p.fy !== undefined && !(p.shift && this.lastPoint) ? new Stabilizer(this.settings.stabilizer) : null;
     stab?.begin(p.fx!, p.fy!);
-    const d: Extract<Drag, { kind: 'stroke' }> = { kind: 'stroke', tool, color, cov: newCoverage(this.doc.size), base: clonePixels(this.doc.pixels), last: { x: p.x, y: p.y }, label, stab };
+    const d: Extract<Drag, { kind: 'stroke' }> = { kind: 'stroke', tool, color, cov: newCoverage(this.doc.size), base: clonePixels(target(this.doc)), last: { x: p.x, y: p.y }, label, stab };
     this.addStroke(d, from.x, from.y, p.x, p.y);
     this.lastPoint = { x: p.x, y: p.y };
     this.renderStroke(d);
@@ -534,7 +534,7 @@ export class PaintSession {
     const base = this.colorFor(p);
     const color = base.a === 0 ? base : { ...base, a: Math.round((base.a * this.settings.opacity) / 100) };
     // 対称なら、元の起点と写した起点の範囲を、塗る前の絵で求めて、和を 1 回で塗る
-    floodFillSeeds(this.doc.pixels, mirrorPoints(p.x, p.y, this.mirrorAxis, this.mirror), color, this.settings.tolerance, this.settings.contiguous, this.doc.selection, this.settings.lockAlpha);
+    floodFillSeeds(target(this.doc), mirrorPoints(p.x, p.y, this.mirrorAxis, this.mirror), color, this.settings.tolerance, this.settings.contiguous, this.doc.selection, this.settings.lockAlpha);
     this.commit(t('塗りつぶし'));
     this.colorUsed(base);
   }
@@ -562,7 +562,7 @@ export class PaintSession {
     this.begin();
     dropFloating(this.doc);
     const label = tool === 'line' ? t('直線') : tool === 'rect' ? t('四角形') : t('楕円');
-    const d: Extract<Drag, { kind: 'shape' }> = { kind: 'shape', tool, button: p.button, ax: p.x, ay: p.y, base: clonePixels(this.doc.pixels), end: { x: p.x, y: p.y }, label };
+    const d: Extract<Drag, { kind: 'shape' }> = { kind: 'shape', tool, button: p.button, ax: p.x, ay: p.y, base: clonePixels(target(this.doc)), end: { x: p.x, y: p.y }, label };
     this.drag = d;
     if (this.settings.shapeFill === 'both' && (p.button === 2 ? this.primary : this.secondary).a === 0) this.onAnnounce(t('背景色が透明なので、塗りは付きません。塗りたいときは、背景色を選んでください'));
     this.renderShape(d, p.shift);
@@ -574,20 +574,20 @@ export class PaintSession {
     const s = this.settings;
     let [x1, y1] = [d.end.x, d.end.y];
     if (shift) [x1, y1] = d.tool === 'line' ? constrainLine(d.ax, d.ay, x1, y1) : constrainSquare(d.ax, d.ay, x1, y1);
-    this.doc.pixels.data.set(d.base.data);
+    target(this.doc).data.set(d.base.data);
     // 左ボタンは前景色が線・背景色が塗り、右ボタンはその逆
     const lineColor = d.button === 2 ? this.secondary : this.primary;
     const fillColor = d.button === 2 ? this.primary : this.secondary;
     if (d.tool === 'line') {
-      renderCoverage(this.doc.pixels, this.mirrored(lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth)), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+      renderCoverage(target(this.doc), this.mirrored(lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth)), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
       return;
     }
     const cov = d.tool === 'rect' ? rectCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth) : ellipseCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth);
     // 線と塗りで、塗りの色（背景色）が透明なら、塗らない（透明で塗ると、下の絵が消えてしまう）
-    if (s.shapeFill === 'fill') renderCoverage(this.doc.pixels, this.mirrored(cov.fill), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+    if (s.shapeFill === 'fill') renderCoverage(target(this.doc), this.mirrored(cov.fill), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     else {
-      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(this.doc.pixels, this.mirrored(cov.fill), fillColor, s.opacity, this.doc.selection, s.lockAlpha);
-      renderCoverage(this.doc.pixels, this.mirrored(cov.outline), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(target(this.doc), this.mirrored(cov.fill), fillColor, s.opacity, this.doc.selection, s.lockAlpha);
+      renderCoverage(target(this.doc), this.mirrored(cov.outline), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     }
   }
 
@@ -600,7 +600,7 @@ export class PaintSession {
   private downWand(p: PointerInfo): void {
     this.begin();
     dropFloating(this.doc);
-    const region = regionMask(this.doc.pixels, p.x, p.y, this.settings.tolerance, this.settings.contiguous, null);
+    const region = regionMask(target(this.doc), p.x, p.y, this.settings.tolerance, this.settings.contiguous, null);
     this.doc.selection = combineMask(this.doc.selection, region, this.modeOf(p), this.doc.size);
     this.commit(t('自動選択'));
   }
@@ -720,7 +720,7 @@ export class PaintSession {
     if (size === this.doc.size) return;
     this.step(t('キャンバスの大きさ'), () => {
       dropFloating(this.doc);
-      this.doc.pixels = resizeSquare(this.doc.pixels, size, mode);
+      setTarget(this.doc, resizeSquare(target(this.doc), size, mode));
       this.doc.size = size;
       this.setSettings({});
       this.doc.selection = null;
@@ -736,7 +736,7 @@ export class PaintSession {
   trimMargins(): void {
     this.step(t('余白をカット'), () => {
       dropFloating(this.doc);
-      this.doc.pixels = trimToCenter(this.doc.pixels);
+      setTarget(this.doc, trimToCenter(target(this.doc)));
     });
   }
 

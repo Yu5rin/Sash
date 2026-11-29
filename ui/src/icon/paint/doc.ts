@@ -29,6 +29,20 @@ export function createDoc(size: CanvasSize, pixels?: Pixels): PaintDoc {
   return { size, pixels: pixels ? clonePixels(pixels) : createPixels(size, size), selection: null, floating: null };
 }
 
+/**
+ * 編集の対象の絵（書き換える先）。今は 1 枚だけなので doc.pixels そのもの。
+ * 書き換える所はすべてここを通すことで、レイヤーを足すとき（第 5 回）に呼び出し側を変えずに済む。
+ * 見たままの絵を読むとき（スポイト・この絵の色）は target ではなく flatten を使う。
+ */
+export function target(doc: PaintDoc): Pixels {
+  return doc.pixels;
+}
+
+/** 編集の対象の絵を丸ごと差し替える（変形・キャンバスの大きさの変更など、別の大きさの絵になる操作で使う）。 */
+export function setTarget(doc: PaintDoc, px: Pixels): void {
+  doc.pixels = px;
+}
+
 /** 履歴に積む複製。 */
 export interface DocSnapshot {
   /** キャンバスの大きさ（大きさを変える操作も、1 手として戻せるように持つ）。 */

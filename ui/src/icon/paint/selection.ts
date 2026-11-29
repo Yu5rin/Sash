@@ -3,7 +3,7 @@
 
 import type { ColorOp } from './adjust';
 import { TRANSPARENT, type Rgba } from './color';
-import { flatten, snapshotDoc, type Floating, type PaintDoc } from './doc';
+import { flatten, setTarget, snapshotDoc, target, type Floating, type PaintDoc } from './doc';
 import { blendOver, clonePixels, createPixels, getPixel, inBounds, setPixel, type Pixels } from './pixels';
 import { line } from './raster';
 import { fitWithin, flipMask, flipPixels, rotateMask, rotatePixels } from './transform';
@@ -101,9 +101,9 @@ export function liftSelection(doc: PaintDoc, duplicate: boolean): boolean {
     for (let x = 0; x < b.width; x++) {
       if (doc.selection[(b.y + y) * doc.size + b.x + x] === 0) continue;
       mask[y * b.width + x] = 255;
-      const c = getPixel(doc.pixels, b.x + x, b.y + y);
+      const c = getPixel(target(doc), b.x + x, b.y + y);
       setPixel(pixels, x, y, c);
-      if (!duplicate) setPixel(doc.pixels, b.x + x, b.y + y, TRANSPARENT);
+      if (!duplicate) setPixel(target(doc), b.x + x, b.y + y, TRANSPARENT);
     }
   }
   doc.floating = { pixels, mask, x: b.x, y: b.y };
@@ -124,7 +124,7 @@ export function setFloatingPos(doc: PaintDoc, x: number, y: number): void {
 export function dropFloating(doc: PaintDoc): boolean {
   const f = doc.floating;
   if (!f) return false;
-  blendOver(doc.pixels, f.pixels, f.x, f.y);
+  blendOver(target(doc), f.pixels, f.x, f.y);
   doc.floating = null;
   const m = placeMask(f.mask, f.pixels.width, f.pixels.height, f.x, f.y, doc.size);
   // 全部が絵の外へ出たときは、空の選択を残さない（空の選択が残ると、どこにも描けなくなる）
@@ -146,8 +146,8 @@ export function deleteSelection(doc: PaintDoc): boolean {
     if (doc.selection[i] === 0) continue;
     const x = i % doc.size;
     const y = Math.floor(i / doc.size);
-    if (getPixel(doc.pixels, x, y).a !== 0) changed = true;
-    setPixel(doc.pixels, x, y, TRANSPARENT);
+    if (getPixel(target(doc), x, y).a !== 0) changed = true;
+    setPixel(target(doc), x, y, TRANSPARENT);
   }
   return changed;
 }
@@ -161,7 +161,7 @@ export function copySelection(doc: PaintDoc): Pixels | null {
   const out = createPixels(b.width, b.height);
   for (let y = 0; y < b.height; y++) {
     for (let x = 0; x < b.width; x++) {
-      if (doc.selection[(b.y + y) * doc.size + b.x + x] !== 0) setPixel(out, x, y, getPixel(doc.pixels, b.x + x, b.y + y));
+      if (doc.selection[(b.y + y) * doc.size + b.x + x] !== 0) setPixel(out, x, y, getPixel(target(doc), b.x + x, b.y + y));
     }
   }
   return out;
@@ -186,12 +186,12 @@ export function sampleDoc(doc: PaintDoc, x: number, y: number): Rgba {
     if (c.a > 0) {
       // 半透明なら、下の絵に重ねた色を返す
       const tmp = createPixels(1, 1);
-      setPixel(tmp, 0, 0, getPixel(doc.pixels, x, y));
+      setPixel(tmp, 0, 0, getPixel(target(doc), x, y));
       blendOver(tmp, { data: new Uint8ClampedArray([c.r, c.g, c.b, c.a]), width: 1, height: 1 }, 0, 0);
       return getPixel(tmp, 0, 0);
     }
   }
-  return getPixel(doc.pixels, x, y);
+  return getPixel(target(doc), x, y);
 }
 
 export type { Floating };
@@ -311,15 +311,15 @@ export function transformContent(doc: PaintDoc, kind: TransformKind): boolean {
     syncSelection(doc);
     return true;
   }
-  if (kind === 'flipH' || kind === 'flipV') doc.pixels = flipPixels(doc.pixels, kind === 'flipH' ? 'h' : 'v');
-  else doc.pixels = rotatePixels(doc.pixels, kind === 'rotateCw' ? 'cw' : 'ccw');
+  if (kind === 'flipH' || kind === 'flipV') setTarget(doc, flipPixels(target(doc), kind === 'flipH' ? 'h' : 'v'));
+  else setTarget(doc, rotatePixels(target(doc), kind === 'rotateCw' ? 'cw' : 'ccw'));
   return true;
 }
 
 /** 色の変更を、浮いた選択があればその中身に、なければ選択範囲の中（選択がなければ全体）に適用する。 */
 export function applyColorOp(doc: PaintDoc, op: ColorOp): void {
   if (doc.floating) op(doc.floating.pixels, doc.floating.mask);
-  else op(doc.pixels, doc.selection);
+  else op(target(doc), doc.selection);
 }
 
 /** 色の変更を適用したあとの、見たままの絵（doc は変えない）。プレビューに使う。 */
