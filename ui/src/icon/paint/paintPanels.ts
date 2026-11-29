@@ -460,7 +460,7 @@ function buildEffectsSection(session: PaintSession): Panel {
   const fxButton = (text: string, title: string, key: string, onclick: () => void) => h('button', { type: 'button', class: 'small', title, dataset: { fx: key }, onclick }, text) as HTMLButtonElement;
   const done = (message: string) => session.onAnnounce(message);
   // ［適用］を断ったとき（浮いた選択が全部絵の外）に、画面に見える形でも知らせる欄
-  const refused = h('p', { class: 'small paint-fx-refused', role: 'alert', hidden: true }, t('動かした選択が絵の外に出ているので、縁取り・影は付けられません')) as HTMLElement;
+  const refused = h('p', { class: 'small paint-fx-refused', hidden: true }, t('動かした選択が絵の外に出ているので、縁取り・影は付けられません')) as HTMLElement;
   const applyFx = (label: string, op: ReturnType<typeof outlineOpNow>, message: string) => {
     const ok = session.applyEffect(label, op);
     refused.hidden = ok;
@@ -475,7 +475,7 @@ function buildEffectsSection(session: PaintSession): Panel {
       if (!fxOpen && session.preview && session.previewEffect) session.setEffectPreview(null);
     } },
       h('summary', null, t('縁取り・影')),
-      h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます')),
+      h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます。縁がなめらかな絵に太さ 2〜3 で付けると、縁取りの内側に透けた輪が残ることがあります')),
       lockNote,
       refused,
       h('div', { class: 'paint-fx-block' },
@@ -499,6 +499,8 @@ function buildEffectsSection(session: PaintSession): Panel {
         fxButton(t('プレビューをやめる'), t('プレビューを捨てます。値はそのまま残ります'), 'cancel', () => session.setEffectPreview(null)))),
     sync() {
       lockNote.hidden = !session.settings.lockAlpha;
+      // 断りの警告は、そのときの状態から決める（元に戻す・プレビューをやめる・タブの行き来で、状況が変われば消える／出る）
+      refused.hidden = !session.floatingOutside;
     },
   };
 }

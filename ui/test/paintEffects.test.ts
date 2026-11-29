@@ -144,6 +144,20 @@ describe('outlineOp：縁取り', () => {
       expect(getPixel(px, 2, 5).a).toBe(255);
     });
 
+    it('形：斜めにだけ透明が接する半透明の画素は、角まで（8 方向）では下に入り、丸（4 方向）では変わらない', () => {
+      const make = () => {
+        const px = createPixels(3, 3);
+        for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) if (x !== 2 || y !== 2) setPixel(px, x, y, half);
+        return px;
+      };
+      const corner = make();
+      outlineOp(1, 'corner', WHITE)(corner, null);
+      expect(getPixel(corner, 1, 1).a).toBe(255);
+      const round = make();
+      outlineOp(1, 'round', WHITE)(round, null);
+      expect(getPixel(round, 1, 1)).toEqual(half);
+    });
+
     it('(3) 不透明な画素の隣の a=40 の縁：下に縁取りが入る（透けた輪が出ない）', () => {
       const px = createPixels(5, 1);
       setPixel(px, 0, 0, RED);

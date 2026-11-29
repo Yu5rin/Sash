@@ -319,7 +319,7 @@ export const en: Readonly<Record<string, string>> = {
   'ぼかし': 'Blur',
   '0 はドットのまま。上げると、影の縁がぼけます': '0 keeps the dots sharp. Raise it to soften the edges of the shadow.',
   '透明部分を守る設定は、縁取り・影には効きません（透明な所に足すための機能です）': 'Protect transparent does not apply to outlines and shadows (they add to transparent areas).',
-  '選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます': 'Applied to the contents of the selection (or the whole picture). Changing a value shows a preview; Apply confirms it. It can extend outside the selection.',
+  '選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます。縁がなめらかな絵に太さ 2〜3 で付けると、縁取りの内側に透けた輪が残ることがあります': 'Applied to the contents of the selection (or the whole picture). Changing a value shows a preview; Apply confirms it. It can extend outside the selection. On a picture with soft edges, an outline of thickness 2–3 can leave a see-through ring inside it.',
   '縁取り': 'Outline',
   '前景色を、縁取りの色にします': 'Use the primary color as the outline color',
   'プレビュー': 'Preview',

@@ -763,7 +763,7 @@ export class PaintSession {
   }
 
   /** 浮いた選択があり、その形が全部キャンバスの外にあるか（確定すると選択が消え、縁取り・影の対象が全体になってしまう）。 */
-  private floatingOutsideCanvas(): boolean {
+  get floatingOutside(): boolean {
     const f = this.doc.floating;
     if (!f) return false;
     return maskBounds(placeMask(f.mask, f.pixels.width, f.pixels.height, f.x, f.y, this.doc.size), this.doc.size) === null;
@@ -771,7 +771,7 @@ export class PaintSession {
 
   /** 選択範囲（なければ全体）に、縁取り・影を適用する（1 手）。断ったとき（浮いた選択が全部絵の外）は false。選択の外にもはみ出して書く。浮いた選択は先に確定する（SPEC §27.3）。 */
   applyEffect(label: string, op: PixelOp): boolean {
-    if (this.floatingOutsideCanvas()) {
+    if (this.floatingOutside) {
       this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
       return false;
     }
@@ -804,7 +804,7 @@ export class PaintSession {
   setEffectPreview(op: PixelOp | null): void {
     if (op && this.doc.floating && !this.drag) {
       // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。確定する前に判定して、確定せずに知らせる
-      if (this.floatingOutsideCanvas()) {
+      if (this.floatingOutside) {
         this.preview = null;
         this.previewEffect = false;
         this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));

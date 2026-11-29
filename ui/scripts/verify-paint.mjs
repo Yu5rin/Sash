@@ -2407,6 +2407,21 @@ console.log('== 34. 縁取り・影：選択が絵の外のときの［適用］
   check('断られたとき、画面に見える表示が出る', (await page.locator('.paint-fx-refused:visible').count()) === 1 && /絵の外/.test((await page.locator('.paint-fx-refused').textContent()) ?? ''));
   check('断られたとき、読み上げに「付けました」は出ない', !/付けました/.test(live) && /絵の外/.test(live), live);
   await page.screenshot({ path: `${SHOTS}/96-fx-refused.png` });
+  // 状況が変われば、警告もそれに合わせて消える／出る（そのときの状態から決める）
+  const refusedShown = () => page.locator('.paint-fx-refused').evaluate((e) => !e.hidden);
+  check('警告は 1 つの区画に 1 つで、role="alert" ではない（読み上げが二重にならない）', (await page.locator('.paint-fx-refused').getAttribute('role')) === null);
+  await page.locator('[data-fx="cancel"]:visible').click();
+  check('［プレビューをやめる］のあとも、まだ絵の外なので警告は残る', await refusedShown());
+  await page.locator('#paint-tab-colors').click();
+  await page.locator('#paint-tab-image').click();
+  check('タブを行き来しても、状態（まだ絵の外）に合わせて警告が出る', await refusedShown());
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(250);
+  check('Ctrl+Z で選択が絵の中に戻ると、警告が消える', !(await refusedShown()));
+  await page.keyboard.press('Control+y');
+  await page.waitForTimeout(250);
+  check('Ctrl+Y でまた絵の外へ出ると、警告が出る', await refusedShown());
   await page.close();
 
   const p2 = await newPage();
