@@ -2247,6 +2247,133 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await en.context().close();
 }
 
+// ---------------------------------------------------------------------------------------------
+// 0.5.0 第 2 回：グラデーション・縁取り・影（SPEC §27）
+async function setSecondary(page, hex) {
+  await page.locator('#paint-tab-colors').click();
+  await page.locator('.paint-swatch[data-which="secondary"]').click();
+  const input = page.locator('.paint-side .cp-hex');
+  await input.fill(hex);
+  await input.press('Enter');
+  await page.locator('.paint-swatch[data-which="primary"]').click();
+  await page.locator('.paint-stage').focus();
+}
+const decodeUrl = (page, url) => page.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0); return { width: c.width, height: c.height, data: Array.from(x.getImageData(0, 0, c.width, c.height).data) }; }, url);
+/** ペイント画面の実寸プレビュー（見た目。縁取り・影のプレビューも含む）の画素。 */
+const paintPreview = async (page) => decodeUrl(page, await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop')].at(-1).querySelector('.paint-previews img').src));
+
+console.log('== 27. グラデーション：灰色のアイコンを焼き込み → 透明部分を守る → 前景色 → 背景色 → 形の外は透明のまま');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  // アイコン集の灰色のアイコンに見立てた、灰色の丸（外は透明）
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = c.height = 48;
+    const x = c.getContext('2d'); x.fillStyle = '#424242'; x.beginPath(); x.arc(24, 24, 20, 0, Math.PI * 2); x.fill();
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('.icon-sources input[type=file]:not([webkitdirectory])').setInputFiles({ name: 'gray.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await page.waitForTimeout(700);
+  await page.click('.icon-paint-edit');
+  await page.waitForSelector('.paint-canvas');
+  await page.waitForTimeout(600);
+  const N = Number((await page.locator('.paint-info').textContent()).match(/キャンバス (\d+)/)?.[1]);
+  await setPrimary(page, '#ff0000');
+  await setSecondary(page, '#0000ff');
+  await page.keyboard.press('/');
+  await page.keyboard.press('Shift+G');
+  check('Shift+G でグラデーションのツールになる', (await page.locator('.paint-stage').getAttribute('data-tool')) === 'gradient');
+  check('道具の行に、種類・色・段の選択欄が出る', (await page.locator('[data-gradient-kind]:visible').count()) === 1 && (await page.locator('[data-gradient-end]:visible').count()) === 1 && (await page.locator('[data-gradient-dither]:visible').count()) === 1);
+  // ドラッグの途中：プレビューが出て、線のつまみ（canvas の上）がある。離すまでは履歴に積まれない
+  const a = await cell(page, 0, Math.floor(N / 2), N);
+  const b = await cell(page, N - 1, Math.floor(N / 2), N);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  const mid = await paintPreview(page);
+  await page.screenshot({ path: `${SHOTS}/90-gradient-drag.png` });
+  check('ドラッグ中から、絵にグラデーションが見える（プレビュー）', (() => { const k = mid.width / N; const l = rgbaAt(mid, Math.round(0.25 * N) * k, Math.floor(N / 2) * k); return l[3] > 0; })());
+  await page.mouse.up();
+  await page.screenshot({ path: `${SHOTS}/91-gradient-done.png` });
+  await finishPaint(page);
+  await apply(page);
+  const out = await storedPixels(page);
+  const k = out.width / N;
+  const at = (fx, fy) => rgbaAt(out, Math.floor(fx * N) * k, Math.floor(fy * N) * k);
+  const left = at(0.25, 0.5);
+  const right = at(0.75, 0.5);
+  check('形の中：左は赤寄り、右は青寄り（前景色 → 背景色）', left[0] > left[2] && right[2] > right[0] && left[3] === 255 && right[3] === 255, `${left} ${right}`);
+  check('形の外は透明のまま（透明部分を守る）', at(0.02, 0.5)[3] === 0 && at(0.98, 0.5)[3] === 0 && at(0.5, 0.02)[3] === 0 && at(0.02, 0.02)[3] === 0, `${at(0.02, 0.5)} ${at(0.5, 0.02)}`);
+  await page.close();
+}
+
+console.log('== 28. 縁取り 1 と影 (1,1)：プレビュー → 適用 → 完了 → ブックの画像');
+{
+  const page = await newPage();
+  await selectImageButton(page);
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  const S = 16;
+  await setPrimary(page, '#ff0000');
+  await page.keyboard.press('p');
+  await click(page, S, 8, 8);
+  await page.locator('#paint-tab-image').click();
+  check('［画像］タブに「縁取り・影」の区画が出る', (await page.locator('.paint-fx:visible').count()) === 1);
+  const px0 = await paintPreview(page);
+  const k = px0.width / S;
+  const cellAt = (px, x, y) => rgbaAt(px, x * k, y * k);
+  check('プレビューの前：まわりは透明', cellAt(px0, 7, 8)[3] === 0);
+  await page.locator('[data-fx="outline-preview"]:visible').click();
+  await page.waitForTimeout(250);
+  const pv = await paintPreview(page);
+  check('縁取りのプレビュー：まわりが白になる（絵そのものは、まだ変わらない）', same(cellAt(pv, 7, 8), [255, 255, 255, 255]) && same(cellAt(pv, 8, 8), [255, 0, 0, 255]));
+  // Esc でプレビューを捨てる（ダイアログは閉じない）
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  check('Esc でプレビューを捨てる（ダイアログは開いたまま）', (await page.locator('.paint-canvas').count()) === 1 && cellAt(await paintPreview(page), 7, 8)[3] === 0);
+  await page.locator('[data-fx="outline-apply"]:visible').click();
+  await page.waitForTimeout(250);
+  check('［適用］で縁取りが付く（元に戻す履歴が 1 つ増える）', same(cellAt(await paintPreview(page), 7, 8), [255, 255, 255, 255]) && !(await page.locator('.paint-undo').isDisabled()));
+  await page.locator('[data-fx="shadow-preview"]:visible').click();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${SHOTS}/92-fx-preview.png` });
+  const sp = await paintPreview(page);
+  check('影のプレビュー：右下に黒（不透明度 40%）が出る', cellAt(sp, 10, 10)[3] > 90 && cellAt(sp, 10, 10)[3] < 115 && cellAt(sp, 10, 10)[0] === 0, `${cellAt(sp, 10, 10)}`);
+  // プレビューしたまま［完了］：確認が出て、［適用して完了］で影が付く
+  await topModal(page).locator('footer button.primary').click();
+  await page.waitForTimeout(400);
+  const title = await topModal(page).locator('h2').first().textContent();
+  check('プレビュー中の［完了］は、縁取り・影の確認を出す', /縁取り・影をプレビューしたまま/.test(title ?? ''), title ?? '');
+  await page.screenshot({ path: `${SHOTS}/93-fx-confirm.png` });
+  await topModal(page).locator('footer button:has-text("適用して完了")').click();
+  await page.waitForTimeout(500);
+  await apply(page);
+  const out = await storedPixels(page);
+  const ko = out.width / S;
+  const o = (x, y) => rgbaAt(out, x * ko, y * ko);
+  check('ブックの画像：中身は赤のまま', same(o(8, 8), [255, 0, 0, 255]), `${o(8, 8)}`);
+  check('ブックの画像：縁取り（白）が 1 画素ぶん外側に付く', same(o(7, 8), [255, 255, 255, 255]) && same(o(9, 9), [255, 255, 255, 255]) && o(6, 8)[3] === 0, `${o(7, 8)} ${o(6, 8)}`);
+  check('ブックの画像：影（黒・不透明度 40%）が右下にずれて付く', o(10, 10)[3] >= 100 && o(10, 10)[3] <= 104 && o(10, 10)[0] === 0 && o(11, 11)[3] === 0, `${o(10, 10)} ${o(11, 11)}`);
+  await page.close();
+}
+
+console.log('== 29. 英語の画面：グラデーション・縁取り・影');
+{
+  const page = await newPage({ en: true });
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  await page.keyboard.press('Shift+G');
+  const labels = await page.locator('[data-gradient-kind]:visible option, [data-gradient-end]:visible option, [data-gradient-dither]:visible option').allTextContents();
+  check('English：グラデーションの選択肢が英語', labels.join('|') === 'Linear|Radial|Primary → Secondary|Primary → Transparent|Smooth|Dither (for pixel art)', labels.join('|'));
+  await page.screenshot({ path: `${SHOTS}/94-en-gradient.png` });
+  await page.locator('#paint-tab-image').click();
+  const h3 = await page.locator('.paint-fx:visible h3').textContent();
+  check('English：「縁取り・影」の区画', h3 === 'Outline / Shadow', h3 ?? '');
+  await page.screenshot({ path: `${SHOTS}/95-en-fx.png` });
+  await page.close();
+}
+
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);
 process.exit(failures === 0 ? 0 : 1);
