@@ -2233,7 +2233,7 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await topModal(gone).locator('.library-grid .library-item').first().hover();
   await topModal(gone).locator('.library-item .recover').click();
   await gone.waitForTimeout(500);
-  check('回復待ちのアイコンが消えていたときの［回復］は、「見つかりません」と知らせ、選択肢を出さない', (await gone.locator('.toast, [role=status]').allTextContents()).join('').includes('見つかりません') && (await topModal(gone).locator('footer button:has-text("保存前の版に戻す")').count()) === 0);
+  check('回復待ちのアイコンが消えていたときの［回復］は、「見つかりません」と知らせ、選択肢を出さず、一覧から外す', (await gone.locator('.toast, [role=status]').allTextContents()).join('').includes('見つかりません') && (await topModal(gone).locator('footer button:has-text("保存前の版に戻す")').count()) === 0 && (await topModal(gone).locator('.library-grid .library-item').count()) === 0);
   await gone.context().close();
 
   // English

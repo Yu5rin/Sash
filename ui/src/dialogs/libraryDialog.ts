@@ -86,6 +86,10 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
     // 開く前に状態が変わっていることがある。先に分けて知らせる（回復の選択肢は、回復待ちのままのときだけ）
     if (!state) {
       toast?.(tr('アイコン「{name}」が見つかりません', { name: icon.name }), 'error');
+      // 一覧に出ていたアイコンはもう無い：一覧から外して描き直す
+      const at = data.icons.findIndex((x) => x.id === icon.id);
+      if (at >= 0) data.icons.splice(at, 1);
+      render();
       return false;
     }
     if (state.busy) {
@@ -117,7 +121,14 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       return false;
     }
     if (!res.ok) {
-      toast?.(tr('まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。'), 'error');
+      if (res.reason === 'quarantineFailed') {
+        toast?.(tr('外す版を .previous\\.quarantine に残せませんでした。何も書き換えていません。次のフォルダの空きと権限を確かめてください：{folder}', { folder: state.folder ?? data.root }), 'error');
+      } else if (res.reason === 'noExit') {
+        // 出口が使えない状態に変わっていた：「別の方法」は無いので、手で確かめる案内にする
+        toast?.(tr('自動では回復できません。フォルダを手で確認してください：{folder}', { folder: state.folder ?? data.root }), 'error');
+      } else {
+        toast?.(tr('まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。'), 'error');
+      }
       return false;
     }
     if (res.reason === 'alreadyResolved') toast?.(how === 'retry' ? tr('「{name}」は回復されました。', { name: icon.name }) : tr('「{name}」は、先に自動で回復されていました。選んだ操作は行っていません。', { name: icon.name }), 'info');
@@ -216,7 +227,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   };
 
   const remove = async (icon: LibraryIconDto) => {
-    const r = await ask(tr('アイコンを削除'), tr('ライブラリから「{name}」を削除します。共有フォルダの場合は、ほかの人のライブラリからも消えます。', { name: icon.name }) + (icon.previousPreparing ? '\n\n' + tr('このアイコンは、前回の保存が途中で止まっています。削除すると、本体・前の版・止まった保存の控え（退避）は消えます。保存前の版が確かめられるときは、消す前に .previous\\.quarantine へ残します（.quarantine にある控えは消えません）。') : ''), [
+    const r = await ask(tr('アイコンを削除'), tr('ライブラリから「{name}」を削除します。共有フォルダの場合は、ほかの人のライブラリからも消えます。', { name: icon.name }) + (icon.previousPreparing ? '\n\n' + tr('このアイコンは、前回の保存が途中で止まっています。削除すると、本体・前の版・止まった保存の控え（退避）は消えます。保存前の版が確かめられるときは、消す前に .previous\\.quarantine へ残します（.quarantine にある控えは消えません）。\n退避先に残せないときは、削除は失敗します（何も消えません）。.previous\\.quarantine のあるフォルダの空きと権限を確かめてください。') : ''), [
       { value: 'ok', label: tr('削除する'), primary: true },
       { value: 'cancel', label: tr('キャンセル') },
     ]);

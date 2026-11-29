@@ -64,6 +64,9 @@ public static class ReplaceReason
 
     /// <summary>出口を使えない（journal が読めない・将来の版、退避が壊れている・ない、退避が journal の A と違う）。手で確かめてもらう。</summary>
     public const string NoExit = "noExit";
+
+    /// <summary>外す版を、退避先（.quarantine）に残せなかった（空き・権限）。何も書き換えていない。</summary>
+    public const string QuarantineFailed = "quarantineFailed";
 }
 
 /// <summary>開いたときのアイコンの中身（1 回の読み取りから作ったもの）と、その revision・前の版の有無。</summary>
@@ -87,16 +90,7 @@ public sealed partial class IconLibrary(string root)
     {
         RecoverAll();
         var icons = Enumerate().ToList();
-        // json が壊れた回復待ちのアイコンも、一覧から消さない（消えると、利用者が回復も削除もできない）。名前は id の仮の項目にする
-        var seen = icons.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var id in PreparingIds())
-        {
-            if (!seen.Contains(id) && File.Exists(MetaPath(id)) && File.Exists(PngPath(id)))
-            {
-                icons.Add(new LibraryIcon { Id = id, Name = id });
-            }
-        }
-
+        icons.AddRange(Placeholders(icons));
         return icons.OrderByDescending(i => i.CreatedAt).ToList();
     }
 
@@ -126,7 +120,21 @@ public sealed partial class IconLibrary(string root)
     }
 
     /// <summary>登録されているアイコンの数（List と同じ数え方。PNG の中身は読まない）。UI が「空か」だけを知りたいときに使う。</summary>
-    public int Count() => Enumerate().Count();
+    public int Count()
+    {
+        var icons = Enumerate().ToList();
+        return icons.Count + Placeholders(icons).Count;
+    }
+
+    /// <summary>
+    /// json が壊れた回復待ちのアイコンも、一覧から消さない（消えると、利用者が回復も削除もできない）。名前は id の仮の項目にする。
+    /// 件数（Count）にも数える（これだけのとき、「ライブラリから選ぶ」が無効にならない）。
+    /// </summary>
+    private List<LibraryIcon> Placeholders(IReadOnlyList<LibraryIcon> listed)
+    {
+        var seen = listed.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        return PreparingIds().Where(id => !seen.Contains(id) && File.Exists(MetaPath(id)) && File.Exists(PngPath(id))).Select(id => new LibraryIcon { Id = id, Name = id }).ToList();
+    }
 
     private IEnumerable<LibraryIcon> Enumerate()
     {
@@ -202,6 +210,8 @@ public sealed partial class IconLibrary(string root)
 
         // 同じ名前で作り直したアイコンに、消えたアイコンの前の版がくっつかないよう、その id の前の版と錠を消す
         // （旧版の Delete は本体の 3 ファイルしか消さないので、残っていることがある。残っていても、作った日が違うので、前の版としては使わない）
+        // （止まった保存の退避が有効なら、消す前に .quarantine へ残す：規則 N）
+        KeepBeforeDropOrExplain(id, null);
         DeletePreviousFiles(id);
 
         // 画像を先に書き、最後に目録（json）を書く。途中で失敗しても一覧には出ない
@@ -240,7 +250,7 @@ public sealed partial class IconLibrary(string root)
         using (TakeLockIfPresent(id))
         {
             // 規則 N：止まった保存の途中（journal と有効な退避がある）で消すとき、A（と、他に複製のない本体）は、消す前に .quarantine へ残す
-            KeepBeforeDrop(id, Read(LivePaths(id)));
+            KeepBeforeDropOrExplain(id, Read(LivePaths(id)));
             foreach (var p in new[] { MetaPath(id), PngPath(id), SourcePath(id) })
             {
                 if (File.Exists(p))
@@ -265,10 +275,12 @@ public sealed partial class IconLibrary(string root)
     }
 
     /// <summary>
-    /// 止まった保存（journal）が残っていて、退避が有効なとき、前の版・退避を消す前に、退避の A と本体（他に同じ revision の複製がなければ）を
-    /// .quarantine へ残す（規則 N）。journal が読めなくても、有効な退避があれば残す。残せなければ IOException（消さずに失敗する）。
+    /// 止まった保存（journal）が残っていて、退避が有効なとき、前の版・退避を消す前に、退避の A を .quarantine へ残す（規則 N）。
+    /// A は、退避の 3 ファイルを <b>名前の変更（File.Move）で移す</b>（同じボリュームなので空きを使わない。空きがなくても残せる）。
+    /// live が渡されたときは、本体（他に同じ revision の複製がなければ）も残す（こちらは複製。本体はこのあと消えるが、移すと途中で落ちたとき本体が欠ける）。
+    /// journal が読めなくても、有効な退避があれば残す。残せなければ <see cref="QuarantineException"/>（消さずに失敗する）。
     /// </summary>
-    private void KeepBeforeDrop(string id, Snapshot live)
+    private void KeepBeforeDrop(string id, Snapshot? live)
     {
         if (!File.Exists(NextPath(id, ".journal")) || ValidNext(id) is not { } next)
         {
@@ -276,8 +288,8 @@ public sealed partial class IconLibrary(string root)
         }
 
         var revA = RevisionOf(next.Snap);
-        Quarantine(id, next.Snap);
-        if (live.Json is not null && live.Png is not null && RevisionOf(live) != revA)
+        MoveToQuarantine(id, next.Snap);
+        if (live is { Json: not null, Png: not null } && RevisionOf(live) != revA)
         {
             var created = ReadJournal(id).Dto?.Created;
             var prev = created is null ? null : ValidPrevious(id, created);
@@ -285,6 +297,20 @@ public sealed partial class IconLibrary(string root)
             {
                 Quarantine(id, live);
             }
+        }
+    }
+
+    /// <summary>削除・作成の入口から呼ぶ：残せなければ、何も消さずに、利用者に分かる言葉（フォルダ・確かめること・もう一度できること）で断る。</summary>
+    private void KeepBeforeDropOrExplain(string id, Snapshot? live)
+    {
+        try
+        {
+            KeepBeforeDrop(id, live);
+        }
+        catch (QuarantineException ex)
+        {
+            throw new UserFacingException(
+                L($"何も消していません。{ex.Message} 空きを作るか権限を直してから、もう一度やり直してください。", $"Nothing was deleted. {ex.Message} Free some space or fix the permissions, and try again."), ex);
         }
     }
 
@@ -495,6 +521,47 @@ public sealed partial class IconLibrary(string root)
     /// </summary>
     private void Quarantine(string id, Snapshot snap)
     {
+        try
+        {
+            QuarantineCore(id, snap, move: false);
+        }
+        catch (Exception ex) when (ex is IOException and not QuarantineException or UnauthorizedAccessException)
+        {
+            throw QuarantineFailed(ex);
+        }
+    }
+
+    /// <summary>退避（.next）の 3 ファイルを、名前の変更で .quarantine へ移す。途中で失敗したら、移した分を戻してから失敗にする。</summary>
+    private void MoveToQuarantine(string id, Snapshot snap)
+    {
+        var moved = new List<(string From, string To)>();
+        try
+        {
+            QuarantineCore(id, snap, move: true, moved);
+        }
+        catch (Exception ex) when (ex is IOException and not QuarantineException or UnauthorizedAccessException)
+        {
+            foreach (var (from, to) in Enumerable.Reverse(moved))
+            {
+                try
+                {
+                    File.Move(to, from, overwrite: true);
+                }
+                catch (Exception back) when (back is IOException or UnauthorizedAccessException)
+                {
+                    // 戻せなければ、移した先（.quarantine）に残る
+                }
+            }
+
+            throw QuarantineFailed(ex);
+        }
+    }
+
+    private QuarantineException QuarantineFailed(Exception inner) => new(
+        L($"退避先に残せませんでした。次のフォルダの空きと権限を確かめてください：{QuarantineDir}", $"Could not keep a copy in the quarantine folder. Check the free space and permissions of: {QuarantineDir}"), inner);
+
+    private void QuarantineCore(string id, Snapshot snap, bool move, List<(string From, string To)>? moved = null)
+    {
         var rev = RevisionOf(snap);
         var tag = rev[..16];
         Step("q.dir");
@@ -514,20 +581,49 @@ public sealed partial class IconLibrary(string root)
 
                 throw new IOException(L("退避先に、先頭が同じ別の版があります。", "A different version with the same prefix already exists in the quarantine."));
             }
-        }
 
-        // 合わない古い印は、書き直す前に消す（書き直しの途中で落ちたとき、印だけが残って「ある」と数えられないように）
-        if (File.Exists(ok))
-        {
+            // 合わない古い印は、書き直す前に消す（書き直しの途中で落ちたとき、印だけが残って「ある」と数えられないように）
             Step("q.ok.delete");
             File.Delete(ok);
         }
 
-        Put("q.png", QuarantinePath(id, tag, ".png"), snap.Png, durable: true);
-        Put("q.source", QuarantinePath(id, tag, ".source"), snap.Source, durable: true);
-        Put("q.json", QuarantinePath(id, tag, ".json"), snap.Json, durable: true);
+        if (move)
+        {
+            foreach (var ext in new[] { ".png", ".source", ".json" })
+            {
+                var from = NextPath(id, ext);
+                var to = QuarantinePath(id, tag, ext);
+                Step("q" + ext);
+                if (File.Exists(from))
+                {
+                    File.Move(from, to, overwrite: true);
+                    moved!.Add((from, to));
+                    TryFlush(to);
+                }
+                else if (File.Exists(to))
+                {
+                    File.Delete(to);
+                }
+            }
+
+            var check = new Snapshot(ReadOrNull(QuarantinePath(id, tag, ".json")), ReadOrNull(QuarantinePath(id, tag, ".png")), ReadOrNull(QuarantinePath(id, tag, ".source")));
+            if (RevisionOf(check) != rev)
+            {
+                throw new IOException(L("移した退避の中身が合いません。", "The moved copy does not match."));
+            }
+        }
+        else
+        {
+            Put("q.png", QuarantinePath(id, tag, ".png"), snap.Png, durable: true);
+            Put("q.source", QuarantinePath(id, tag, ".source"), snap.Source, durable: true);
+            Put("q.json", QuarantinePath(id, tag, ".json"), snap.Json, durable: true);
+        }
+
         Put("q.ok", ok, System.Text.Encoding.ASCII.GetBytes(rev), durable: true);
     }
+
+    /// <summary>退避先（.quarantine）に残せなかった。メッセージは日本語・英語で、フォルダと確かめることを示す（.NET の生のメッセージは出さない）。</summary>
+    public sealed class QuarantineException(string message, Exception inner) : IOException(message, inner);
 
     /// <summary>
     /// 有効の印（.gen）を書く。規則 V は、呼び出し側の作りで守る（.gen を書く 2 か所は、どちらも journal の A・B と同じ revision の組しか渡さない）。
@@ -757,7 +853,7 @@ public sealed partial class IconLibrary(string root)
     }
 
     /// <summary>退避と journal を消す（best effort。journal は最後）。</summary>
-    private void DropStaging(string id, bool journalFirst = false)
+    private bool DropStaging(string id, bool journalFirst = false)
     {
         // 退避を消す前に、本体と前の版が、電源が落ちても残るよう書き出す（失敗しても、警告扱いで続ける：退避が消えるのは、書き出せたとき以外もありうる点は SPEC に書いた）
         foreach (var path in new[] { MetaPath(id), PngPath(id), SourcePath(id), PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id) })
@@ -784,9 +880,17 @@ public sealed partial class IconLibrary(string root)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (journalFirst && path == NextPath(id, ".journal"))
+                {
+                    // journal を消せなかったら、退避には触らない（journal が残るのに退避だけ消えると、回復待ちで出口がなくなる）。失敗として返す
+                    return false;
+                }
+
                 // 消せなくても、journal が残れば、次の入口の回復が片づける
             }
         }
+
+        return true;
     }
 
     /// <summary>ファイルをディスクへ書き出す（Flush(true)）。できない環境・共有違反は無視する（書き出しは、念のためのもの）。</summary>
@@ -953,8 +1057,7 @@ public sealed partial class IconLibrary(string root)
             {
                 if (next is not null && Same(live, next.Value.Snap))
                 {
-                    DropStaging(id, journalFirst: true);
-                    return Recovery.Recovered;
+                    return DropStaging(id, journalFirst: true) ? Recovery.Recovered : Recovery.Pending;
                 }
 
                 return Recovery.Pending;
@@ -968,6 +1071,8 @@ public sealed partial class IconLibrary(string root)
             var lc = CoreHash(live.Json);
             if (CreatedOf(live) is { } created && created != j.Created)
             {
+                // 別のアイコン（作り直されたもの）の本体は触らない。止まった保存の A だけ、消す前に残す（規則 N）
+                KeepBeforeDrop(id, null);
                 DropStaging(id);
                 return Recovery.Recovered;
             }
@@ -1221,6 +1326,10 @@ public sealed partial class IconLibrary(string root)
             PutSet("rb", LivePaths(id), a);
             DropStaging(id);
             return new ReplaceResult(true, Revision(id), null);
+        }
+        catch (QuarantineException)
+        {
+            return Fail(ReplaceReason.QuarantineFailed, pending: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

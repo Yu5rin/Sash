@@ -726,6 +726,105 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Q2_読めないjournalの片づけで_journalを消せなければ_退避に触らず回復待ちのまま()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.png");
+        File.WriteAllText(JournalPath(sc), "repl");
+        var lib = new IconLibrary(sc.Root) { Fault = s => { if (s == "journal.delete") { throw new IOException("消せない"); } } };
+
+        var d = lib.ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(Journal(sc.Root, sc.Id));
+        Assert.True(Next(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(File.Exists(Path.Combine(sc.Root, ".previous", ".next", sc.Id + ".gen")));
+    }
+
+    [Theory]
+    [InlineData("q.png")]
+    [InlineData("q.source")]
+    [InlineData("q.json")]
+    public void Q1_削除で退避先に移せないときは_何も消さず_移した分を戻し_利用者に分かる言葉で断る(string step)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), ZJson(sc.A));
+        var mixed = Live(sc.Root, sc.Id);
+        var lib = new IconLibrary(sc.Root) { Fault = s => { if (s == step) { throw new IOException("空きがない（.NET の生のメッセージ）"); } } };
+
+        var ex = Assert.Throws<UserFacingException>(() => lib.Delete(sc.Id));
+
+        Assert.Contains(".quarantine", ex.Message);
+        Assert.DoesNotContain("生のメッセージ", ex.Message);
+        Assert.True(Live(sc.Root, sc.Id).Same(mixed));
+        Assert.True(Next(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Journal(sc.Root, sc.Id));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        var again = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+        Assert.True(again.Pending && again.CanRestoreSaved);
+    }
+
+    [Fact]
+    public void Q1_出口で外す本体を退避先に残せないときは_QuarantineFailedで断り_何も書き換えない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), ZJson(sc.A));
+        var mixed = Live(sc.Root, sc.Id);
+        var lib = new IconLibrary(sc.Root) { Fault = s => { if (s == "q.png") { throw new IOException("空きがない"); } } };
+
+        var r = lib.Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved);
+
+        Assert.False(r.Ok);
+        Assert.Equal(ReplaceReason.QuarantineFailed, r.Reason);
+        Assert.True(r.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(mixed));
+        Assert.True(Next(sc.Root, sc.Id).Same(sc.A));
+    }
+
+    [Fact]
+    public void Q6_判定2で別のアイコンとして作り直されていても_止まった保存のAは消す前に残す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        OldRecreate(sc.Root, sc.Id, [7, 7, 7]);
+        var recreated = Live(sc.Root, sc.Id);
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+
+        Assert.False(d.Pending);
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(InQuarantine(sc, sc.A));
+        Assert.True(Live(sc.Root, sc.Id).Same(recreated));
+        Assert.False(InQuarantine(sc, recreated));
+    }
+
+    [Fact]
+    public void Q7_同じ名前でAddするときも_止まった保存の退避のAは消す前に残す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        OldDelete(sc.Root, sc.Id);
+
+        var added = new IconLibrary(sc.Root).Add("請求書", [], [9], null, null, null, null);
+
+        Assert.Equal(sc.Id, added.Id);
+        Assert.True(InQuarantine(sc, sc.A));
+        Assert.False(Journal(sc.Root, sc.Id));
+    }
+
+    [Fact]
+    public void 壊れたjsonの回復待ちだけでも_件数に数える()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), "{ これは壊れた json");
+
+        Assert.Equal(1, new IconLibrary(sc.Root).Count());
+    }
+
+    [Fact]
     public void 本体のjsonが消えたときの回復も_退避のAを別の場所へ残してから片づける()
     {
         using var sc = Scenario.Create();
