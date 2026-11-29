@@ -68,11 +68,91 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       ...allTags().map((t) => h('button', { type: 'button', class: t === tag ? 'active' : '', onclick: () => { tag = tag === t ? '' : t; render(); } }, t)),
     );
 
+  /**
+   * 前回の保存が途中で止まったままのアイコンの、回復の方法を選ばせる（一覧を開いたときに自動で回復できなかったもの）。
+   * 選んだあとの結果（何が残り、何が失われるか）を、選択肢の説明に書く。回復できたら true。
+   */
+  const recover = async (icon: LibraryIconDto): Promise<boolean> => {
+    const state = await invoke('library.get', { id: icon.id });
+    const sync = (now: NonNullable<typeof state>) => {
+      icon.previousPreparing = false;
+      icon.hasPrevious = now.hasPrevious;
+      icon.png = now.png;
+      icon.name = now.name;
+      icon.tags = now.tags;
+      icon.hasSource = now.source !== null;
+      render();
+    };
+    // 開く前に状態が変わっていることがある。先に分けて知らせる（回復の選択肢は、回復待ちのままのときだけ）
+    if (!state) {
+      toast?.(tr('アイコン「{name}」が見つかりません', { name: icon.name }), 'error');
+      // 一覧に出ていたアイコンはもう無い：一覧から外して描き直す
+      const at = data.icons.findIndex((x) => x.id === icon.id);
+      if (at >= 0) data.icons.splice(at, 1);
+      render();
+      return false;
+    }
+    if (state.busy) {
+      toast?.(tr('「{name}」は、ほかで保存中です。少し待ってから、もう一度試してください。', { name: icon.name }), 'info');
+      return false;
+    }
+    if (!state.pending) {
+      toast?.(tr('「{name}」は回復されました。', { name: icon.name }), 'info');
+      sync(state);
+      return true;
+    }
+    const canRestore = state.canRestoreSaved === true;
+    const how = canRestore
+      ? await ask<'retry' | 'restoreSaved' | 'cancel'>(tr('前回の保存が途中で止まっています'),
+        tr('「{name}」の前回の保存が途中で止まったままで、自動では回復できません。どれを選んでも、保存前の版は消えません。\n\n・回復を試みる：何も変えず、もう一度試します（ほかで保存中のときなど）。回復できないままのことがあります。\n・保存前の版に戻す：保存前の版を本体に戻します。今の中身は、前の版にはならず、別の場所に残ります（アイコンのフォルダの .previous\\.quarantine）。前の版は変わりません。\n\nどれでも抜けられないときの最後の手段は、アイコンの削除です（削除すると、本体・前の版・止まった保存の控えは消えますが、保存前の版と今の中身は、消す前に .previous\\.quarantine へ残ります）。', { name: icon.name }), [
+          { value: 'retry', label: tr('回復を試みる'), primary: true },
+          { value: 'restoreSaved', label: tr('保存前の版に戻す') },
+          { value: 'cancel', label: tr('キャンセル') },
+        ])
+      : await ask<'retry' | 'cancel'>(tr('前回の保存が途中で止まっています'),
+        tr('「{name}」の前回の保存が途中で止まっていて、自動では回復できません。次のフォルダを手で確認してください。\n\n{folder}\n\n・{id}.json・{id}.png・{id}.source：今のアイコン（本体）。\n・.previous\\{id}.*：前の版。\n・.previous\\.next\\：止まった保存の控え（退避と記録）。壊れていることがあります。\n・.previous\\.quarantine\\：残した版の控え。消さずに残してください。\n\n分からないときは、これらを別の場所へ写してから、アイコンを削除してください。削除は、本体・前の版・止まった保存の控えを消します（.quarantine は消えません）。', { name: icon.name, folder: state.folder ?? data.root, id: icon.id }), [
+          { value: 'retry', label: tr('回復を試みる'), primary: true },
+          { value: 'cancel', label: tr('閉じる') },
+        ]);
+    if (how !== 'retry' && how !== 'restoreSaved') return false;
+    const res = await invoke('library.resolve', { id: icon.id, choice: how });
+    if (res.reason === 'busy') {
+      toast?.(tr('「{name}」は、ほかで保存中です。少し待ってから、もう一度試してください。', { name: icon.name }), 'info');
+      return false;
+    }
+    if (!res.ok) {
+      if (res.reason === 'quarantineFailed') {
+        toast?.(tr('外す版を .previous\\.quarantine に残せませんでした。何も書き換えていません。次のフォルダの空きと権限を確かめてください：{folder}', { folder: state.folder ?? data.root }), 'error');
+      } else if (res.reason === 'noExit') {
+        // 出口が使えない状態に変わっていた：「別の方法」は無いので、手で確かめる案内にする
+        toast?.(tr('自動では回復できません。フォルダを手で確認してください：{folder}', { folder: state.folder ?? data.root }), 'error');
+      } else {
+        toast?.(tr('まだ回復できませんでした。別の方法を選ぶか、アイコンを削除してください。'), 'error');
+      }
+      return false;
+    }
+    if (res.reason === 'alreadyResolved') toast?.(how === 'retry' ? tr('「{name}」は回復されました。', { name: icon.name }) : tr('「{name}」は、先に自動で回復されていました。選んだ操作は行っていません。', { name: icon.name }), 'info');
+    const now = await invoke('library.get', { id: icon.id });
+    if (now) sync(now);
+    else render();
+    return true;
+  };
+
   const pick = (icon: LibraryIconDto) =>
     guard(async () => {
       if (!onPick) return;
-      const detail = await invoke('library.get', { id: icon.id });
+      let detail = await invoke('library.get', { id: icon.id });
       if (!detail) return;
+      if (detail.busy) {
+        // ほかの人（または別の窓）が保存している最中。回復できないのではないので、少し待ってもらう
+        toast?.(tr('「{name}」は、ほかで保存中です。少し待ってから、もう一度開いてください。', { name: detail.name }), 'info');
+        return;
+      }
+      if (detail.pending) {
+        if (!(await recover(icon))) return;
+        detail = await invoke('library.get', { id: icon.id });
+        if (!detail || detail.pending) return;
+      }
       picked = true;
       modal.close();
       onPick(detail);
@@ -100,8 +180,54 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
     });
   };
 
+  /** 上書きする前の版に戻す（今の版と入れ替わるので、もう一度押すと戻す前に戻る）。 */
+  const restore = async (icon: LibraryIconDto) => {
+    const r = await ask(tr('前の版に戻す'), tr('「{name}」を、上書きする前の版に戻します。今の版は「前の版」として残るので、もう一度押すと元に戻せます。共有フォルダの場合は、ほかの人のライブラリでも変わります。', { name: icon.name }), [
+      { value: 'ok', label: tr('前の版に戻す'), primary: true },
+      { value: 'cancel', label: tr('キャンセル') },
+    ]);
+    if (r !== 'ok') return;
+    await guard(async () => {
+      const now = await invoke('library.get', { id: icon.id });
+      if (!now) {
+        toast?.(tr('アイコン「{name}」が見つかりません', { name: icon.name }), 'error');
+        return;
+      }
+      // 一覧を開いたあとに、ほかの人が変えていたら、知らせて確かめる（一覧の画像・名前・タグと、今のものを比べる。revision は、今のものを使う）
+      if (now.png !== icon.png || now.name !== icon.name || now.tags.join('\n') !== icon.tags.join('\n')) {
+        const again = await ask(tr('一覧を開いたあとに変更されています'), tr('「{name}」は、この一覧を開いたあとに、ほかで変更されました。それでも前の版に戻すと、今の版が前の版になります。', { name: icon.name }), [
+          { value: 'ok', label: tr('前の版に戻す'), primary: true },
+          { value: 'cancel', label: tr('キャンセル') },
+        ]);
+        if (again !== 'ok') return;
+      }
+      const res = await invoke('library.restorePrevious', { id: icon.id, revision: now.revision });
+      if (!res.ok) {
+        toast?.(res.reason === 'conflict' ? tr('ほかで先に変更されたため、戻せませんでした。一覧を開き直してください') : res.reason === 'notFound' ? tr('前の版は使えません（壊れている、または別のアイコンのものです）') : tr('前の版に戻せませんでした（書き込めない、または前の版がありません）'), 'error');
+        if (res.reason === 'notFound') {
+          // 一覧に出ていた［前の版に戻す］は、使えない前の版だった：取り直して、出さないようにする
+          const fresh = await invoke('library.get', { id: icon.id });
+          if (fresh) icon.hasPrevious = fresh.hasPrevious;
+          render();
+        }
+        return;
+      }
+      // 戻した版の見た目・名前・タグを、一覧に反映する
+      const back = await invoke('library.get', { id: icon.id });
+      if (back) {
+        icon.png = back.png;
+        icon.name = back.name;
+        icon.tags = back.tags;
+        icon.hasSource = back.source !== null;
+        icon.hasPrevious = back.hasPrevious;
+      }
+      render();
+      toast?.(tr('「{name}」を前の版に戻しました', { name: icon.name }), 'success');
+    });
+  };
+
   const remove = async (icon: LibraryIconDto) => {
-    const r = await ask(tr('アイコンを削除'), tr('ライブラリから「{name}」を削除します。共有フォルダの場合は、ほかの人のライブラリからも消えます。', { name: icon.name }), [
+    const r = await ask(tr('アイコンを削除'), tr('ライブラリから「{name}」を削除します。共有フォルダの場合は、ほかの人のライブラリからも消えます。', { name: icon.name }) + (icon.previousPreparing ? '\n\n' + tr('このアイコンは、前回の保存が途中で止まっています。削除すると、本体・前の版・止まった保存の控え（退避）は消えます。保存前の版が確かめられるときは、消す前に .previous\\.quarantine へ残します（.quarantine にある控えは消えません）。\n退避先に残せないときは、削除は失敗します（何も消えません）。.previous\\.quarantine のあるフォルダの空きと権限を確かめてください。') : ''), [
       { value: 'ok', label: tr('削除する'), primary: true },
       { value: 'cancel', label: tr('キャンセル') },
     ]);
@@ -141,6 +267,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
             { class: 'library-actions' },
             h('button', { type: 'button', class: `icon-button fav${icon.favorite ? ' on' : ''}`, title: tr('お気に入り'), onclick: (e: MouseEvent) => { e.stopPropagation(); void guard(async () => { icon.favorite = await invoke('library.toggleFavorite', { id: icon.id }); render(); }); } }, svg(uiIcons.star)),
             h('button', { type: 'button', class: 'icon-button', title: tr('名前とタグ'), onclick: (e: MouseEvent) => { e.stopPropagation(); void edit(icon); } }, svg(uiIcons.format)),
+            icon.previousPreparing ? h('button', { type: 'button', class: 'icon-button recover', title: tr('前回の保存が途中で止まっています。前の版は準備中です。回復の方法を選びます'), 'aria-label': tr('前回の保存が途中で止まっています。前の版は準備中です。回復の方法を選びます'), onclick: (e: MouseEvent) => { e.stopPropagation(); void guard(async () => { await recover(icon); }); } }, svg(uiIcons.undo)) : icon.hasPrevious ? h('button', { type: 'button', class: 'icon-button restore', title: tr('前の版に戻す'), 'aria-label': tr('前の版に戻す'), onclick: (e: MouseEvent) => { e.stopPropagation(); void restore(icon); } }, svg(uiIcons.undo)) : null,
             h('button', { type: 'button', class: 'icon-button', title: tr('削除'), onclick: (e: MouseEvent) => { e.stopPropagation(); void remove(icon); } }, svg(uiIcons.trash)),
           ),
         ),

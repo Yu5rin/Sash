@@ -4,9 +4,10 @@
 
 import { app } from '../app';
 import { invoke } from '../bridge';
+import { canOverwrite, defaultSaveMode, failureKind, isUnchanged, normalizeTags, parseTags, type Baseline, type SaveMode } from './libraryOverwrite';
 import { openCatalog } from '../dialogs/catalogDialog';
 import { detailToBlobs, openLibrary } from '../dialogs/libraryDialog';
-import type { LibraryIconDetail } from '../bridge';
+import type { LibraryIconDetail, LibraryProbeDto, LibraryReplaceResult } from '../bridge';
 import { ask, openModal } from '../dialogs/modal';
 import { notify } from '../clipboard';
 import { adjustLibraryCount, bindLibraryChoice } from '../libraryCount';
@@ -19,7 +20,7 @@ import type { FluentPick } from '../fluent/fluentDialog';
 import { approxIconCount, ICON_SET_NAMES } from '../fluent/fluent';
 import type { ColorPalette } from '../fluent/colorPalette';
 import type { CanvasSize } from './paint/doc';
-import { reportRefusal, type ImageEntry } from '../store';
+import { reportRefusal, type ImageEntry, type LibraryLink } from '../store';
 import {
   adjustBrightness, cornerColor, fitRect, keyOutColor, monochrome, opaqueBounds, parseHex, parseIco, pickIcoEntry,
   replaceColor, shapeMask, sharpen, squareCrop, toHex, type IcoEntry, type Rgb,
@@ -196,6 +197,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   const sourceView = h('canvas', { class: 'icon-source', title: tr('ドラッグで正方形に切り抜き、クリックで透過する色を選びます') });
   const sourceHint = h('div', { class: 'muted small' });
   const paintButton = h('button', { type: 'button', class: 'icon-paint-edit', hidden: true, title: tr('今の見た目を下絵にして、鉛筆や塗りつぶしで直します'), onclick: () => void editInPaint().catch(reportError) }, tr('描いて編集…'));
+  const ribbonButton = h('button', { type: 'button', class: 'icon-ribbon-look', hidden: true, title: tr('リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます'), onclick: () => void openRibbonLook() }, tr('リボンで確かめる…'));
   const icoList = h('div', { class: 'segmented wrap ico-sizes' });
   const exeList = h('div', { class: 'exe-icons' });
   const previews = h('div', { class: 'icon-previews' });
@@ -205,6 +207,60 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   const output = document.createElement('canvas');
   const saveToLibrary = h('input', { type: 'checkbox' });
   const libraryTags = h('input', { type: 'text', placeholder: tr('カンマ区切り（例：社内, 集計）'), spellcheck: false });
+
+  // ---- ライブラリの上書き保存（SPEC §26.1） ----
+  /** このアイコンの元になった（または保存した）ライブラリのアイコン。ライブラリから開いたときだけある。 */
+  const link: LibraryLink | null = existing?.edit?.library ?? null;
+  /** 保存先の状態。取れるまでは null（そのあいだ、既定は何も消さない「別のアイコン」）。 */
+  let probe: LibraryProbeDto | null = null;
+  let saveMode: SaveMode = 'new';
+  /** 利用者が自分で選んだら、保存先の状態が分かっても既定に戻さない。 */
+  let modeTouched = false;
+  /** 開いたときの元画像・設定・タグ（何も変えずに［設定する］を押したとき、上書きしないための指紋）。 */
+  let baseline: Baseline | null = null;
+  const modeOverwrite = h('input', { type: 'radio', name: 'library-mode', value: 'overwrite', dataset: { libMode: 'overwrite' }, onchange: () => pickMode('overwrite') }) as HTMLInputElement;
+  const modeNew = h('input', { type: 'radio', name: 'library-mode', value: 'new', dataset: { libMode: 'new' }, onchange: () => pickMode('new') }) as HTMLInputElement;
+  const modeNote = h('p', { class: 'muted small', dataset: { libNote: '' } });
+  const modeBox = h('div', { class: 'library-mode', hidden: !link, role: 'radiogroup', 'aria-label': tr('ライブラリへの保存のしかた') },
+    h('label', { class: 'check' }, modeOverwrite, link ? tr('上書き保存「{name}」', { name: link.name }) : ''),
+    h('label', { class: 'check' }, modeNew, tr('別のアイコンとして保存')),
+    modeNote);
+  if (link) libraryTags.value = link.tags.join(', ');
+
+  function pickMode(m: SaveMode): void {
+    saveMode = m;
+    modeTouched = true;
+    syncMode();
+  }
+
+  /** 保存のしかたの選択欄を、保存先の状態に合わせる。 */
+  function syncMode(): void {
+    if (!link) return;
+    const can = canOverwrite(probe);
+    if (!can) saveMode = 'new';
+    else if (!modeTouched) saveMode = defaultSaveMode(probe);
+    modeOverwrite.checked = saveMode === 'overwrite';
+    modeNew.checked = saveMode === 'new';
+    modeOverwrite.disabled = !can;
+    modeBox.classList.toggle('off', !saveToLibrary.checked);
+    modeNote.textContent = !can
+      ? tr('この保存先には書き込めないため、上書きできません。別のアイコンとして保存します')
+      : probe?.network
+        ? tr('共有フォルダのアイコンです。上書きすると、ほかの人のライブラリでも変わります（前の版を 1 つ残します）')
+        : tr('上書きすると、前の版を 1 つ残します（ライブラリの［前の版に戻す］で戻せます）');
+  }
+  saveToLibrary.addEventListener('change', syncMode);
+  if (link) {
+    syncMode();
+    void invoke('library.probe').then((p) => {
+      probe = p;
+      syncMode();
+    }).catch(() => undefined);
+  }
+
+  function captureBaseline(): void {
+    if (source) baseline = { source: source.blob, options: JSON.stringify(opts), tags: normalizeTags(libraryTags.value) };
+  }
 
   // ---- 設定の入力欄 ----
 
@@ -351,11 +407,12 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     section('画像名', row('名前', nameInput), nameError),
     section('ライブラリ',
       h('label', { class: 'check' }, saveToLibrary, tr('アイコンライブラリにも保存する（別のブックで使い回せます）')),
+      modeBox,
       row('タグ', libraryTags)),
   );
 
   // 左の列は、結果（プレビュー）を一番上に置く。設定を変える右の列から目が離れないように
-  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right' }, controls));
+  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right' }, controls));
   const title = target ? tr('アイコンを作る：{name}', { name: el!.getAttribute('id') ?? el!.localName }) : tr('アイコンを作る');
   const modal = openModal(title, content, {
     wide: true,
@@ -593,12 +650,24 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     render();
   }
 
+  /** リボンでの見え方（動的 import の塊）。加工のあとの出力（余白・角丸・バッジ込み）で見せる。 */
+  async function openRibbonLook(): Promise<void> {
+    if (!source) return;
+    try {
+      const m = await import('./ribbonLook');
+      m.openRibbonLook({ name, label: el?.getAttribute('label') ?? undefined, canvas: output, processed: true });
+    } catch (e) {
+      notify({ kind: 'error', message: tr('リボンでの見え方を開けませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) });
+    }
+  }
+
   async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined): Promise<void> {
     if (paintOpen) return;
     paintOpen = true;
     try {
       const { openPaintDialog } = await import('./paint/paintDialog');
       openPaintDialog({
+        controlLabel: el?.getAttribute('label') ?? undefined,
         canvas,
         pixels,
         outputSize: opts.size,
@@ -699,7 +768,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       handedOff = true;
       modal.close();
       const { png, source } = detailToBlobs(d);
-      const edit = source ? { source, sourceName: d.sourceName ?? `${d.id}.png`, options: d.options ?? {} } : { source: dataUrlToBlob(png), sourceName: `${d.id}.png`, options: {} };
+      const library: LibraryLink = { id: d.id, revision: d.revision, name: d.name, tags: [...d.tags] };
+      const edit = source ? { source, sourceName: d.sourceName ?? `${d.id}.png`, options: d.options ?? {}, library } : { source: dataUrlToBlob(png), sourceName: `${d.id}.png`, options: {}, library };
       openIconDialog(target, undefined, { id: name, dataUrl: png, isNew: true, edit }, dialogOpts);
     }, (m, k) => notify({ kind: k ?? 'info', message: m }));
   }
@@ -796,6 +866,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     cropReset.hidden = !opts.crop;
     sourceHint.textContent = source.paint ? tr('描いた絵（{canvas} × {canvas}）', { canvas: source.paint.canvas }) : tr('{name}（{width} × {height}）', { name: source.name, width: source.width, height: source.height });
     paintButton.hidden = false;
+    ribbonButton.hidden = false;
 
     process(source, opts, output);
     const url = output.toDataURL('image/png');
@@ -806,7 +877,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
 
   function confirm(): void {
     if (!source || !validateName()) return;
-    const entry: ImageEntry = { id: name, dataUrl: output.toDataURL('image/png'), isNew: true, edit: { source: source.blob, sourceName: source.name, options: { ...opts } } };
+    const entry: ImageEntry = { id: name, dataUrl: output.toDataURL('image/png'), isNew: true, edit: { source: source.blob, sourceName: source.name, options: { ...opts }, library: link ?? undefined } };
     if (!target) {
       store!.addImage(entry);
     } else {
@@ -825,26 +896,97 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     }
     if (saveToLibrary.checked) {
       const src = source;
-      void src.blob.arrayBuffer().then((buf) =>
-        invoke('library.save', {
-          name,
-          tags: libraryTags.value.split(/[,、]/).map((t) => t.trim()).filter(Boolean),
-          png: output.toDataURL('image/png').split(',')[1]!,
-          source: bytesToBase64(new Uint8Array(buf)),
-          sourceName: src.name,
-          sourceContentType: src.blob.type || 'application/octet-stream',
-          options: { ...opts },
-        }),
-      ).then(() => adjustLibraryCount(1)).catch((e: unknown) => notify({ kind: 'error', message: tr('ライブラリに保存できませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) }));
+      const png = output.toDataURL('image/png').split(',')[1]!;
+      const saved = { ...opts };
+      const tags = parseTags(libraryTags.value);
+      const unchanged = isUnchanged(baseline, { source: src.blob, options: saved, tags: libraryTags.value });
+      void src.blob.arrayBuffer().then((buf) => saveToLibraryNow({ png, source: bytesToBase64(new Uint8Array(buf)), sourceName: src.name, sourceContentType: src.blob.type || 'application/octet-stream', options: saved, tags, unchanged, edit: entry.edit! }))
+        .catch((e: unknown) => notify({ kind: 'error', message: tr('ライブラリに保存できませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) }));
     }
     applied = true;
     modal.close();
   }
 
+  interface LibraryBody {
+    png: string;
+    source: string;
+    sourceName: string;
+    sourceContentType: string;
+    options: unknown;
+    tags: string[];
+    unchanged: boolean;
+    /** 画像に付けた元の情報（保存したあと、ライブラリとの対応を書き込む）。 */
+    edit: NonNullable<ImageEntry['edit']>;
+  }
+
+  /** ライブラリに保存する。上書きは、衝突・書き込めない・つながらないとき、理由を示して「別のアイコンとして保存」へ誘導する。 */
+  async function saveToLibraryNow(b: LibraryBody): Promise<void> {
+    const body = { png: b.png, source: b.source, sourceName: b.sourceName, sourceContentType: b.sourceContentType, options: b.options };
+    const saveNew = async (): Promise<void> => {
+      // ライブラリのアイコンから開いたものは、画像の名前（img_…）ではなく、元のアイコンの名前で保存する
+      const res = await invoke('library.save', { name: link?.name ?? name, tags: b.tags, ...body });
+      adjustLibraryCount(1);
+      b.edit.library = { id: res.id, revision: res.revision, name: link?.name ?? name, tags: b.tags };
+    };
+    if (!link || saveMode !== 'overwrite') {
+      await saveNew();
+      return;
+    }
+    if (b.unchanged) {
+      notify({ kind: 'info', message: tr('ライブラリのアイコン「{name}」は変更がないため、上書きしませんでした', { name: link.name }) });
+      return;
+    }
+    let revision = link.revision;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // 名前は変えない（画像の名前 img_… を送ると、共有のアイコンの名前が書き換わってしまう）。タグは変えたときだけ送る
+      const res: LibraryReplaceResult = await invoke('library.replace', { id: link.id, revision, ...body, tags: normalizeTags(libraryTags.value) === (baseline?.tags ?? '') ? undefined : b.tags });
+      if (res.ok) {
+        link.revision = res.revision ?? link.revision;
+        link.tags = b.tags;
+        // 前の版への切り替えが途中で止まっているとき（Pending）は、保存は済んでいるが、前の版はまだ戻せない
+        notify({ kind: res.pending ? 'info' : 'success', message: res.pending ? tr('保存は完了しました。前の版の準備を仕上げています（次に開くとき、自動で完了します）') : tr('ライブラリのアイコン「{name}」を上書きしました。前の版は、ライブラリの［前の版に戻す］で戻せます', { name: link.name }) });
+        return;
+      }
+      const kind = failureKind(res.reason);
+      const answer = await ask<'new' | 'force' | 'cancel'>(
+        kind === 'conflict' ? tr('ほかで先に変更されています') : tr('上書きできませんでした'),
+        kind === 'conflict'
+          ? attempt === 2
+            ? tr('上書きの直前に、また変更されました。ほかの人が続けて変えているようです。別のアイコンとして保存するか、あとでやり直してください。')
+            : tr('ほかの人（または別の Sash）が、このアイコンを先に変えました。上書きすると、その変更が前の版へ移ります。')
+          : kind === 'gone'
+            ? tr('ライブラリのアイコン「{name}」が見つからないか、読めない状態です。別のアイコンとして保存できます。', { name: link.name })
+            : res.reason === 'pending'
+              ? tr('このアイコンは、前回の保存が途中で止まっていて、まだ回復できていません。ライブラリの一覧から開くと、回復の方法を選べます。別のアイコンとして保存もできます。')
+              : res.pending
+              ? tr('保存先に書き込めず、前回の保存が途中で止まったままです。次にこのアイコンを開くとき、自動で回復を試みます。別のアイコンとして保存できます。')
+              : tr('保存先に書き込めませんでした（書き込み権限がない、または共有フォルダにつながりません）。別のアイコンとして保存を試せます。'),
+        [
+          { value: 'new', label: tr('別のアイコンとして保存'), primary: true },
+          // 3 回目（また変えられた）は、［それでも上書き］を出さない（押しても、もう書かない）
+          ...(kind === 'conflict' && attempt < 2 ? [{ value: 'force' as const, label: tr('それでも上書き') }] : []),
+          { value: 'cancel', label: tr('保存しない') },
+        ],
+      );
+      if (answer === 'new') {
+        await saveNew();
+        return;
+      }
+      if (answer !== 'force') return;
+      // 今の中身を取り直して、その上に上書きする（前の版には、先に変えられた版が残る）
+      const fresh = await invoke('library.get', { id: link.id });
+      if (!fresh) {
+        await saveNew();
+        return;
+      }
+      revision = fresh.revision;
+    }
+  }
+
   // ---- 起動時の読み込み ----
 
   if (existing?.edit) {
-    void loadBlob(existing.edit.source, existing.edit.sourceName, true).catch(reportError);
+    void loadBlob(existing.edit.source, existing.edit.sourceName, true).then(captureBaseline).catch(reportError);
   } else if (dialogOpts.fluent) {
     void loadFluent(dialogOpts.fluent).catch(reportError);
   } else {
@@ -1011,7 +1153,7 @@ export function applyLibraryIcon(requested: Path, d: LibraryIconDetail): void {
   const base = `img_${ascii ?? 'lib'}`;
   let id = base;
   for (let n = 2; store.images.has(id); n++) id = `${base}_${n}`;
-  const entry: ImageEntry = { id, dataUrl: png, isNew: true, edit: source ? { source, sourceName: d.sourceName ?? `${d.id}.png`, options: d.options ?? {} } : undefined };
+  const entry: ImageEntry = { id, dataUrl: png, isNew: true, edit: source ? { source, sourceName: d.sourceName ?? `${d.id}.png`, options: d.options ?? {}, library: { id: d.id, revision: d.revision, name: d.name, tags: [...d.tags] } } : undefined };
   store.addImageAndApply(entry, (doc) => {
     const t = elementAt(doc, target);
     if (!t) return undefined;

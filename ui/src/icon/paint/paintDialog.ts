@@ -16,12 +16,13 @@ import { extractColors } from './adjust';
 import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
 import { flatten, type CanvasSize } from './doc';
 import { getPixel, type Pixels } from './pixels';
-import { buildAdjustPanel, buildImagePanel, buildToolSettings } from './paintPanels';
+import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
 import { encodePng } from './png';
 import { maskBounds, sampleDoc } from './selection';
 import { PaintSession, toolName, TOOL_IDS, type PointerInfo, type ToolId } from './session';
 import { sourceScale, upscaleNearest } from './transform';
 import { normSmooth, type SmoothLevel } from './stroke';
+import { normStabilizer, type StabilizerLevel } from './stabilizer';
 import { PaintView, ZOOMS, stepZoom } from './view';
 
 // この画面の英語の訳は、この塊の中で足す（アイコンエディタを開くだけでは、読み込まない）
@@ -35,6 +36,8 @@ export interface PaintDialogOptions {
   outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
+  /** コントロールの表示名（リボンでの見え方に出す）。 */
+  controlLabel?: string;
   /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
   onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void | boolean | Promise<void | boolean>;
   /** 閉じたとき（完了でも取り消しでも）。 */
@@ -150,6 +153,29 @@ function rememberSmooth(level: SmoothLevel): void {
   }
 }
 
+const STAB_KEY = 'sash.paint.stabilizer';
+let stabLevel: StabilizerLevel | null = null;
+
+function loadStabilizer(): StabilizerLevel {
+  if (stabLevel !== null) return stabLevel;
+  try {
+    stabLevel = normStabilizer(Number(localStorage.getItem(STAB_KEY) ?? '0'));
+  } catch {
+    stabLevel = 0;
+  }
+  return stabLevel;
+}
+
+function rememberStabilizer(level: StabilizerLevel): void {
+  if (stabLevel === level) return;
+  stabLevel = level;
+  try {
+    localStorage.setItem(STAB_KEY, String(level));
+  } catch {
+    // 保存できなくても、開いている間は覚えている
+  }
+}
+
 const GUIDE_KEY = 'sash.paint.guide';
 
 function guideSeen(): boolean {
@@ -164,7 +190,7 @@ function guideSeen(): boolean {
 export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const session = new PaintSession(o.canvas, o.pixels);
   // なめらかさの段階は、前回の選び方を覚えている（最近使った色と同じく、保存できない環境では開いている間だけ）
-  session.settings = { ...session.settings, smooth: loadSmooth() };
+  session.settings = { ...session.settings, smooth: loadSmooth(), stabilizer: loadStabilizer() };
   /** いまのキャンバスの大きさ（［キャンバス］で変えられる）。 */
   const canvasSize = () => session.doc.size;
   /** 次にキャンバスをクリックした色を渡す相手（スポイト）。 */
@@ -220,6 +246,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
 
   // ツールの設定（ツールによって出し分ける）
   const toolSettings = buildToolSettings(session);
+  const mirrorControl = buildMirrorControl(session);
+  const stabilizerControl = buildStabilizerControl(session);
   const infoText = (): string => (o.outputSize === undefined ? t('キャンバス {size} × {size}', { size: canvasSize() }) : t('キャンバス {size} × {size} → 出力 {out} × {out}', { size: canvasSize(), out: o.outputSize }));
   const canvasInfo = h('span', { class: 'paint-info muted small' }, infoText());
 
@@ -230,6 +258,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const top = h('div', { class: 'paint-top' },
     h('div', { class: 'paint-group' }, undoBtn, redoBtn),
     h('div', { class: 'paint-group' }, lockBtn),
+    h('div', { class: 'paint-group' }, mirrorControl.el),
+    h('div', { class: 'paint-group' }, stabilizerControl.el),
     h('div', { class: 'paint-group' }, zoomOut, zoomSelect, zoomIn, zoomFit, gridBtn),
     h('div', { class: 'paint-group paint-tool-settings' }, toolSettings.el),
     canvasInfo);
@@ -340,7 +370,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     h('section', { class: 'paint-section paint-preview-section' },
       h('h3', null, t('プレビュー（実寸）')),
       previews,
-      bgNote));
+      bgNote,
+      h('button', { type: 'button', class: 'small paint-ribbon-look', title: t('リボンでの見え方を、Excel のリボン風の背景に、実寸（16・32 ピクセル）と、125%・150% の拡大で並べて確かめます'), onclick: () => void openRibbon() }, t('リボンで確かめる…'))));
 
   // 初めて開いたときだけ出す手引き
   let guide: HTMLElement | null = null;
@@ -448,9 +479,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     }, 60);
   }
 
-  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
-  function renderPreviews(): void {
-    const px = session.displayPixels();
+  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）の canvas。プレビューとリボンでの見え方が使う。 */
+  function makeOutput(px: Pixels): HTMLCanvasElement {
     const outSize = o.outputSize ?? canvasSize();
     const k = sourceScale(canvasSize(), outSize);
     const big = upscaleNearest(px, k);
@@ -464,6 +494,23 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const octx = out.getContext('2d')!;
     octx.imageSmoothingQuality = 'high';
     octx.drawImage(src, 0, 0, outSize, outSize);
+    return out;
+  }
+
+  /** リボンでの見え方（動的 import の塊）。開いた時点の絵で見せる。ペイント画面は、そのあいだ操作できない（上に重なる）。 */
+  async function openRibbon(): Promise<void> {
+    try {
+      const m = await import('../ribbonLook');
+      m.openRibbonLook({ name: o.name, label: o.controlLabel, canvas: makeOutput(session.displayPixels()), processed: false });
+    } catch (e) {
+      notify({ kind: 'error', message: t('リボンでの見え方を開けませんでした：{message}', { message: e instanceof Error ? e.message : String(e) }) });
+    }
+  }
+
+  /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
+  function renderPreviews(): void {
+    const px = session.displayPixels();
+    const out = makeOutput(px);
     const url = out.toDataURL('image/png');
     const one = (bg: string, size: number) => h('div', { class: `icon-preview ${bg}` }, h('img', { src: url, width: size, height: size, alt: '' }), h('span', null, size === 16 ? t('小') : t('大')));
     previews.replaceChildren(one('light', 16), one('light', 32), one('dark', 16), one('dark', 32));
@@ -503,6 +550,11 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     undoBtn.title = session.history.undoLabel ? t('元に戻す (Ctrl+Z)：{label}', { label: session.history.undoLabel }) : t('元に戻す (Ctrl+Z)');
     redoBtn.title = session.history.redoLabel ? t('やり直す (Ctrl+Y)：{label}', { label: session.history.redoLabel }) : t('やり直す (Ctrl+Y)');
     toolSettings.sync();
+    mirrorControl.sync();
+    stabilizerControl.sync();
+    view.mirror = { mode: session.mirror, axis: session.mirrorAxis };
+    stage.dataset['mirror'] = session.mirror;
+    rememberStabilizer(session.settings.stabilizer);
     lockBtn.setAttribute('aria-pressed', String(session.settings.lockAlpha));
     stage.dataset['lockAlpha'] = String(session.settings.lockAlpha);
     rememberSmooth(session.settings.smooth);
@@ -555,7 +607,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   let lastPointer: PointerInfo | null = null;
   const infoOf = (e: PointerEvent, button: 0 | 2, eraser: boolean): PointerInfo => {
     const p = view.toPixel(e.clientX, e.clientY);
-    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser };
+    // 小数の座標は、手ぶれ補正のために渡す（なしのときは session が読まない）
+    const f = view.toPixelF(e.clientX, e.clientY);
+    lastPointer = { x: p.x, y: p.y, button, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, eraser, fx: f.x, fy: f.y };
     return lastPointer;
   };
 
@@ -828,6 +882,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       ['[ / ]', t('いまのツールの太さを 1 小さく / 大きく')],
       ['Shift+[ / Shift+]', t('太さを、よく使う太さのひとつ前 / ひとつ後へ')],
       ['/', t('透明部分を守る（塗り絵）の入・切')],
+      ['Y', t('対称（左右・上下）の切り替え：なし → 左右 → 上下 → 両方')],
       ['X / D', t('前景色と背景色を入れ替え / 既定の色に戻す')],
       ['Ctrl+Z / Ctrl+Y', t('元に戻す / やり直す')],
       ['Ctrl+A / Ctrl+D', t('すべて選択 / 選択を解除')],

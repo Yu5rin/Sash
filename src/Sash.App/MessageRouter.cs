@@ -58,6 +58,10 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
                 "library.count" => await Task.Run(() => (object)new { count = Library().Count() }),
                 "library.get" => await RunOffUiAsync(Read<IdRequest>(body), LibraryGet),
                 "library.save" => await RunOffUiAsync(Read<LibrarySaveRequest>(body), LibrarySave),
+                "library.replace" => await RunOffUiAsync(Read<LibraryReplaceRequest>(body), LibraryReplace),
+                "library.restorePrevious" => await RunOffUiAsync(Read<LibraryRestoreRequest>(body), LibraryRestorePrevious),
+                "library.probe" => await Task.Run(LibraryProbe),
+                "library.resolve" => await RunOffUiAsync(Read<LibraryResolveRequest>(body), LibraryResolve),
                 "library.update" => await RunOffUiAsync(Read<LibraryUpdateRequest>(body), LibraryUpdate),
                 "library.delete" => await RunOffUiAsync(Read<IdRequest>(body), LibraryDelete),
                 "library.chooseFolder" => ChooseLibraryFolder(),
@@ -496,7 +500,12 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
         var lib = Library();
         var favorites = settings.Load().IconFavorites.ToHashSet(StringComparer.Ordinal);
         var icons = new List<object>();
-        foreach (var i in lib.List())
+        // 前の版があるか（［前の版に戻す］の出し分け）は、共有フォルダでアイコンごとに問い合わせず、1 回の列挙で調べる
+        var all = lib.List();
+        // 前に止まった保存の回復が済んでいないアイコンは、前の版を「準備中」として、戻せなくする
+        var preparing = lib.PreparingIds();
+        var previous = lib.PreviousIds(all);
+        foreach (var i in all)
         {
             byte[] png;
             try
@@ -517,6 +526,8 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
                 createdAt = i.CreatedAt,
                 hasSource = i.SourceName is not null,
                 favorite = favorites.Contains(i.Id),
+                hasPrevious = previous.Contains(i.Id) && !preparing.Contains(i.Id),
+                previousPreparing = preparing.Contains(i.Id),
                 png = Convert.ToBase64String(png),
             });
         }
@@ -526,24 +537,32 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
 
     private object? LibraryGet(IdRequest req)
     {
-        var lib = Library();
-        var icon = lib.Get(req.Id);
-        if (icon is null)
+        // 中身と revision は、同じ 1 回の読み取りから作る（別々に読むと、間にほかの人が上書きしたとき、古い中身に新しい revision が付く）
+        var d = Library().ReadDetail(req.Id);
+        if (d is null)
         {
             return null;
         }
 
-        var source = lib.ReadSource(icon.Id);
         return new
         {
-            id = icon.Id,
-            name = icon.Name,
-            tags = icon.Tags,
-            png = Convert.ToBase64String(lib.ReadPng(icon.Id)),
-            source = source is null ? null : Convert.ToBase64String(source),
-            sourceName = icon.SourceName,
-            sourceContentType = icon.SourceContentType,
-            options = icon.Options,
+            id = d.Icon.Id,
+            name = d.Icon.Name,
+            tags = d.Icon.Tags,
+            png = Convert.ToBase64String(d.Png),
+            source = d.Source is null ? null : Convert.ToBase64String(d.Source),
+            sourceName = d.Icon.SourceName,
+            sourceContentType = d.Icon.SourceContentType,
+            options = d.Icon.Options,
+            revision = d.Revision,
+            hasPrevious = d.HasPrevious,
+            // 前回の保存が途中で止まっていて、回復できない（次に開くとき、もう一度回復を試みる）
+            pending = d.Pending,
+            // ほかで保存中（錠が取れない）。回復できないのではなく、待てば済む
+            busy = d.Busy,
+            // 回復待ちのとき、「保存前の版に戻す」を選べるか（有効な退避があり、journal が読めるか）。選べなければ、フォルダを手で確かめてもらう
+            canRestoreSaved = d.CanRestoreSaved,
+            folder = Library().Root,
         };
     }
 
@@ -552,7 +571,42 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
         var options = req.Options is { ValueKind: JsonValueKind.Object } o ? System.Text.Json.Nodes.JsonNode.Parse(o.GetRawText()) as System.Text.Json.Nodes.JsonObject : null;
         var icon = Library().Add(req.Name, req.Tags ?? [], Convert.FromBase64String(req.Png),
             string.IsNullOrEmpty(req.Source) ? null : Convert.FromBase64String(req.Source), req.SourceName, req.SourceContentType, options);
-        return new { id = icon.Id };
+        return new { id = icon.Id, revision = Library().Revision(icon.Id) };
+    }
+
+    private static System.Text.Json.Nodes.JsonObject? ToJsonObject(JsonElement? o) =>
+        o is { ValueKind: JsonValueKind.Object } e ? System.Text.Json.Nodes.JsonNode.Parse(e.GetRawText()) as System.Text.Json.Nodes.JsonObject : null;
+
+    /// <summary>上書き保存（SPEC §26.1）。衝突・権限なしなどは例外にせず、理由つきの結果で返す（UI が別のアイコンとして保存へ誘導する）。</summary>
+    private object LibraryReplace(LibraryReplaceRequest req)
+    {
+        var r = Library().Replace(req.Id, req.Revision, Convert.FromBase64String(req.Png),
+            string.IsNullOrEmpty(req.Source) ? null : Convert.FromBase64String(req.Source), req.SourceName, req.SourceContentType, ToJsonObject(req.Options), req.Name, req.Tags);
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
+    }
+
+    private object LibraryRestorePrevious(LibraryRestoreRequest req)
+    {
+        var r = Library().RestorePrevious(req.Id, req.Revision);
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
+    }
+
+    /// <summary>回復待ちのアイコンの出口：再試行・現在の本体を採用・退避の版に戻す（SPEC §26.1）。</summary>
+    private object LibraryResolve(LibraryResolveRequest req)
+    {
+        var choice = req.Choice switch
+        {
+            "restoreSaved" => Sash.Core.Library.IconLibrary.ResolveChoice.RestoreSaved,
+            _ => Sash.Core.Library.IconLibrary.ResolveChoice.Retry,
+        };
+        var r = Library().Resolve(req.Id, choice);
+        return new { ok = r.Ok, revision = r.Revision, reason = r.Reason, pending = r.Pending };
+    }
+
+    private object LibraryProbe()
+    {
+        var p = Library().Probe();
+        return new { root = p.Root, exists = p.Exists, writable = p.Writable, network = p.Network };
     }
 
     private object LibraryUpdate(LibraryUpdateRequest req) => Library().Update(req.Id, req.Name, req.Tags);
@@ -925,6 +979,12 @@ internal sealed class MessageRouter(IWin32Window owner, SettingsStore settings, 
     private sealed record UrlRequest(string Url);
 
     private sealed record LibrarySaveRequest(string Name, IReadOnlyList<string>? Tags, string Png, string? Source, string? SourceName, string? SourceContentType, JsonElement? Options);
+
+    private sealed record LibraryReplaceRequest(string Id, string Revision, string Png, string? Source, string? SourceName, string? SourceContentType, JsonElement? Options, string? Name, IReadOnlyList<string>? Tags);
+
+    private sealed record LibraryRestoreRequest(string Id, string Revision);
+
+    private sealed record LibraryResolveRequest(string Id, string Choice);
 
     private sealed record LibraryUpdateRequest(string Id, string? Name, IReadOnlyList<string>? Tags);
 

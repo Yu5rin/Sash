@@ -16,7 +16,19 @@ export interface ImageEntry {
    */
   isNew: boolean;
   /** アイコンエディタで作ったときの元画像と加工設定。あれば同じ設定からやり直せる（このセッションの間だけ）。 */
-  edit?: { source: Blob; sourceName: string; options: unknown };
+  edit?: { source: Blob; sourceName: string; options: unknown; library?: LibraryLink };
+}
+
+/**
+ * このアイコンの元になった（または保存した）ライブラリのアイコン。上書き保存のために、id と開いたときの revision を運ぶ（SPEC §26.1）。
+ * セッションの間だけのもので、ブックには保存しない。ブックの埋め込み画像との対応づけは作らない。
+ * 上書きや別のアイコンとして保存したあとは、同じ object の revision・id を書き換えて、次の保存でも使えるようにする。
+ */
+export interface LibraryLink {
+  id: string;
+  revision: string;
+  name: string;
+  tags: string[];
 }
 
 interface Snapshot {

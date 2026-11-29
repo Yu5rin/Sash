@@ -5,8 +5,10 @@ import { t } from '../../i18n';
 import type { ColorOp } from './adjust';
 import { TRANSPARENT, rgbaToHex, sameRgba, type Rgba } from './color';
 import { createDoc, flatten, restoreDoc, sameSnapshot, snapshotBytes, snapshotDoc, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
-import { floodFill, regionMask } from './fill';
+import { floodFillSeeds, regionMask } from './fill';
 import { History } from './history';
+import { centerAxis, clampAxis, mirrorCoverage, mirrorPoints, nextMirrorMode, type MirrorAxis, type MirrorMode } from './mirror';
+import { normStabilizer, Stabilizer, type StabilizerLevel } from './stabilizer';
 import { clonePixels, equalPixels, type Pixels } from './pixels';
 import { brushOffsets, type Brush } from './raster';
 import {
@@ -47,6 +49,8 @@ export interface ToolSettings {
   smooth: SmoothLevel;
   /** 透明部分を守る（塗り絵）。鉛筆・ブラシ・直線・四角形・楕円・塗りつぶしが、アルファ 0 の画素に色をつけない。消しゴムは影響されない。 */
   lockAlpha: boolean;
+  /** 鉛筆・ブラシ・消しゴムの手ぶれ補正（0＝なし／1＝弱／2＝中／3＝強）。既定は 0。なめらか（縁のぼやけ）とは別の設定（SPEC §26.3）。 */
+  stabilizer: StabilizerLevel;
   /** 図形の線の太さ（1〜8）。 */
   shapeWidth: number;
   /** 図形の塗り：線だけ／塗りだけ／両方。 */
@@ -63,6 +67,9 @@ export interface PointerInfo {
   ctrl: boolean;
   /** ペンの消しゴム側。 */
   eraser?: boolean;
+  /** 切り捨てる前の小数の座標（画素の単位。手ぶれ補正に使う）。キーボードのカーソルなど、正確な点には付かない。 */
+  fx?: number;
+  fy?: number;
 }
 
 export interface KeyInfo {
@@ -77,7 +84,7 @@ export interface KeyInfo {
 export const DEFAULT_PRIMARY: Readonly<Rgba> = Object.freeze({ r: 0x42, g: 0x42, b: 0x42, a: 255 });
 
 type Drag =
-  | { kind: 'stroke'; tool: 'pencil' | 'brush' | 'eraser'; color: Rgba; cov: Coverage; base: Pixels; last: { x: number; y: number }; label: string }
+  | { kind: 'stroke'; tool: 'pencil' | 'brush' | 'eraser'; color: Rgba; cov: Coverage; base: Pixels; last: { x: number; y: number }; label: string; stab: Stabilizer | null }
   | { kind: 'shape'; tool: 'line' | 'rect' | 'ellipse'; button: 0 | 2; ax: number; ay: number; base: Pixels; end: { x: number; y: number }; label: string }
   | { kind: 'pick'; which: 'primary' | 'secondary' }
   | { kind: 'sel'; tool: 'select' | 'ellipseSelect' | 'lasso'; ax: number; ay: number; moved: boolean; mode: SelectMode; baseMask: Uint8Array | null; points: [number, number][] }
@@ -100,8 +107,13 @@ export class PaintSession {
   primary: Rgba = { ...DEFAULT_PRIMARY };
   secondary: Rgba = { ...TRANSPARENT };
   settings: ToolSettings = {
-    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, smooth: 0, lockAlpha: false, shapeWidth: 1, shapeFill: 'outline',
+    size: 1, round: false, tolerance: 0, contiguous: true, brushSize: 4, hardness: 100, opacity: 100, smooth: 0, lockAlpha: false, stabilizer: 0, shapeWidth: 1, shapeFill: 'outline',
   };
+  /** 対称の向き（なし／左右／上下／両方）と軸の位置。設定だけで、履歴にも、キーボードのカーソルにも触らない（SPEC §26.2）。 */
+  mirror: MirrorMode = 'off';
+  mirrorAxis: MirrorAxis;
+  /** 軸を決めたときのキャンバスの大きさ（元に戻す・やり直しで大きさが変わったことに気づくため）。 */
+  private axisFor: number;
   /** アプリの中のクリップボード。 */
   clipboard: Pixels | null = null;
   /** この画面の中でコピーしたばかりか（OS のクリップボードの画像より先に使う）。 */
@@ -143,6 +155,8 @@ export class PaintSession {
 
   constructor(size: CanvasSize, pixels?: Pixels, opts: SessionOptions = {}) {
     this.doc = createDoc(size, pixels);
+    this.mirrorAxis = centerAxis(size);
+    this.axisFor = size;
     this.initial = clonePixels(this.doc.pixels);
     this.now = opts.now ?? (() => Date.now());
   }
@@ -202,9 +216,22 @@ export class PaintSession {
       return false;
     }
     restoreDoc(this.doc, e.before);
+    this.syncSize();
     this.onAnnounce(t('元に戻しました：{label}', { label: e.label }));
     this.onChange();
     return true;
+  }
+
+  /**
+   * 元に戻す・やり直しでキャンバスの大きさが変わったら、対称の軸（と、大きさに依存する設定）を新しい大きさに合わせる。
+   * 動かしてあった軸は、大きさが変わったら中央に戻す（resizeCanvas と同じ）。大きさが同じなら、軸には触らない。
+   */
+  private syncSize(): void {
+    if (this.axisFor === this.doc.size) return;
+    this.mirrorAxis = centerAxis(this.doc.size);
+    this.axisFor = this.doc.size;
+    this.setSettings({});
+    this.lastCursor = null;
   }
 
   redo(): boolean {
@@ -218,6 +245,7 @@ export class PaintSession {
       return false;
     }
     restoreDoc(this.doc, e.after);
+    this.syncSize();
     this.onAnnounce(t('やり直しました：{label}', { label: e.label }));
     this.onChange();
     return true;
@@ -258,6 +286,7 @@ export class PaintSession {
     n.size = clamp(Math.round(n.size), 1, maxSize('pen', cv));
     n.brushSize = clamp(Math.round(n.brushSize), 1, maxSize('brush', cv));
     n.smooth = normSmooth(n.smooth);
+    n.stabilizer = normStabilizer(n.stabilizer);
     n.hardness = clamp(Math.round(n.hardness), 0, 100);
     n.opacity = clamp(Math.round(n.opacity), 0, 100);
     n.tolerance = clamp(Math.round(n.tolerance), 0, 100);
@@ -297,6 +326,41 @@ export class PaintSession {
   toggleLockAlpha(): void {
     this.setSettings({ lockAlpha: !this.settings.lockAlpha });
     this.onAnnounce(this.settings.lockAlpha ? t('透明部分を守る：オン（透明な所には色がつきません）') : t('透明部分を守る：オフ'));
+  }
+
+  // ---- 対称（SPEC §26.2）。設定だけを変える：履歴を作らず（begin しない）、キーボードのカーソルにも触らない ----
+
+  setMirror(mode: MirrorMode): void {
+    if (mode === this.mirror) return;
+    this.mirror = mode;
+    this.onAnnounce(this.mirrorLabel());
+    this.onChange();
+  }
+
+  /** Y キー：なし → 左右 → 上下 → 両方 → なし。 */
+  cycleMirror(): void {
+    this.setMirror(nextMirrorMode(this.mirror));
+  }
+
+  /** 軸の位置を変える（2 倍した整数。範囲に収める）。 */
+  setMirrorAxis(patch: Partial<MirrorAxis>): void {
+    this.mirrorAxis = clampAxis({ ...this.mirrorAxis, ...patch }, this.doc.size);
+    this.onChange();
+  }
+
+  resetMirrorAxis(): void {
+    this.mirrorAxis = centerAxis(this.doc.size);
+    this.onChange();
+  }
+
+  mirrorLabel(): string {
+    const names: Record<MirrorMode, string> = { off: t('なし'), h: t('左右'), v: t('上下'), both: t('上下左右') };
+    return t('対称：{name}', { name: names[this.mirror] });
+  }
+
+  /** 描くカバレッジに、対称を掛ける（なしなら、そのまま）。 */
+  private mirrored(cov: Coverage): Coverage {
+    return mirrorCoverage(cov, this.doc.size, this.mirrorAxis, this.mirror);
   }
 
   /** 鉛筆・消しゴムの筆先。 */
@@ -346,11 +410,7 @@ export class PaintSession {
     const d = this.drag;
     if (!d) return;
     if (d.kind === 'stroke') {
-      this.addStroke(d, d.last.x, d.last.y, p.x, p.y);
-      d.last = { x: p.x, y: p.y };
-      // Shift+クリックの直線は、ドラッグの終点から引く
-      this.lastPoint = { x: p.x, y: p.y };
-      this.renderStroke(d);
+      this.strokeTo(d, p, false);
     } else if (d.kind === 'shape') {
       d.end = { x: p.x, y: p.y };
       this.renderShape(d, p.shift);
@@ -379,7 +439,9 @@ export class PaintSession {
   pointerUp(p: PointerInfo): void {
     const d = this.drag;
     if (!d) return;
-    this.pointerMove(p);
+    // 手ぶれ補正をかけたストロークは、離した位置まで必ず引いて終える（補正で遅れた分を、ここで追いつかせる）
+    if (d.kind === 'stroke') this.strokeTo(d, p, true);
+    else this.pointerMove(p);
     this.drag = null;
     this.kbdActive = false;
     if (d.kind === 'stroke') {
@@ -421,11 +483,31 @@ export class PaintSession {
     else strokePencilLine(d.cov, size, x0, y0, x1, y1, this.brush);
   }
 
-  /** ストロークを始める前の絵に、いまのカバレッジで色を重ね直す（1 回のストロークの中で、重ね塗りで濃くならない）。 */
+  /**
+   * ストロークを p まで進める。手ぶれ補正があれば、小数の座標を補正してから切り捨てた点まで引く（final なら、離した位置そのものまで）。
+   * 補正がなければ（なし・キーボードのカーソル・Shift+クリック）、従来どおり、切り捨てた座標をそのまま使う（level 0 は fx・fy を読まない）。
+   */
+  private strokeTo(d: Extract<Drag, { kind: 'stroke' }>, p: PointerInfo, final: boolean): void {
+    let x = p.x;
+    let y = p.y;
+    if (d.stab && p.fx !== undefined && p.fy !== undefined) {
+      const q = final ? d.stab.end(p.fx, p.fy) : d.stab.move(p.fx, p.fy);
+      // 離した位置は、補正せずに、ポインタが指していた画素にする
+      x = final ? p.x : Math.floor(q.x);
+      y = final ? p.y : Math.floor(q.y);
+    }
+    this.addStroke(d, d.last.x, d.last.y, x, y);
+    d.last = { x, y };
+    // Shift+クリックの直線は、ドラッグの終点から引く
+    this.lastPoint = { x, y };
+    this.renderStroke(d);
+  }
+
+  /** ストロークを始める前の絵に、いまのカバレッジで色を重ね直す（1 回のストロークの中で、重ね塗りで濃くならない）。対称なら、反対側にも同じ形を作る。 */
   private renderStroke(d: Extract<Drag, { kind: 'stroke' }>): void {
     this.doc.pixels.data.set(d.base.data);
     // 消しゴムは透明部分を守るモードの影響を受けない（消すための道具のため）
-    renderCoverage(this.doc.pixels, d.cov, d.color, this.settings.opacity, this.doc.selection, this.settings.lockAlpha && d.tool !== 'eraser');
+    renderCoverage(this.doc.pixels, this.mirrored(d.cov), d.color, this.settings.opacity, this.doc.selection, this.settings.lockAlpha && d.tool !== 'eraser');
   }
 
   private downStroke(p: PointerInfo, tool: 'pencil' | 'brush' | 'eraser'): void {
@@ -434,7 +516,10 @@ export class PaintSession {
     const color = tool === 'eraser' ? TRANSPARENT : this.colorFor(p);
     const label = tool === 'eraser' ? t('消しゴム') : tool === 'brush' ? t('ブラシ') : t('鉛筆');
     const from = p.shift && this.lastPoint ? this.lastPoint : p;
-    const d: Extract<Drag, { kind: 'stroke' }> = { kind: 'stroke', tool, color, cov: newCoverage(this.doc.size), base: clonePixels(this.doc.pixels), last: { x: p.x, y: p.y }, label };
+    // 手ぶれ補正は、ポインタ（小数の座標がある）で、Shift+クリックの直線でないときだけ
+    const stab = this.settings.stabilizer > 0 && p.fx !== undefined && p.fy !== undefined && !(p.shift && this.lastPoint) ? new Stabilizer(this.settings.stabilizer) : null;
+    stab?.begin(p.fx!, p.fy!);
+    const d: Extract<Drag, { kind: 'stroke' }> = { kind: 'stroke', tool, color, cov: newCoverage(this.doc.size), base: clonePixels(this.doc.pixels), last: { x: p.x, y: p.y }, label, stab };
     this.addStroke(d, from.x, from.y, p.x, p.y);
     this.lastPoint = { x: p.x, y: p.y };
     this.renderStroke(d);
@@ -448,7 +533,8 @@ export class PaintSession {
     dropFloating(this.doc);
     const base = this.colorFor(p);
     const color = base.a === 0 ? base : { ...base, a: Math.round((base.a * this.settings.opacity) / 100) };
-    floodFill(this.doc.pixels, p.x, p.y, color, this.settings.tolerance, this.settings.contiguous, this.doc.selection, this.settings.lockAlpha);
+    // 対称なら、元の起点と写した起点の範囲を、塗る前の絵で求めて、和を 1 回で塗る
+    floodFillSeeds(this.doc.pixels, mirrorPoints(p.x, p.y, this.mirrorAxis, this.mirror), color, this.settings.tolerance, this.settings.contiguous, this.doc.selection, this.settings.lockAlpha);
     this.commit(t('塗りつぶし'));
     this.colorUsed(base);
   }
@@ -493,15 +579,15 @@ export class PaintSession {
     const lineColor = d.button === 2 ? this.secondary : this.primary;
     const fillColor = d.button === 2 ? this.primary : this.secondary;
     if (d.tool === 'line') {
-      renderCoverage(this.doc.pixels, lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+      renderCoverage(this.doc.pixels, this.mirrored(lineCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth)), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
       return;
     }
     const cov = d.tool === 'rect' ? rectCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth) : ellipseCoverage(size, d.ax, d.ay, x1, y1, s.shapeWidth, s.smooth);
     // 線と塗りで、塗りの色（背景色）が透明なら、塗らない（透明で塗ると、下の絵が消えてしまう）
-    if (s.shapeFill === 'fill') renderCoverage(this.doc.pixels, cov.fill, lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+    if (s.shapeFill === 'fill') renderCoverage(this.doc.pixels, this.mirrored(cov.fill), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     else {
-      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(this.doc.pixels, cov.fill, fillColor, s.opacity, this.doc.selection, s.lockAlpha);
-      renderCoverage(this.doc.pixels, cov.outline, lineColor, s.opacity, this.doc.selection, s.lockAlpha);
+      if (s.shapeFill === 'both' && fillColor.a > 0) renderCoverage(this.doc.pixels, this.mirrored(cov.fill), fillColor, s.opacity, this.doc.selection, s.lockAlpha);
+      renderCoverage(this.doc.pixels, this.mirrored(cov.outline), lineColor, s.opacity, this.doc.selection, s.lockAlpha);
     }
   }
 
@@ -640,6 +726,9 @@ export class PaintSession {
       this.doc.selection = null;
       // 大きさが変わったら、前回のカーソルの位置は対応しない。次に出すときは中央から
       this.lastCursor = null;
+      // 対称の軸も、新しい大きさの中央へ
+      this.mirrorAxis = centerAxis(size);
+      this.axisFor = size;
     });
   }
 
@@ -753,6 +842,10 @@ export class PaintSession {
     if (k === '[' || k === ']') return e.shift ? this.stepSizePreset(k === '[' ? -1 : 1) : this.adjustSize(k === '[' ? -1 : 1);
     // 日本語・US 配列では Shift+[ ] が { } になる
     if (k === '{' || k === '}') return this.stepSizePreset(k === '{' ? -1 : 1);
+    if (k === 'y' && !e.shift) {
+      this.cycleMirror();
+      return true;
+    }
     if (k === '/' && !e.shift) {
       this.toggleLockAlpha();
       return true;

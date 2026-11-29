@@ -52,7 +52,21 @@ export function opaqueMask(px: Pixels, mask?: Uint8Array | null): Uint8Array {
  * 塗る画素はアルファを変えずに、色だけを寄せる（色のアルファは、寄せる強さになる）。
  */
 export function floodFill(px: Pixels, x: number, y: number, color: Rgba, tolerance: number, contiguous: boolean, mask?: Uint8Array | null, lockAlpha = false): number {
-  const region = regionMask(px, x, y, tolerance, contiguous, lockAlpha ? opaqueMask(px, mask) : mask);
+  return floodFillSeeds(px, [[x, y]], color, tolerance, contiguous, mask, lockAlpha);
+}
+
+/**
+ * 起点が複数のときの塗りつぶし（対称のとき、元の起点とその写し）。
+ * 各起点の範囲を、すべて塗る前の絵で求め、その和を 1 回で塗る。順に塗ると、1 回目に塗った結果で 2 回目の範囲が変わり、
+ * 許容差があると左右（上下）が対称でなくなるため。起点が 1 つなら floodFill と完全に同じ。
+ */
+export function floodFillSeeds(px: Pixels, seeds: readonly (readonly [number, number])[], color: Rgba, tolerance: number, contiguous: boolean, mask?: Uint8Array | null, lockAlpha = false): number {
+  const limit = lockAlpha ? opaqueMask(px, mask) : mask;
+  const region = new Uint8Array(px.width * px.height);
+  for (const [x, y] of seeds) {
+    const r = regionMask(px, x, y, tolerance, contiguous, limit);
+    for (let i = 0; i < r.length; i++) if (r[i] !== 0) region[i] = 255;
+  }
   let n = 0;
   for (let i = 0; i < region.length; i++) {
     if (region[i] === 0) continue;
