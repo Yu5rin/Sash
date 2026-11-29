@@ -300,6 +300,25 @@ describe('セッション：プレビュー・適用・履歴', () => {
     expect(s.cursor).toBeNull();
   });
 
+  it('浮いた選択があるときにプレビューを始めると、先に確定するので、カーソルは消え、履歴が 1 つ増える', () => {
+    const s = fresh();
+    s.setTool('select');
+    s.pointerDown(P(6, 6));
+    s.pointerMove(P(9, 9));
+    s.pointerUp(P(9, 9));
+    s.pointerDown(P(7, 7));
+    s.pointerMove(P(8, 8));
+    s.pointerUp(P(8, 8));
+    expect(s.doc.floating).not.toBeNull();
+    s.key({ key: 'ArrowRight', ctrl: true, shift: false, alt: false });
+    expect(s.cursor).not.toBeNull();
+    const n = s.history.count;
+    s.setEffectPreview(outlineOp(1, 'corner', WHITE));
+    expect(s.cursor).toBeNull();
+    expect(s.history.count).toBe(n + 1);
+    expect(s.doc.floating).toBeNull();
+  });
+
   it('プレビューを出すだけでは、カーソルに触らない', () => {
     const s = fresh();
     s.key(key('ArrowRight', { shift: false }));

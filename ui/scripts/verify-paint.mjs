@@ -2334,7 +2334,8 @@ console.log('== 28. 縁取り 1 と影 (1,1)：プレビュー → 適用 → �
   check('Esc でプレビューを捨てる（ダイアログは開いたまま）', (await page.locator('.paint-canvas').count()) === 1 && cellAt(await paintPreview(page), 7, 8)[3] === 0);
   await page.locator('[data-fx="outline-apply"]:visible').click();
   await page.waitForTimeout(250);
-  check('［適用］で縁取りが付く（元に戻す履歴が 1 つ増える）', same(cellAt(await paintPreview(page), 7, 8), [255, 255, 255, 255]) && !(await page.locator('.paint-undo').isDisabled()));
+  const undoTitle = await page.locator('.paint-undo').getAttribute('title');
+  check('［適用］で縁取りが付く（元に戻すの表示が「縁取り」になる＝履歴が 1 つ増えた）', same(cellAt(await paintPreview(page), 7, 8), [255, 255, 255, 255]) && /縁取り/.test(undoTitle ?? ''), undoTitle ?? '');
   await page.locator('[data-fx="shadow-preview"]:visible').click();
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${SHOTS}/92-fx-preview.png` });
