@@ -1,6 +1,7 @@
 // ペイントの絵（PaintDoc）と、保存形式（options.paint の読み書きと検査）。DOM に触らない。
-// 第 1〜3 段階は 1 枚の絵だけ（レイヤーは第 4 段階）。
+// 1 枚の絵だけ（レイヤーは第 5 回。SPEC §28）。
 
+import { applyPlaced, clonePlaced, placedBytes, samePlaced, type Placed } from './placed';
 import { blendOver, clonePixels, createPixels, equalPixels, pixelBytes, type Pixels } from './pixels';
 
 export type CanvasSize = 16 | 32 | 64;
@@ -23,10 +24,12 @@ export interface PaintDoc {
   /** 絵と同じ大きさのマスク（0 / 255）。null は選択なし（全体が対象）。 */
   selection: Uint8Array | null;
   floating: Floating | null;
+  /** 置いているもの（スタンプ・文字。確定するまでは画素にならない）。浮いた選択と同じく、1 つだけ持てる（SPEC §28.1）。 */
+  placed: Placed | null;
 }
 
 export function createDoc(size: CanvasSize, pixels?: Pixels): PaintDoc {
-  return { size, pixels: pixels ? clonePixels(pixels) : createPixels(size, size), selection: null, floating: null };
+  return { size, pixels: pixels ? clonePixels(pixels) : createPixels(size, size), selection: null, floating: null, placed: null };
 }
 
 /**
@@ -50,6 +53,8 @@ export interface DocSnapshot {
   pixels: Pixels;
   selection: Uint8Array | null;
   floating: Floating | null;
+  /** 置いているもの。元になる絵（art・glyph）は書き換えないので、複製せずに参照を共有する。 */
+  placed: Placed | null;
 }
 
 export function snapshotDoc(doc: PaintDoc): DocSnapshot {
@@ -58,6 +63,7 @@ export function snapshotDoc(doc: PaintDoc): DocSnapshot {
     pixels: clonePixels(doc.pixels),
     selection: doc.selection ? new Uint8Array(doc.selection) : null,
     floating: doc.floating ? { pixels: clonePixels(doc.floating.pixels), mask: new Uint8Array(doc.floating.mask), x: doc.floating.x, y: doc.floating.y, ...(doc.floating.center ? { center: { ...doc.floating.center } } : {}) } : null,
+    placed: clonePlaced(doc.placed),
   };
 }
 
@@ -68,10 +74,11 @@ export function restoreDoc(doc: PaintDoc, snap: DocSnapshot): void {
   doc.pixels = copy.pixels;
   doc.selection = copy.selection;
   doc.floating = copy.floating;
+  doc.placed = copy.placed;
 }
 
 export function snapshotBytes(s: DocSnapshot): number {
-  return pixelBytes(s.pixels) + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0);
+  return pixelBytes(s.pixels) + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0) + placedBytes(s.placed);
 }
 
 function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
@@ -82,15 +89,16 @@ function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
 }
 
 export function sameSnapshot(a: DocSnapshot, b: DocSnapshot): boolean {
-  if (a.size !== b.size || !equalPixels(a.pixels, b.pixels) || !sameMask(a.selection, b.selection)) return false;
+  if (a.size !== b.size || !equalPixels(a.pixels, b.pixels) || !sameMask(a.selection, b.selection) || !samePlaced(a.placed, b.placed)) return false;
   if (a.floating === null || b.floating === null) return a.floating === b.floating;
   return a.floating.x === b.floating.x && a.floating.y === b.floating.y && equalPixels(a.floating.pixels, b.floating.pixels) && sameMask(a.floating.mask, b.floating.mask);
 }
 
-/** 浮いた選択を重ねた、見たままの絵（doc は変えない）。出力・プレビュー・画面の表示に使う。 */
+/** 浮いた選択と、置いているもの（スタンプ・文字）を重ねた、見たままの絵（doc は変えない）。出力・プレビュー・画面の表示に使う。 */
 export function flatten(doc: PaintDoc): Pixels {
   const out = clonePixels(doc.pixels);
   if (doc.floating) blendOver(out, doc.floating.pixels, doc.floating.x, doc.floating.y);
+  if (doc.placed) applyPlaced(out, doc.placed);
   return out;
 }
 

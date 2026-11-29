@@ -60,13 +60,15 @@ const ICONS = {
   ellipse: wrap('<ellipse cx="12" cy="12" rx="8.5" ry="6"/>'),
   ellipseSelect: wrap('<ellipse cx="12" cy="12" rx="8.5" ry="6" stroke-dasharray="3 3"/>'),
   lasso: wrap('<path d="M12 4c-4.4 0-8 2-8 4.5S7.6 13 12 13s8-2 8-4.5S16.4 4 12 4z" stroke-dasharray="3 3"/><path d="M8 13c0 2 1 3 2 4s0 3-2 3"/>'),
+  stamp: wrap('<rect x="5" y="14" width="14" height="4" rx="1"/><path d="M8 14c0-3 1-4 1-6a3 3 0 016 0c0 2 1 3 1 6"/><path d="M5 21h14"/>'),
+  text: wrap('<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'),
   wand: wrap('<path d="M5 19L15 9"/><path d="M15 4v3M15 11v3M10.5 9h3M16.5 9H19M12 6l1.5 1.5M17 6l-1.5 1.5"/>'),
   grid: wrap('<rect x="4" y="4" width="16" height="16"/><path d="M4 12h16M12 4v16M8 4v16M16 4v16M4 8h16M4 16h16"/>', 18),
   swap: wrap('<path d="M7 4L3 8l4 4M3 8h12M17 20l4-4-4-4M21 16H9"/>', 16),
   help: wrap('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.7-2.5 2-2.5 3.5M12 17v.2"/>', 16),
 } as const;
 
-const TOOL_KEYS: Record<ToolId, string> = { pencil: 'P', brush: 'B', eraser: 'E', fill: 'G', gradient: 'Shift+G', picker: 'I', line: 'L', rect: 'R', ellipse: 'O', select: 'M', ellipseSelect: 'Shift+M', lasso: 'Shift+L', wand: 'W' };
+const TOOL_KEYS: Record<ToolId, string> = { pencil: 'P', brush: 'B', eraser: 'E', fill: 'G', gradient: 'Shift+G', picker: 'I', line: 'L', rect: 'R', ellipse: 'O', select: 'M', ellipseSelect: 'Shift+M', lasso: 'Shift+L', wand: 'W', stamp: 'S', text: 'T' };
 
 /** 使い方の一行（状態の行に出す。初めての人向けの手引き）。 */
 function toolHint(id: ToolId): string {
@@ -84,6 +86,8 @@ function toolHint(id: ToolId): string {
     case 'ellipseSelect': return t('楕円の選択：ドラッグで楕円の範囲を選びます。Shift で足す、Alt で引く');
     case 'lasso': return t('なげなわ：ドラッグでなぞった囲みの中を選びます。Shift で足す、Alt で引く');
     case 'wand': return t('自動選択：クリックした所と同じ色の範囲を選びます。許容差を上げると近い色まで選びます。Shift で足す、Alt で引く');
+    case 'stamp': return t('スタンプ：アイコン集かライブラリの絵を置きます。ドラッグで動かし、隅で大きさ、上の丸で回転。Enter で確定（確定するまで直せます）');
+    case 'text': return t('文字：キャンバスを押して、その位置に文字を入力します。Enter か Esc で確定（確定するまで直せます）。日本語の変換中の Enter・Esc は変換のものです');
   }
 }
 
@@ -103,6 +107,8 @@ function toolTip(id: ToolId): string {
     ellipseSelect: t('楕円で範囲を選びます。Shift で足す、Alt で引きます'),
     lasso: t('なぞった囲みの中を選びます。Shift で足す、Alt で引きます'),
     wand: t('クリックした所と同じ色の範囲を選びます（許容差・つながった所だけを設定できます）。Shift で足す、Alt で引きます'),
+    stamp: t('アイコン集かライブラリの絵を、スタンプとして置きます。置いている間は、動かす・大きさ・回転・色・すき間を何度でも直せて、Enter などで確定すると画素になります。選択範囲と［透明を守る］は効きません'),
+    text: t('キャンバスを押した位置に、文字を置きます。フォント・大きさ・太字・縁取り・すき間を直せて、Enter か Esc で確定すると画素になります。選択範囲と［透明を守る］は効きません'),
   };
   return t('{name} ({key})：{tip}', { name: toolName(id), key: TOOL_KEYS[id], tip: tip[id] });
 }
