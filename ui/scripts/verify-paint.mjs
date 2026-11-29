@@ -2157,6 +2157,28 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   const mm = await topModal(page).locator('.modal-message').textContent();
   check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /消えません/.test(mm ?? '') && /quarantine/.test(mm ?? '') && /削除してください/.test(mm ?? ''), `${mt} / ${mm}`);
   await page.screenshot({ path: `${SHOTS}/84-manager-recover.png` });
+  const optsNormal = await topModal(page).locator('footer button').allTextContents();
+  check('今の本体が記録済みの版のときは、「今の状態を使う」が出る', optsNormal.some((o) => /今の状態/.test(o)), optsNormal.join('|'));
+  await topModal(page).locator('footer button:has-text("キャンセル")').click();
+  await page.waitForTimeout(300);
+  // 今の本体が混ざった組のとき：「今の状態を使う」は出ず、「保存前の版に戻す」だけで抜けられる
+  await lib(page, `hook.setPending('${id}', true, true);`);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(400);
+  const optsMixed = await topModal(page).locator('footer button').allTextContents();
+  check('今の本体が混ざった組のときは、「今の状態を使う」が出ず、「保存前の版に戻す」がある', !optsMixed.some((o) => /今の状態/.test(o)) && optsMixed.some((o) => /保存前の版/.test(o)), optsMixed.join('|'));
+  await page.screenshot({ path: `${SHOTS}/85-mixed-recover.png` });
+  await topModal(page).locator('footer button:has-text("保存前の版に戻す")').click();
+  await page.waitForTimeout(500);
+  check('「保存前の版に戻す」で、混ざった本体の回復待ちから抜けられる', (await page.locator('.library-item .recover').count()) === 0);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await lib(page, `hook.setPending('${id}');`);
+  await openLibraryManager(page);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(400);
   // ［回復を試みる］は、回復できなければ回復待ちのまま（本物のホストと同じ）。失敗の通知が出る
   await topModal(page).locator('footer button.primary').click();
   await page.waitForTimeout(500);

@@ -168,6 +168,8 @@ export interface LibraryIconDetail {
   pending?: boolean;
   /** ほかで保存中（待てば済む。回復できないのではない）。 */
   busy?: boolean;
+  /** 回復待ちのとき、「今の状態を使う」を選べるか（今の本体が記録済みの版と一致するか）。 */
+  canKeepCurrent?: boolean;
 }
 
 /** バックアップ 1 つ分（backup.list）。 */
@@ -552,8 +554,10 @@ const mockLibrary = new Map<string, MockLibraryEntry>();
 const mockRevision = (e: MockLibraryEntry) => `r${e.rev}`;
 /** 検査用：前に止まった保存が回復待ちのアイコン、と、上書きがいつも衝突する状態。 */
 const mockPending = new Set<string>();
+/** 回復待ちのうち、今の本体が混ざった組（「今の状態を使う」を選べない）のもの。 */
+const mockMixed = new Set<string>();
 let mockConflictAlways = false;
-const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id) });
+const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id), canKeepCurrent: mockPending.has(e.id) && !mockMixed.has(e.id) });
 // 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
 // 開発時（vite dev）だけ。製品のビルドからは外れる
 if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webview) {
@@ -562,7 +566,12 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webv
       const e = mockLibrary.get(id);
       if (e) e.rev++;
     },
-    setPending: (id: string, on = true) => (on ? mockPending.add(id) : mockPending.delete(id)),
+    setPending: (id: string, on = true, mixed = false) => {
+      if (on) mockPending.add(id);
+      else mockPending.delete(id);
+      if (on && mixed) mockMixed.add(id);
+      else mockMixed.delete(id);
+    },
     conflictAlways: (on: boolean) => {
       mockConflictAlways = on;
     },
@@ -764,7 +773,9 @@ const mock = {
         if (!cur) return r({ ok: false, reason: 'notFound' });
         if (!mockPending.has(p.id)) return r({ ok: true, revision: mockRevision(cur), reason: 'alreadyResolved' });
         if (p.choice === 'retry') return r({ ok: false, revision: mockRevision(cur), reason: 'pending', pending: true });
+        if (p.choice === 'keepCurrent' && mockMixed.has(p.id)) return r({ ok: false, revision: mockRevision(cur), reason: 'notKnown', pending: true });
         mockPending.delete(p.id);
+        mockMixed.delete(p.id);
         return r({ ok: true, revision: mockRevision(cur) });
       }
       case 'library.probe':
