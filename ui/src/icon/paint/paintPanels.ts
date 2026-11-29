@@ -458,7 +458,7 @@ function buildEffectsSection(session: PaintSession): Panel {
 
   return {
     // 区画が大きく、開いたままだと［選択］などの操作が表示領域の外へ押し出されるので、折りたたんでおく（開閉は、この画面を開いている間は覚える）
-    el: h('details', { class: 'paint-section paint-more paint-fx', open: fxOpen, ontoggle: (e: Event) => {
+    el: h('details', { class: 'paint-section paint-fx', open: fxOpen, ontoggle: (e: Event) => {
       fxOpen = (e.target as HTMLDetailsElement).open;
     } },
       h('summary', null, t('縁取り・影')),
