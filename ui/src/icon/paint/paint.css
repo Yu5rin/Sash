@@ -132,4 +132,4 @@
 .paint-fx-hint, .paint-fx-note { margin: 0; }
 .paint-fx-block { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .paint-fx-block > .paint-size-label { font-weight: 600; }
-.paint-fx-block .paint-slider { grid-template-columns: 48px minmax(0, 1fr) 54px; }
+.paint-fx-block .paint-slider { grid-template-columns: 64px minmax(0, 1fr) 54px; }

@@ -159,6 +159,8 @@ export class PaintSession {
   private lastPoint: { x: number; y: number } | null = null;
   private arrow: { at: number; key: string; entry: unknown } | null = null;
   private kbdActive = false;
+  /** キーボードで描いている間に、最後に渡した Shift（離すときも同じ Shift で終えて、プレビューと確定がずれないようにする）。 */
+  private kbdShift = false;
   private readonly now: () => number;
   /** 開いたときの絵。 */
   private readonly initial: Pixels;
@@ -788,7 +790,17 @@ export class PaintSession {
    * 縁取り・影は選択の外にもはみ出すので、確定した位置の選択範囲を「元にする中身」として使う。
    */
   setEffectPreview(op: PixelOp | null): void {
-    if (op && this.doc.floating && !this.drag) this.commitFloating();
+    if (op && this.doc.floating && !this.drag) {
+      this.commitFloating();
+      // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。出さずに知らせる
+      if (!this.doc.selection) {
+        this.preview = null;
+        this.previewEffect = false;
+        this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
+        this.onChange();
+        return;
+      }
+    }
     this.preview = op;
     this.previewEffect = op !== null;
     this.onChange();
@@ -960,7 +972,7 @@ export class PaintSession {
     if ((key !== 'Enter' && key !== ' ') || !this.kbdActive) return false;
     this.kbdActive = false;
     const c = this.cursorPos ?? this.lastCursor ?? { x: 0, y: 0 };
-    this.pointerUp({ x: c.x, y: c.y, button: 0, shift: false, alt: false, ctrl: false });
+    this.pointerUp({ x: c.x, y: c.y, button: 0, shift: this.kbdShift, alt: false, ctrl: false });
     return true;
   }
 
@@ -1000,7 +1012,7 @@ export class PaintSession {
     if (!this.kbdActive) return;
     this.kbdActive = false;
     const c = this.cursorPos ?? this.lastCursor ?? { x: 0, y: 0 };
-    this.pointerUp({ x: c.x, y: c.y, button: 0, shift: false, alt: false, ctrl: false });
+    this.pointerUp({ x: c.x, y: c.y, button: 0, shift: this.kbdShift, alt: false, ctrl: false });
   }
 
   /**
@@ -1015,6 +1027,7 @@ export class PaintSession {
       return true;
     }
     const c = this.cursorPos;
+    this.kbdShift = e.shift;
     this.kbdStarting = true;
     try {
       this.pointerDown({ x: c.x, y: c.y, button: 0, shift: e.shift, alt: false, ctrl: false });
@@ -1033,6 +1046,7 @@ export class PaintSession {
     const size = this.doc.size;
     this.setCursor({ x: clamp(c.x + dx, 0, size - 1), y: clamp(c.y + dy, 0, size - 1) });
     const n = this.cursorPos!;
+    if (this.kbdActive) this.kbdShift = shift;
     if (this.kbdActive) this.pointerMove({ x: n.x, y: n.y, button: 0, shift, alt: false, ctrl: false });
     this.announceCursor();
     this.onChange();

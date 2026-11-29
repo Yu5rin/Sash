@@ -62,13 +62,21 @@ describe('outlineOp：縁取り', () => {
     expect(t[3]).toBe('.ww#ww.');
   });
 
-  it('中身の下に重ねる：半透明の縁の中身は、その下に縁取りの色が透ける形で重なる（中身の画素は書き換わらない）', () => {
-    const px = createPixels(3, 3);
-    setPixel(px, 1, 1, { r: 255, g: 0, b: 0, a: 128 });
-    const before = getPixel(px, 1, 1);
+  it('半透明の画素の下にも縁取りが入る（透けた輪が残らない）。不透明な画素は変わらない', () => {
+    const px = createPixels(5, 1);
+    setPixel(px, 0, 0, RED);
+    setPixel(px, 1, 0, RED);
+    setPixel(px, 2, 0, { r: 255, g: 0, b: 0, a: 40 });
     outlineOp(1, 'corner', WHITE)(px, null);
-    expect(getPixel(px, 1, 1)).toEqual(before);
-    expect(getPixel(px, 0, 0)).toEqual(WHITE);
+    expect(getPixel(px, 0, 0)).toEqual(RED);
+    expect(getPixel(px, 1, 0)).toEqual(RED);
+    // 半透明の画素：下に白が入り、元の赤より白っぽく、アルファが増える（白の上に薄い赤が乗る）
+    const c = getPixel(px, 2, 0);
+    expect(c.a).toBe(255);
+    expect(c.g).toBeGreaterThan(150);
+    expect(c.r).toBe(255);
+    expect(getPixel(px, 3, 0)).toEqual(WHITE);
+    expect(getPixel(px, 4, 0).a).toBe(0);
   });
 
   it('選択範囲の外にもはみ出して書く（範囲は元にする中身だけを決める）。範囲の外の中身は元にならない', () => {
@@ -132,6 +140,18 @@ describe('shadowOp：影', () => {
     expect(covered(soft)).toBeGreaterThan(covered(hard));
   });
 
+  it('ぼかしは箱型を 2 回：既知の入力の値（半径 1 で 9×9 の中央の 1 画素）', () => {
+    const px = createPixels(9, 9);
+    setPixel(px, 4, 4, BLACK);
+    shadowOp(0, 0, BLACK, 100, 1)(px, null);
+    // 1 次元の重みは [1,2,3,2,1]/9。2 次元は積。1 回だけなら (6,4) は 0 になる
+    expect(getPixel(px, 5, 4).a).toBe(19);
+    expect(getPixel(px, 6, 4).a).toBe(9);
+    expect(getPixel(px, 5, 5).a).toBe(13);
+    expect(getPixel(px, 6, 6).a).toBe(3);
+    expect(getPixel(px, 7, 4).a).toBe(0);
+  });
+
   it('選択範囲の外へはみ出して書く。範囲の外の中身は影の元にならない', () => {
     const px = fromTable(['#...#']);
     shadowOp(1, 0, BLACK, 100, 0)(px, Uint8Array.from([255, 0, 0, 0, 0]));
@@ -147,7 +167,7 @@ describe('shadowOp：影', () => {
     expect(px.data.length).toBe(36);
   });
 
-  it('透明な画素の上にだけ付き、下にある不透明な画素の色は変わらない', () => {
+  it('下にある不透明な画素の色は変わらない', () => {
     const px = fromTable(['#r']);
     shadowOp(1, 0, BLACK, 100, 0)(px, null);
     expect(toTable(px)).toEqual(['#r']);
@@ -327,10 +347,63 @@ describe('セッション：プレビュー・適用・履歴', () => {
     expect(s.cursor).toEqual(c);
   });
 
-  it('履歴の上限：適用を重ねても 1 回 1 手で、上限（300 手）を超えない', () => {
+  it('履歴の上限（300 手）：超えると古い手が捨てられ、直近の 300 手は元に戻せる', () => {
     const s = fresh();
-    for (let i = 0; i < 12; i++) s.applyEffect('縁取り', outlineOp(1, 'corner', i % 2 ? WHITE : BLACK));
-    expect(s.history.count).toBeLessThanOrEqual(300);
-    expect(s.history.count).toBeGreaterThan(1);
+    // 毎回必ず絵が変わる加工（画素 (0,0) の赤を入れたり消したりする）
+    const flip = (px: ReturnType<typeof dot>) => {
+      const on = px.data[3] === 255;
+      px.data.set(on ? [0, 0, 0, 0] : [255, 0, 0, 255], 0);
+    };
+    const base = s.history.count;
+    for (let i = 0; i < 305; i++) s.applyEffect('反転', flip);
+    expect(base + 305).toBeGreaterThan(300);
+    expect(s.history.count).toBe(300);
+    // 直近の手は戻せる（305 回＝奇数なので、いまは赤が付いていて、1 つ戻すと消える）
+    expect(getPixel(s.doc.pixels, 0, 0).a).toBe(255);
+    s.undo();
+    expect(getPixel(s.doc.pixels, 0, 0).a).toBe(0);
+    for (let i = 0; i < 299; i++) expect(s.undo()).toBe(true);
+    expect(s.history.canUndo).toBe(false);
+    expect(s.undo()).toBe(false);
+  });
+
+  it('選択の外の中身は、影・縁取りの元にならない（適用でも、選択の外には中身を置かない）', () => {
+    const s = new PaintSession(16);
+    s.setColor('primary', RED);
+    s.setTool('rect');
+    s.setSettings({ shapeFill: 'fill' });
+    s.pointerDown(P(1, 1));
+    s.pointerUp(P(2, 2));
+    s.pointerDown(P(10, 10));
+    s.pointerUp(P(11, 11));
+    s.setTool('select');
+    s.pointerDown(P(1, 1));
+    s.pointerMove(P(2, 2));
+    s.pointerUp(P(2, 2));
+    s.applyEffect('影', shadowOp(0, 3, BLACK, 100, 0));
+    // 選択の中身（左上）の影は付き、選択の外（右下）の中身の影は付かない
+    expect(getPixel(s.doc.pixels, 1, 5).a).toBe(255);
+    expect(getPixel(s.doc.pixels, 10, 14).a).toBe(0);
+    s.applyEffect('縁取り', outlineOp(1, 'corner', WHITE));
+    expect(getPixel(s.doc.pixels, 0, 0)).toEqual(WHITE);
+    expect(getPixel(s.doc.pixels, 9, 9).a).toBe(0);
+  });
+
+  it('浮いた選択を全部キャンバスの外へ出したあとは、プレビューを出さず、知らせる（全体が対象にならない）', () => {
+    const s = fresh();
+    s.setTool('select');
+    s.pointerDown(P(6, 6));
+    s.pointerMove(P(9, 9));
+    s.pointerUp(P(9, 9));
+    s.pointerDown(P(7, 7));
+    s.pointerMove(P(40, 40));
+    s.pointerUp(P(40, 40));
+    expect(s.doc.floating).not.toBeNull();
+    const said: string[] = [];
+    s.onAnnounce = (m) => said.push(m);
+    s.setEffectPreview(outlineOp(1, 'corner', WHITE));
+    expect(s.preview).toBeNull();
+    expect(s.previewEffect).toBe(false);
+    expect(said.join('')).toContain('絵の外');
   });
 });

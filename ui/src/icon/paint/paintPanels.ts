@@ -495,6 +495,8 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
   return {
     el: h('div', { class: 'paint-image' },
       scope,
+      // 縁取り・影は、［画像］タブを開いてすぐ見えるよう、いちばん上に置く（スクロールしなくても区画が見える）
+      effects.el,
       section(t('選択'),
         h('div', { class: 'paint-actions' },
           small(t('すべて選択'), t('絵の全体を選びます (Ctrl+A)'), () => session.selectAllPixels()),
@@ -513,8 +515,7 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
             session.resizeCanvas(Number(sizeSel.value) as CanvasSize, modeSel.value as ResizeMode);
             hooks.afterResize();
           }),
-          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins()))),
-      effects.el),
+          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins())))),
     sync() {
       effects.sync();
       scope.textContent = session.doc.selection || session.doc.floating ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');

@@ -332,4 +332,5 @@ export const en: Readonly<Record<string, string>> = {
   '影を付けました': 'Shadow added',
   'プレビューをやめる': 'Cancel preview',
   'プレビューを捨てます。値はそのまま残ります': 'Discards the preview. The values stay as they are.',
+  '動かした選択が絵の外に出ているので、縁取り・影は付けられません': 'The moved selection is outside the picture, so an outline / shadow cannot be added.',
 };

@@ -68,12 +68,12 @@ function underlay(dst: Pixels, color: Rgba, alpha: (p: number) => number): void 
   }
 }
 
-/** 縁取り：中身の外側にだけ color を付け、中身の下に重ねる。mask は元にする中身の範囲で、書き込みは切らない。 */
+/** 縁取り：中身の外側に color を付け、中身の下に重ねる（半透明の画素の下にも入る。不透明な画素は変わらない）。mask は元にする中身の範囲で、書き込みは切らない。 */
 export function outlineOp(width: number, shape: OutlineShape, color: Rgba): PixelOp {
   return (px, mask) => {
     const src = sourceMap(px, mask);
     const area = dilateAlpha(px, width, shape, mask);
-    underlay(px, color, (p) => (area[p] !== 0 && src[p] === 0 ? color.a : 0));
+    underlay(px, color, (p) => (area[p] !== 0 && (src[p] === 0 || px.data[p * 4 + 3]! < 255) ? color.a : 0));
   };
 }
 

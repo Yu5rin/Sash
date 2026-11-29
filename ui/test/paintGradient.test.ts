@@ -411,3 +411,37 @@ describe('キーボードのカーソルでも使える（押す・動かす・�
     expect(s.history.count).toBe(0);
   });
 });
+
+describe('キーボードで描くとき：離したあとの確定が、プレビューと一致する（Shift+矢印のあと）', () => {
+  for (const tool of ['gradient', 'line', 'rect', 'ellipse'] as const) {
+    it(`${tool}：カーソルを出す → Space → ↓ → Shift+→ → 離す。プレビューの画素と確定後の画素が同じ`, () => {
+      const s = new PaintSession(16);
+      s.setColor('primary', RED);
+      s.setColor('secondary', BLUE);
+      s.setTool(tool);
+      s.key({ key: 'ArrowRight', ctrl: true, shift: false, alt: false });
+      s.key(key(' '));
+      s.key(key('ArrowDown'));
+      s.key(key('ArrowRight', { shift: true }));
+      const preview = [...s.displayPixels().data];
+      expect(s.dragging).toBe(true);
+      s.keyUp(' ');
+      expect(s.dragging).toBe(false);
+      expect([...s.doc.pixels.data]).toEqual(preview);
+      expect(preview.some((v) => v !== 0)).toBe(true);
+    });
+  }
+
+  it('ウィンドウが離れたとき（releaseKeyboard）も、プレビューのまま確定する', () => {
+    const s = new PaintSession(16);
+    s.setColor('primary', RED);
+    s.setTool('line');
+    s.key({ key: 'ArrowRight', ctrl: true, shift: false, alt: false });
+    s.key(key(' '));
+    s.key(key('ArrowDown'));
+    s.key(key('ArrowRight', { shift: true }));
+    const preview = [...s.displayPixels().data];
+    s.releaseKeyboard();
+    expect([...s.doc.pixels.data]).toEqual(preview);
+  });
+});
