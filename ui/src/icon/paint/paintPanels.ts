@@ -428,17 +428,21 @@ export interface ImageHooks {
   afterResize(): void;
 }
 
-/** 縁取り・影の区画を開いているか（画面を開いている間は覚える。開くたびに閉じた状態に戻さない）。 */
-let fxOpen = false;
-
 /** 縁取り・影（SPEC §27.3）。値を変えるとプレビュー（見た目だけ）に出て、［適用］で 1 手になる。透明部分を守るは効かない。 */
 function buildEffectsSection(session: PaintSession): Panel {
+  // 区画を開いているか。ダイアログごとに閉じた状態から始め、開いている間（同じ画面の中）は覚える
+  let fxOpen = false;
   const outline: { width: number; shape: OutlineShape; color: Rgba } = { width: 1, shape: 'corner', color: { r: 255, g: 255, b: 255, a: 255 } };
   const shadow = { dx: 1, dy: 1, color: { r: 0, g: 0, b: 0, a: 255 } as Rgba, opacity: 40, blur: 0 };
   const outlineOpNow = () => outlineOp(outline.width, outline.shape, { ...outline.color });
   const shadowOpNow = () => shadowOp(shadow.dx, shadow.dy, { ...shadow.color }, shadow.opacity, shadow.blur);
-  const previewOutline = () => session.setEffectPreview(outlineOpNow());
-  const previewShadow = () => session.setEffectPreview(shadowOpNow());
+  // プレビューを断られたとき（preview が null のまま）は、見える形でも知らせる
+  const showPreview = (op: ReturnType<typeof outlineOpNow>) => {
+    session.setEffectPreview(op);
+    refused.hidden = session.preview !== null;
+  };
+  const previewOutline = () => showPreview(outlineOpNow());
+  const previewShadow = () => showPreview(shadowOpNow());
 
   const widthRow = sliderRow(t('太さ'), 1, OUTLINE_WIDTH_MAX, outline.width, (v) => { outline.width = v; previewOutline(); }, t('縁取りの太さ（画素）'));
   const shapeSel = h('select', { 'aria-label': t('縁取りの形'), title: t('角まで：斜めにも広げて、四角く囲みます（8 方向）。丸：上下左右だけに広げます（4 方向。太さ 1 では角が付きません）'), dataset: { fx: 'outline-shape' },
@@ -455,15 +459,25 @@ function buildEffectsSection(session: PaintSession): Panel {
   const lockNote = h('p', { class: 'muted small paint-fx-note', role: 'status', hidden: true }, t('透明部分を守る設定は、縁取り・影には効きません（透明な所に足すための機能です）'));
   const fxButton = (text: string, title: string, key: string, onclick: () => void) => h('button', { type: 'button', class: 'small', title, dataset: { fx: key }, onclick }, text) as HTMLButtonElement;
   const done = (message: string) => session.onAnnounce(message);
+  // ［適用］を断ったとき（浮いた選択が全部絵の外）に、画面に見える形でも知らせる欄
+  const refused = h('p', { class: 'small paint-fx-refused', role: 'alert', hidden: true }, t('動かした選択が絵の外に出ているので、縁取り・影は付けられません')) as HTMLElement;
+  const applyFx = (label: string, op: ReturnType<typeof outlineOpNow>, message: string) => {
+    const ok = session.applyEffect(label, op);
+    refused.hidden = ok;
+    if (ok) done(message);
+  };
 
   return {
     // 区画が大きく、開いたままだと［選択］などの操作が表示領域の外へ押し出されるので、折りたたんでおく（開閉は、この画面を開いている間は覚える）
     el: h('details', { class: 'paint-section paint-fx', open: fxOpen, ontoggle: (e: Event) => {
       fxOpen = (e.target as HTMLDetailsElement).open;
+      // 閉じると［やめる］［適用］が隠れるので、プレビュー中なら捨てる（Esc と同じ）
+      if (!fxOpen && session.preview && session.previewEffect) session.setEffectPreview(null);
     } },
       h('summary', null, t('縁取り・影')),
       h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます')),
       lockNote,
+      refused,
       h('div', { class: 'paint-fx-block' },
         h('span', { class: 'paint-size-label' }, t('縁取り')),
         widthRow.el,
@@ -472,7 +486,7 @@ function buildEffectsSection(session: PaintSession): Panel {
           small(t('前景色'), t('前景色を、縁取りの色にします'), () => { outline.color = { ...session.primary }; outlineColor.set(outline.color); previewOutline(); })),
         h('div', { class: 'paint-actions' },
           fxButton(t('プレビュー'), t('縁取りを、見た目だけに出します'), 'outline-preview', previewOutline),
-          fxButton(t('適用'), t('縁取りを付けます（元に戻せます）'), 'outline-apply', () => { session.applyEffect(t('縁取り'), outlineOpNow()); done(t('縁取りを付けました')); }))),
+          fxButton(t('適用'), t('縁取りを付けます（元に戻せます）'), 'outline-apply', () => applyFx(t('縁取り'), outlineOpNow(), t('縁取りを付けました'))))),
       h('div', { class: 'paint-fx-block' },
         h('span', { class: 'paint-size-label' }, t('影')),
         dxRow.el, dyRow.el,
@@ -480,7 +494,7 @@ function buildEffectsSection(session: PaintSession): Panel {
         shadowOpacity.el, blurRow.el,
         h('div', { class: 'paint-actions' },
           fxButton(t('プレビュー'), t('影を、見た目だけに出します'), 'shadow-preview', previewShadow),
-          fxButton(t('適用'), t('影を付けます（元に戻せます）'), 'shadow-apply', () => { session.applyEffect(t('影'), shadowOpNow()); done(t('影を付けました')); }))),
+          fxButton(t('適用'), t('影を付けます（元に戻せます）'), 'shadow-apply', () => applyFx(t('影'), shadowOpNow(), t('影を付けました'))))),
       h('div', { class: 'paint-actions' },
         fxButton(t('プレビューをやめる'), t('プレビューを捨てます。値はそのまま残ります'), 'cancel', () => session.setEffectPreview(null)))),
     sync() {
@@ -501,8 +515,6 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
   return {
     el: h('div', { class: 'paint-image' },
       scope,
-      // 縁取り・影は、［画像］タブを開いてすぐ見えるよう、いちばん上に置く（スクロールしなくても区画が見える）
-      effects.el,
       section(t('選択'),
         h('div', { class: 'paint-actions' },
           small(t('すべて選択'), t('絵の全体を選びます (Ctrl+A)'), () => session.selectAllPixels()),
@@ -521,7 +533,9 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
             session.resizeCanvas(Number(sizeSel.value) as CanvasSize, modeSel.value as ResizeMode);
             hooks.afterResize();
           }),
-          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins())))),
+          small(t('余白をカット'), t('描かれた部分の囲みを、キャンバスの中央に寄せます（大きさは変えません）'), () => session.trimMargins()))),
+      // 縁取り・影は、よく使う［選択］などの操作を表示領域の外へ押し出さないよう、いちばん下に置く（閉じた区画の見出しは、スクロールすると見える）
+      effects.el),
     sync() {
       effects.sync();
       scope.textContent = session.doc.selection || session.doc.floating ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');

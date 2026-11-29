@@ -2321,8 +2321,7 @@ console.log('== 32. 縁取り 1 と影 (1,1)：プレビュー → 適用 → �
   check('［画像］タブに「縁取り・影」の区画が出る（既定は閉じている）', (await page.locator('.paint-fx:visible').count()) === 1 && (await page.locator('.paint-fx').getAttribute('open')) === null);
   // :visible は、スクロールで隠れていても真になる。要素の矩形が、タブの中身の枠に入っているかを確かめる
   const inFrame = (what) => page.evaluate((w) => { const el = w === 'summary' ? document.querySelector('.paint-fx > summary') : [...document.querySelectorAll('.paint-image button')].find((e) => e.textContent.trim() === w); if (!el) return false; const h = el.getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.height > 0 && h.top >= b.top - 1 && h.bottom <= b.bottom + 1; }, what);
-  check('閉じた状態でも、区画の見出しが表示領域に入っている（1366×700）', await inFrame('summary'));
-  check('閉じた状態でも、［すべて選択］が表示領域に入っている（押し出されない）', await inFrame('すべて選択'));
+  check('閉じた状態でも、［すべて選択］と、最後の行の［余白をカット］が表示領域に入っている（1366×700。押し出されない）', (await inFrame('すべて選択')) && (await inFrame('余白をカット')));
   await page.locator('.paint-fx > summary').click();
   check('見出しを押すと開く', (await page.locator('.paint-fx').getAttribute('open')) !== null && (await page.locator('[data-fx="outline-preview"]:visible').count()) === 1);
   const px0 = await paintPreview(page);
@@ -2384,6 +2383,50 @@ console.log('== 33. 英語の画面：グラデーション・縁取り・影');
   check('English：見出しが見える', inView);
   await page.screenshot({ path: `${SHOTS}/95-en-fx.png` });
   await page.close();
+}
+
+console.log('== 34. 縁取り・影：選択が絵の外のときの［適用］は見える形で断る／区画を閉じるとプレビューを捨てる／ダイアログを開いた直後は閉じている');
+{
+  const page = await newPage();
+  await openIconEditor(page);
+  await drawNew(page, 16);
+  const S = 16;
+  await setPrimary(page, '#ff0000');
+  await page.keyboard.press('p');
+  await drag(page, S, [[7, 7], [9, 9]]);
+  await page.keyboard.press('m');
+  await drag(page, S, [[6, 6], [10, 10]]);
+  // 選択の中をつかんで、絵の外（右）へ動かす
+  await drag(page, S, [[8, 8], [26, 8]]);
+  await page.locator('#paint-tab-image').click();
+  check('ダイアログを開いた直後の区画は閉じている', (await page.locator('.paint-fx').getAttribute('open')) === null);
+  await page.locator('.paint-fx > summary').click();
+  await page.locator('[data-fx="outline-apply"]:visible').click();
+  await page.waitForTimeout(300);
+  const live = (await page.locator('.modal-backdrop').last().locator('.paint-editor > .sr-only[aria-live]').textContent()) ?? '';
+  check('断られたとき、画面に見える表示が出る', (await page.locator('.paint-fx-refused:visible').count()) === 1 && /絵の外/.test((await page.locator('.paint-fx-refused').textContent()) ?? ''));
+  check('断られたとき、読み上げに「付けました」は出ない', !/付けました/.test(live) && /絵の外/.test(live), live);
+  await page.screenshot({ path: `${SHOTS}/96-fx-refused.png` });
+  await page.close();
+
+  const p2 = await newPage();
+  await openIconEditor(p2);
+  await drawNew(p2, 16);
+  await setPrimary(p2, '#ff0000');
+  await p2.keyboard.press('p');
+  await click(p2, 16, 8, 8);
+  await p2.locator('#paint-tab-image').click();
+  await p2.locator('.paint-fx > summary').click();
+  await p2.locator('[data-fx="outline-preview"]:visible').click();
+  await p2.waitForTimeout(250);
+  const k = (await paintPreview(p2)).width / 16;
+  check('プレビューが出る', (await paintPreview(p2)).data[((8 * k * (16 * k)) + 7 * k) * 4 + 3] === 255);
+  await p2.locator('.paint-fx > summary').click();
+  await p2.waitForTimeout(250);
+  const px = await paintPreview(p2);
+  check('区画を閉じると、プレビューを捨てる', px.data[((8 * k * (16 * k)) + 7 * k) * 4 + 3] === 0);
+  await p2.keyboard.press('Escape');
+  await p2.close();
 }
 
 await browser.close();

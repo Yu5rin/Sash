@@ -106,17 +106,34 @@ describe('outlineOp：縁取り', () => {
       expect(equalPixels(px, before)).toBe(true);
     });
 
-    it('(2) 影を付けてから縁取り：影の内側の画素は不透明に埋まらない', () => {
-      const px = createPixels(12, 12);
+    it('(2) 影を付けてから縁取り：影の内側（透明に面していない画素）は、不透明に埋まらない', () => {
+      const px = createPixels(14, 14);
       for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) setPixel(px, x, y, RED);
-      shadowOp(1, 1, BLACK, 40, 0)(px, null);
+      shadowOp(3, 3, BLACK, 40, 0)(px, null);
+      const shadow = { r: 0, g: 0, b: 0, a: 102 };
+      expect(getPixel(px, 8, 8)).toEqual(shadow);
       outlineOp(1, 'corner', WHITE)(px, null);
-      // 赤は影の上を覆っているので、影のうち透明に面した画素（右の列）だけが、縁取りの下に入って不透明になる
-      const c = getPixel(px, 7, 6);
-      expect(c.a).toBe(255);
-      // 赤い中身は変わらない
+      // 影のうち、赤と影に囲まれて透明に面していない画素は変わらない
+      expect(getPixel(px, 7, 7)).toEqual(shadow);
+      expect(getPixel(px, 8, 8)).toEqual(shadow);
+      // 透明に面した影の縁は、下に縁取りが入る
+      expect(getPixel(px, 9, 8).a).toBe(255);
       expect(getPixel(px, 4, 4)).toEqual(RED);
     });
+
+    for (const shape of ['corner', 'round'] as const) {
+      for (const width of [1, 2, 3]) {
+        it(`太さ ${width}・${shape}：一様な半透明の図形は、外に面した 1 周より内側が変わらない`, () => {
+          const px = createPixels(17, 17);
+          for (let y = 4; y < 13; y++) for (let x = 4; x < 13; x++) setPixel(px, x, y, half);
+          outlineOp(width, shape, WHITE)(px, null);
+          for (let y = 5; y < 12; y++) for (let x = 5; x < 12; x++) expect(getPixel(px, x, y), `(${x},${y})`).toEqual(half);
+          // 外に面した 1 周は、下に縁取りが入って不透明になる
+          expect(getPixel(px, 4, 8).a).toBe(255);
+          expect(getPixel(px, 8, 4).a).toBe(255);
+        });
+      }
+    }
 
     it('(2) 厚い半透明の影（3×3 以上）の内側は、縁取りで不透明にならない', () => {
       const px = createPixels(12, 12);
@@ -265,6 +282,11 @@ describe('セッション：プレビュー・適用・履歴', () => {
     s.pointerUp(P(9, 9));
     return s;
   };
+
+  it('適用に成功したときは true', () => {
+    const s = fresh();
+    expect(s.applyEffect('縁取り', outlineOp(1, 'corner', WHITE))).toBe(true);
+  });
 
   it('プレビューは見た目だけ。適用で 1 手になり、元に戻せる', () => {
     const s = fresh();
@@ -417,8 +439,8 @@ describe('セッション：プレビュー・適用・履歴', () => {
       const before = clonePixels(s.doc.pixels);
       const said: string[] = [];
       s.onAnnounce = (m) => said.push(m);
-      s.applyEffect('縁取り', outlineOp(1, 'corner', WHITE));
-      s.applyEffect('影', shadowOp(1, 1, BLACK, 100, 0));
+      expect(s.applyEffect('縁取り', outlineOp(1, 'corner', WHITE))).toBe(false);
+      expect(s.applyEffect('影', shadowOp(1, 1, BLACK, 100, 0))).toBe(false);
       expect(equalPixels(s.doc.pixels, before)).toBe(true);
       expect(s.history.count).toBe(n);
       expect(s.doc.floating).not.toBeNull();

@@ -769,15 +769,16 @@ export class PaintSession {
     return maskBounds(placeMask(f.mask, f.pixels.width, f.pixels.height, f.x, f.y, this.doc.size), this.doc.size) === null;
   }
 
-  /** 選択範囲（なければ全体）に、縁取り・影を適用する（1 手）。選択の外にもはみ出して書く。浮いた選択は先に確定する（SPEC §27.3）。 */
-  applyEffect(label: string, op: PixelOp): void {
+  /** 選択範囲（なければ全体）に、縁取り・影を適用する（1 手）。断ったとき（浮いた選択が全部絵の外）は false。選択の外にもはみ出して書く。浮いた選択は先に確定する（SPEC §27.3）。 */
+  applyEffect(label: string, op: PixelOp): boolean {
     if (this.floatingOutsideCanvas()) {
       this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
-      return;
+      return false;
     }
     this.step(label, () => {
       applyEffectOp(this.doc, op);
     });
+    return true;
   }
 
   /** プレビュー中の色の変更・縁取り・影を、そのまま適用する（［完了］のときに使う）。プレビューがなければ何もしない。 */

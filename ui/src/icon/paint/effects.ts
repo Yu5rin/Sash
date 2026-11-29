@@ -71,7 +71,7 @@ function underlay(dst: Pixels, color: Rgba, alpha: (p: number) => number): void 
 /**
  * 縁取り：中身の外側に color を付け、中身の下に重ねる。mask は元にする中身の範囲で、書き込みは切らない。
  * 中身の内側の半透明の画素（一様に半透明の図形・影・ぼかしの内側）は変えない。縁取りが入るのは、
- * 中身の外（アルファ 0）と、**太さ以内にアルファ 0 の画素がある半透明の画素**（外に面した半透明の縁。下に入れないと透けた輪が残る）だけ。
+ * 中身の外（アルファ 0）と、**アルファ 0 の画素に隣り合う半透明の画素**（外に面した半透明の縁。下に入れないと透けた輪が残る）だけ。
  * 不透明な画素は変わらない。
  */
 export function outlineOp(width: number, shape: OutlineShape, color: Rgba): PixelOp {
@@ -81,7 +81,8 @@ export function outlineOp(width: number, shape: OutlineShape, color: Rgba): Pixe
     // 元の絵のアルファ 0 の画素を、同じ太さ・形で広げた範囲（その中にある半透明の画素が、外に面した縁）
     const holes = createPixels(px.width, px.height);
     for (let p = 0; p < px.width * px.height; p++) if (px.data[p * 4 + 3] === 0) holes.data[p * 4 + 3] = 255;
-    const nearHole = dilateAlpha(holes, width, shape);
+    // 透けた輪を防ぐのに要るのは、外に面した 1 周だけ。太さに関係なく 1 画素だけ広げる（太さ分だと、内側の半透明まで埋まる）
+    const nearHole = dilateAlpha(holes, 1, shape);
     underlay(px, color, (p) => (area[p] !== 0 && (src[p] === 0 || (px.data[p * 4 + 3]! < 255 && nearHole[p] !== 0)) ? color.a : 0));
   };
 }

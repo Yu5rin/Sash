@@ -136,3 +136,5 @@
 .paint-fx > summary { cursor: pointer; padding: var(--sp-1) 0; font-size: var(--fs-xs); font-weight: 600; color: var(--text-subtle); border-bottom: 1px solid var(--border); }
 .paint-fx > summary:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .paint-fx[open] > summary { margin-bottom: var(--sp-1); }
+.paint-fx-refused { margin: 0; color: var(--warning-text); line-height: 1.5; }
+.paint-fx-refused[hidden] { display: none; }
