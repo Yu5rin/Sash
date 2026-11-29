@@ -558,8 +558,10 @@ const mockRevision = (e: MockLibraryEntry) => `r${e.rev}`;
 const mockPending = new Set<string>();
 /** 回復待ちのうち、出口を使えない（退避が壊れている・journal が読めない）もの。 */
 const mockNoExit = new Set<string>();
+/** ほかで保存中（錠が取れない）のもの。 */
+const mockBusy = new Set<string>();
 let mockConflictAlways = false;
-const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id), canRestoreSaved: mockPending.has(e.id) && !mockNoExit.has(e.id), folder: t('(ブラウザ実行中)') });
+const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id) && !mockBusy.has(e.id), busy: mockBusy.has(e.id), canRestoreSaved: mockPending.has(e.id) && !mockNoExit.has(e.id), folder: t('(ブラウザ実行中)') });
 // 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
 // 開発時（vite dev）だけ。製品のビルドからは外れる
 if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webview) {
@@ -573,6 +575,13 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webv
       else mockPending.delete(id);
       if (on && noExit) mockNoExit.add(id);
       else mockNoExit.delete(id);
+    },
+    setBusy: (id: string, on = true) => {
+      if (on) mockBusy.add(id);
+      else mockBusy.delete(id);
+    },
+    remove: (id: string) => {
+      mockLibrary.delete(id);
     },
     conflictAlways: (on: boolean) => {
       mockConflictAlways = on;

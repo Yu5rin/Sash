@@ -683,6 +683,104 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         Assert.False(Journal(sc.Root, sc.Id));
     }
 
+    [Theory]
+    [InlineData("journal.delete")]
+    [InlineData("cleanup.png")]
+    [InlineData("cleanup.source")]
+    [InlineData("cleanup.json")]
+    [InlineData("cleanup.gen")]
+    public void 読めないjournalの片づけは_journalを先に消すので_どの段階で落ちても回復待ちにならない(string step)
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.png");
+        File.WriteAllText(JournalPath(sc), "repl");
+        var lib = new IconLibrary(sc.Root) { Fault = s => { if (s == step) { throw new Crash(); } } };
+
+        // 本体が退避の A と一致するので、片づけにかかる。その途中で落ちる
+        Assert.Throws<Crash>(() => lib.ReadDetail(sc.Id));
+
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+        Assert.False(d.Pending);
+        Assert.True(Live(sc.Root, sc.Id).Same(sc.A));
+        Assert.True(Prev(sc.Root, sc.Id).Same(sc.P));
+        // journal が先に消えるので、残るのは孤立した退避だけ（journal がある＝回復待ち、にはならない）
+        Assert.False(Journal(sc.Root, sc.Id) && step != "journal.delete");
+    }
+
+    [Fact]
+    public void 削除は_止まった保存の途中なら_退避のAと本体を別の場所へ残してから消す()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), ZJson(sc.A));
+        var mixed = Live(sc.Root, sc.Id);
+        var lib = new IconLibrary(sc.Root);
+        Assert.True(lib.ReadDetail(sc.Id)!.CanRestoreSaved);
+
+        lib.Delete(sc.Id);
+
+        Assert.False(File.Exists(Path.Combine(sc.Root, sc.Id + ".json")));
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(InQuarantine(sc, sc.A));
+        Assert.True(InQuarantine(sc, mixed));
+    }
+
+    [Fact]
+    public void 本体のjsonが消えたときの回復も_退避のAを別の場所へ残してから片づける()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.Delete(Path.Combine(sc.Root, sc.Id + ".json"));
+
+        Assert.Null(new IconLibrary(sc.Root).ReadDetail(sc.Id));
+
+        Assert.False(Journal(sc.Root, sc.Id));
+        Assert.True(InQuarantine(sc, sc.A));
+    }
+
+    [Fact]
+    public void R1_jsonが壊れた回復待ちのアイコンは_例外にせず状態を返し_一覧にも出る()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), "{ これは壊れた json");
+        var lib = new IconLibrary(sc.Root);
+
+        var d = lib.ReadDetail(sc.Id)!;
+
+        Assert.True(d.Pending);
+        Assert.True(d.CanRestoreSaved);
+        var item = Assert.Single(lib.List(), i => i.Id == sc.Id);
+        Assert.Equal(sc.Id, item.Name);
+        Assert.True(lib.Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved).Ok);
+        Assert.Equal(NameOf(sc.Root, sc.Id), lib.List().Single(i => i.Id == sc.Id).Name);
+    }
+
+    [Theory]
+    [InlineData("next.dir")]
+    [InlineData("next.png")]
+    [InlineData("next.gen")]
+    [InlineData("journal.write")]
+    [InlineData("live.png")]
+    [InlineData("live.json")]
+    [InlineData("prev.png")]
+    [InlineData("prev.gen")]
+    [InlineData("cleanup.png")]
+    [InlineData("journal.delete")]
+    public void 上書きは_確認で出る例外InvalidOperationExceptionも_失敗の結果にして外へ出さない(string step)
+    {
+        using var sc = Scenario.Create();
+        sc.Lib.Fault = s => { if (s == step) { throw new InvalidOperationException("確認に落ちた"); } };
+
+        var r = sc.Lib.Replace(sc.Id, sc.RevA, [9], null, null, null, null, null, null);
+
+        // 例外で外へ出ないこと。本体が B か A のどちらかで、版は失われない
+        sc.Lib.Fault = null;
+        var d = new IconLibrary(sc.Root).ReadDetail(sc.Id)!;
+        _ = r;
+        Assert.True(d.Pending || Live(sc.Root, sc.Id).Same(sc.A) || Live(sc.Root, sc.Id).Png!.SequenceEqual(new byte[] { 9 }));
+    }
+
     [Fact]
     public void ほかで書き込み中は回復待ちではなく書き込み中として返す()
     {
@@ -1287,8 +1385,10 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
             set.Add(Rev(prev));
         }
 
+        // 退避は、有効の印（.gen）が中身と合うときだけ数える（回復の経路で使えない退避は、残っているとは言えない）
         var next = Next(root, id);
-        if (next.Json is not null || next.Png is not null)
+        var nextGen = Path.Combine(root, ".previous", ".next", id + ".gen");
+        if ((next.Json is not null || next.Png is not null) && File.Exists(nextGen) && File.ReadAllText(nextGen).Split('\n')[0] == Rev(next))
         {
             set.Add(Rev(next));
         }
@@ -1631,6 +1731,25 @@ public class IconLibraryFaultTests(ITestOutputHelper output)
         Assert.Equal(Rev(y), File.ReadAllText(Path.Combine(dir, sc.Id + "." + tag + ".ok")));
         Assert.Equal(new byte[] { 2 }, File.ReadAllBytes(Path.Combine(dir, sc.Id + "." + tag + ".png")));
         Assert.True(HasCompleteCopy(sc, sc.A));
+    }
+
+    [Fact]
+    public void 合わない古い完全さの印は_書き直しの前に消す_途中で落ちても印だけが残らない()
+    {
+        using var sc = Scenario.Create();
+        CrashAt(sc, "replace", "live.json");
+        File.WriteAllText(Path.Combine(sc.Root, sc.Id + ".json"), ZJson(sc.A));
+        var current = Live(sc.Root, sc.Id);
+        var dir = Path.Combine(sc.Root, ".previous", ".quarantine");
+        Directory.CreateDirectory(dir);
+        var tag = Rev(current)[..16];
+        File.WriteAllText(Path.Combine(dir, sc.Id + "." + tag + ".ok"), Rev(current));
+        File.WriteAllBytes(Path.Combine(dir, sc.Id + "." + tag + ".png"), []);
+        var lib = new IconLibrary(sc.Root) { Fault = s => { if (s == "q.png") { throw new Crash(); } } };
+
+        Assert.Throws<Crash>(() => lib.Resolve(sc.Id, IconLibrary.ResolveChoice.RestoreSaved));
+
+        Assert.False(File.Exists(Path.Combine(dir, sc.Id + "." + tag + ".ok")));
     }
 
     [Fact]

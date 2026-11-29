@@ -86,7 +86,18 @@ public sealed partial class IconLibrary(string root)
     public IReadOnlyList<LibraryIcon> List()
     {
         RecoverAll();
-        return Enumerate().OrderByDescending(i => i.CreatedAt).ToList();
+        var icons = Enumerate().ToList();
+        // json が壊れた回復待ちのアイコンも、一覧から消さない（消えると、利用者が回復も削除もできない）。名前は id の仮の項目にする
+        var seen = icons.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in PreparingIds())
+        {
+            if (!seen.Contains(id) && File.Exists(MetaPath(id)) && File.Exists(PngPath(id)))
+            {
+                icons.Add(new LibraryIcon { Id = id, Name = id });
+            }
+        }
+
+        return icons.OrderByDescending(i => i.CreatedAt).ToList();
     }
 
     /// <summary>途中で止まった操作（journal）が残っているアイコンを、すべて回復する（一覧を開くとき）。</summary>
@@ -228,6 +239,8 @@ public sealed partial class IconLibrary(string root)
         Checked(id);
         using (TakeLockIfPresent(id))
         {
+            // 規則 N：止まった保存の途中（journal と有効な退避がある）で消すとき、A（と、他に複製のない本体）は、消す前に .quarantine へ残す
+            KeepBeforeDrop(id, Read(LivePaths(id)));
             foreach (var p in new[] { MetaPath(id), PngPath(id), SourcePath(id) })
             {
                 if (File.Exists(p))
@@ -248,6 +261,30 @@ public sealed partial class IconLibrary(string root)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 錠が消せなくても、一覧には出ない
+        }
+    }
+
+    /// <summary>
+    /// 止まった保存（journal）が残っていて、退避が有効なとき、前の版・退避を消す前に、退避の A と本体（他に同じ revision の複製がなければ）を
+    /// .quarantine へ残す（規則 N）。journal が読めなくても、有効な退避があれば残す。残せなければ IOException（消さずに失敗する）。
+    /// </summary>
+    private void KeepBeforeDrop(string id, Snapshot live)
+    {
+        if (!File.Exists(NextPath(id, ".journal")) || ValidNext(id) is not { } next)
+        {
+            return;
+        }
+
+        var revA = RevisionOf(next.Snap);
+        Quarantine(id, next.Snap);
+        if (live.Json is not null && live.Png is not null && RevisionOf(live) != revA)
+        {
+            var created = ReadJournal(id).Dto?.Created;
+            var prev = created is null ? null : ValidPrevious(id, created);
+            if (prev is null || RevisionOf(prev) != RevisionOf(live))
+            {
+                Quarantine(id, live);
+            }
         }
     }
 
@@ -479,6 +516,13 @@ public sealed partial class IconLibrary(string root)
             }
         }
 
+        // 合わない古い印は、書き直す前に消す（書き直しの途中で落ちたとき、印だけが残って「ある」と数えられないように）
+        if (File.Exists(ok))
+        {
+            Step("q.ok.delete");
+            File.Delete(ok);
+        }
+
         Put("q.png", QuarantinePath(id, tag, ".png"), snap.Png, durable: true);
         Put("q.source", QuarantinePath(id, tag, ".source"), snap.Source, durable: true);
         Put("q.json", QuarantinePath(id, tag, ".json"), snap.Json, durable: true);
@@ -489,13 +533,17 @@ public sealed partial class IconLibrary(string root)
     /// 有効の印（.gen）を書く。規則 V は、呼び出し側の作りで守る（.gen を書く 2 か所は、どちらも journal の A・B と同じ revision の組しか渡さない）。
     /// ここでの確認は、作りを間違えたときの最後の砦（記録済みの版でなければ、書かずに例外）。
     /// </summary>
-    internal void PutGen(string step, string path, Snapshot s, string genText, ISet<string> known, bool durable = false)
+    private static void RequireKnown(Snapshot s, ISet<string> known)
     {
         if (!known.Contains(RevisionOf(s)))
         {
             throw new InvalidOperationException("記録されていない版に、有効の印は書けません。");
         }
+    }
 
+    internal void PutGen(string step, string path, Snapshot s, string genText, ISet<string> known, bool durable = false)
+    {
+        RequireKnown(s, known);
         Put(step, path, System.Text.Encoding.UTF8.GetBytes(genText), durable);
     }
 
@@ -523,13 +571,29 @@ public sealed partial class IconLibrary(string root)
             return null;
         }
 
-        var icon = JsonSerializer.Deserialize<LibraryIcon>(snap.Json, Json);
-        if (icon is null || !IsValidId(icon.Id))
+        // 回復待ち・ほかで保存中のときは、json が壊れていても例外にせず、状態（pending・busy・canRestoreSaved）を返す（UI が出口か案内を出せるように）
+        var unsettled = recovery is Recovery.Pending or Recovery.Busy;
+        LibraryIcon? icon;
+        try
         {
-            return null;
+            icon = JsonSerializer.Deserialize<LibraryIcon>(snap.Json, Json);
+        }
+        catch (JsonException) when (unsettled)
+        {
+            icon = null;
         }
 
-        var png = snap.Png ?? throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found."));
+        if (icon is null || !IsValidId(icon.Id))
+        {
+            if (!unsettled)
+            {
+                return null;
+            }
+
+            icon = new LibraryIcon { Id = id, Name = id };
+        }
+
+        var png = snap.Png ?? (unsettled ? [] : throw new FileNotFoundException(L($"アイコン {id} の画像が見つかりません。", $"The image of icon {id} was not found.")));
         return new LibraryDetail(icon, png, snap.Source, RevisionOf(snap), recovery is not (Recovery.Pending or Recovery.Busy) && ValidPrevious(id, icon.CreatedAt) is not null, recovery == Recovery.Pending, recovery == Recovery.Busy, recovery == Recovery.Pending && RestorableNext(id) is not null);
     }
 
@@ -671,6 +735,8 @@ public sealed partial class IconLibrary(string root)
     /// <summary>退避（A）を前の版にする：3 ファイルを書いてから、印を最後に書く。そのあと退避と journal を消す（消せなくても、次の回復で片づく）。</summary>
     private void PromoteFrom(string id, Snapshot a, string genText, ISet<string> known)
     {
+        // 印の確認は、前の版の 3 ファイルを書く前にする（確認に落ちるなら、前の版には 1 バイトも書かない）
+        RequireKnown(a, known);
         PutSet("prev", PreviousPaths(id), a);
         PutGen("prev.gen", GenPath(id), a, genText, known);
         DropStaging(id);
@@ -691,7 +757,7 @@ public sealed partial class IconLibrary(string root)
     }
 
     /// <summary>退避と journal を消す（best effort。journal は最後）。</summary>
-    private void DropStaging(string id)
+    private void DropStaging(string id, bool journalFirst = false)
     {
         // 退避を消す前に、本体と前の版が、電源が落ちても残るよう書き出す（失敗しても、警告扱いで続ける：退避が消えるのは、書き出せたとき以外もありうる点は SPEC に書いた）
         foreach (var path in new[] { MetaPath(id), PngPath(id), SourcePath(id), PrevPath(id, ".json"), PrevPath(id, ".png"), PrevPath(id, ".source"), GenPath(id) })
@@ -699,7 +765,14 @@ public sealed partial class IconLibrary(string root)
             TryFlush(path);
         }
 
-        foreach (var (step, path) in new[] { ("cleanup.png", NextPath(id, ".png")), ("cleanup.source", NextPath(id, ".source")), ("cleanup.json", NextPath(id, ".json")), ("cleanup.gen", NextPath(id, ".gen")), ("journal.delete", NextPath(id, ".journal")) })
+        var order = new[] { ("cleanup.png", NextPath(id, ".png")), ("cleanup.source", NextPath(id, ".source")), ("cleanup.json", NextPath(id, ".json")), ("cleanup.gen", NextPath(id, ".gen")), ("journal.delete", NextPath(id, ".journal")) };
+        if (journalFirst)
+        {
+            // journal を先に消す：途中で落ちても、journal のない孤立した .next が残るだけで、回復待ちにならない
+            order = [order[4], .. order[..4]];
+        }
+
+        foreach (var (step, path) in order)
         {
             try
             {
@@ -862,6 +935,8 @@ public sealed partial class IconLibrary(string root)
         if (live.Json is null)
         {
             // 本体の json は、入れ替えの間もなくならない。ないのは、旧版の Delete など、別の手で消されたとき：復活させず、前の版と退避も片づける
+            // （規則 N：有効な退避の A は、他に複製がなければ、消す前に .quarantine へ残す）
+            KeepBeforeDrop(id, live);
             DeletePreviousFiles(id, includeLock: false);
             return Recovery.Recovered;
         }
@@ -878,7 +953,7 @@ public sealed partial class IconLibrary(string root)
             {
                 if (next is not null && Same(live, next.Value.Snap))
                 {
-                    DropStaging(id);
+                    DropStaging(id, journalFirst: true);
                     return Recovery.Recovered;
                 }
 
@@ -1225,8 +1300,9 @@ public sealed partial class IconLibrary(string root)
         {
             return Fail(ReasonOf(ex.InnerException!), pending: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            // InvalidOperationException は、PutGen の確認（最後の砦）が働いたとき。例外で外へ出さず、失敗の結果にする（退避と journal は残り、次の入口で回復する）
             return Fail(ReasonOf(ex));
         }
     }

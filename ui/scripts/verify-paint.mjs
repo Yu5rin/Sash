@@ -2155,12 +2155,32 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await page.waitForTimeout(300);
   const mt = await topModal(page).locator('h2').first().textContent();
   const mm = await topModal(page).locator('.modal-message').textContent();
-  check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /消えません/.test(mm ?? '') && /quarantine/.test(mm ?? '') && /削除してください/.test(mm ?? ''), `${mt} / ${mm}`);
+  check('管理の一覧からも回復の方法を選べ、どれを選んでも何が残るかが書いてある', /途中で止まっています/.test(mt ?? '') && /消えません/.test(mm ?? '') && /quarantine/.test(mm ?? '') && /最後の手段は、アイコンの削除/.test(mm ?? '') && /\.quarantine へ残ります/.test(mm ?? ''), `${mt} / ${mm}`);
   await page.screenshot({ path: `${SHOTS}/84-manager-recover.png` });
   const optsNormal = await topModal(page).locator('footer button').allTextContents();
   check('出口が使えるときは、「保存前の版に戻す」だけが出る（「今の状態を使う」は無い）', optsNormal.some((o) => /保存前の版/.test(o)) && !optsNormal.some((o) => /今の状態/.test(o)), optsNormal.join('|'));
   await topModal(page).locator('footer button:has-text("キャンセル")').click();
   await page.waitForTimeout(300);
+  // 一覧を開いたあとに状態が変わっていた場合：回復の選択肢の前に、状態を分けて知らせる（一覧の［回復］を押した時点で取り直す）
+  const toasts = async () => (await page.locator('.toast, [role=status]').allTextContents()).join('');
+  await lib(page, `hook.setPending('${id}', false);`);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(500);
+  check('回復待ちが解けたあとの［回復］は、選択肢を出さず「回復されました」と知らせ、一覧を取り直す', (await toasts()).includes('回復されました') && (await page.locator('.library-item .recover').count()) === 0 && (await topModal(page).locator('footer button:has-text("保存前の版に戻す")').count()) === 0);
+  await lib(page, `hook.setPending('${id}');`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await openLibraryManager(page);
+  await lib(page, `hook.setBusy('${id}');`);
+  await topModal(page).locator('.library-grid .library-item').first().hover();
+  await topModal(page).locator('.library-item .recover').click();
+  await page.waitForTimeout(500);
+  check('ほかで保存中のときの［回復］は、選択肢を出さず「ほかで保存中です」と知らせ、回復待ちのまま', (await toasts()).includes('ほかで保存中です') && (await page.locator('.library-item .recover').count()) === 1 && (await topModal(page).locator('footer button:has-text("保存前の版に戻す")').count()) === 0);
+  await lib(page, `hook.setBusy('${id}', false);`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await openLibraryManager(page);
   // 退避が壊れている・journal が読めないとき：出口は出さず、フォルダを手で確かめてもらう
   await lib(page, `hook.setPending('${id}', true, true);`);
   await topModal(page).locator('.library-grid .library-item').first().hover();
@@ -2203,6 +2223,18 @@ console.log('== 30. 3 回続けての衝突・回復待ちのアイコン（ダ�
   await page.waitForTimeout(900);
   check('［保存前の版に戻す］のあと、アイコンエディタで開ける', (await page.locator('.library-mode').count()) === 1);
   await page.context().close();
+
+  // 回復待ちの一覧を開いたあとに、アイコンが消えていた場合：「見つかりません」と知らせ、選択肢は出さない
+  const gone = await newPage();
+  const gid = await seedLibraryIcon(gone);
+  await lib(gone, `hook.setPending('${gid}');`);
+  await openLibraryManager(gone);
+  await lib(gone, `hook.remove('${gid}');`);
+  await topModal(gone).locator('.library-grid .library-item').first().hover();
+  await topModal(gone).locator('.library-item .recover').click();
+  await gone.waitForTimeout(500);
+  check('回復待ちのアイコンが消えていたときの［回復］は、「見つかりません」と知らせ、選択肢を出さない', (await gone.locator('.toast, [role=status]').allTextContents()).join('').includes('見つかりません') && (await topModal(gone).locator('footer button:has-text("保存前の版に戻す")').count()) === 0);
+  await gone.context().close();
 
   // English
   const en = await newPage({ en: true });
