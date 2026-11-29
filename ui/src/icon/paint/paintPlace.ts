@@ -25,12 +25,19 @@ export interface PlaceHooks {
 const btn = (text: string, title: string, key: string, onclick: () => void): HTMLButtonElement =>
   h('button', { type: 'button', class: 'small paint-place-btn', title, dataset: { place: key }, onclick }, text) as HTMLButtonElement;
 
-/** 数値の欄（ラベル付き）。入力中は、欄の値を上書きしない。 */
-function numberField(label: string, title: string, key: string, onValue: (v: number) => void): { el: HTMLElement; input: HTMLInputElement } {
+/**
+ * 数値の欄（ラベル付き）。入力中は、欄の値を上書きしない。欄を離れたとき（change）は、範囲の外・空の値を、いまの値（current。置いていなければ null）に戻す
+ * （9999 と打っても、実際は範囲に収まった値になるので、欄に 9999 が残らないように）。
+ */
+function numberField(label: string, title: string, key: string, onValue: (v: number) => void, current: () => number | null): { el: HTMLElement; input: HTMLInputElement } {
   const input = h('input', { type: 'number', class: 'paint-num paint-place-num', 'aria-label': label, title, dataset: { place: key } }) as HTMLInputElement;
   input.addEventListener('input', () => {
     if (input.value.trim() === '' || Number.isNaN(Number(input.value))) return;
     onValue(Number(input.value));
+  });
+  input.addEventListener('change', () => {
+    const v = current();
+    input.value = v === null ? '' : String(v);
   });
   return { el: h('label', { class: 'paint-place-field', title }, h('span', { class: 'paint-size-label' }, label), input), input };
 }
@@ -48,8 +55,8 @@ export function buildStampSettings(session: PaintSession, hooks: PlaceHooks): Pa
   const pickIcons = btn(t('アイコン集…'), hooks.canPick ? t('アイコン集から選び直します（色と、線／塗りは選ぶ画面で決めます）') : t('この画面では、スタンプに使う絵を選べません'), 'pick-icons', () => hooks.pickStamp('icons'));
   const pickLibrary = btn(t('ライブラリ…'), hooks.canPick ? t('ライブラリのアイコンから選び直します（元の色のまま置けます）') : t('この画面では、スタンプに使う絵を選べません'), 'pick-library', () => hooks.pickStamp('library'));
   pickIcons.disabled = pickLibrary.disabled = !hooks.canPick;
-  const size = numberField(t('大きさ'), t('スタンプの大きさ（正方形の 1 辺。画素）。[ ] キーでも 1 ずつ（Shift で 4）変えられます'), 'size', (v) => session.setStampSize(v));
-  const angle = numberField(t('回転'), t('スタンプの回転（度。時計まわりが正）。, . キーで 15°（Shift で 1°）ずつ回せます'), 'angle', (v) => session.setStampAngle(v));
+  const size = numberField(t('大きさ'), t('スタンプの大きさ（正方形の 1 辺。画素）。[ ] キーでも 1 ずつ（Shift で 4）変えられます'), 'size', (v) => session.setStampSize(v), () => (session.placed?.kind === 'stamp' ? session.placed.p.size : null));
+  const angle = numberField(t('回転'), t('スタンプの回転（度。時計まわりが正）。, . キーで 15°（Shift で 1°）ずつ回せます'), 'angle', (v) => session.setStampAngle(v), () => (session.placed?.kind === 'stamp' ? session.placed.p.angle : null));
   angle.input.min = '-180';
   angle.input.max = '180';
   const center = btn(t('中央に'), t('スタンプを絵の中央に置きます'), 'center', () => session.alignStamp('center'));
@@ -64,7 +71,8 @@ export function buildStampSettings(session: PaintSession, hooks: PlaceHooks): Pa
   const original = btn(t('元の色に戻す'), t('スタンプを、選んだ絵の元の色に戻します'), 'original', () => session.setStampTint(null));
   const gap = gapSelect(session);
   const smooth = smoothControl(session);
-  const note = h('span', { class: 'paint-place-note small', role: 'status', dataset: { place: 'note' } });
+  // 注意は、読み上げる欄（role="status"）にしない：読み上げは onAnnounce の 1 つだけにして、二重にしない（SPEC §27.7 の 7 と同じ。ドラッグ中は、ポインタが動くたびに書き直すので、読み上げが繰り返されてしまう）
+  const note = h('span', { class: 'paint-place-note small', dataset: { place: 'note' } });
   const el = h('div', { class: 'paint-settings paint-place-settings', dataset: { placeFor: 'stamp' } },
     pickIcons, pickLibrary, size.el, angle.el, center, corner, tint, original, gap.el, smooth.el, note);
   return {
@@ -101,7 +109,7 @@ export function buildTextSettings(session: PaintSession, hooks: PlaceHooks): Pan
   const font = h('select', { 'aria-label': t('フォント'), dataset: { text: 'font' }, title: t('フォント。この PC にないものは選べません。ないフォントを選ぶと、別のフォントで描かれます'),
     onchange: () => session.editText({ font: font.value }) },
   hooks.fonts.map((f) => h('option', { value: f.family, disabled: !f.available }, f.available ? f.label : t('{name}（この PC にありません）', { name: f.label })))) as HTMLSelectElement;
-  const px = numberField(t('文字の大きさ'), t('文字の大きさ（画素）。[ ] キーでも 1 ずつ（Shift で 4）変えられます。目安：16 × 16 では漢字 1 文字、32 × 32 では 2〜3 文字までが読めます。小さい漢字は潰れるので、太字にして、なめらかを「なし」にすると読みやすくなります'), 'px', (v) => session.editText({ px: v }));
+  const px = numberField(t('文字の大きさ'), t('文字の大きさ（画素）。[ ] キーでも 1 ずつ（Shift で 4）変えられます。目安：16 × 16 では漢字 1 文字、32 × 32 では 2〜3 文字までが読めます。小さい漢字は潰れるので、太字にして、なめらかを「なし」にすると読みやすくなります'), 'px', (v) => session.editText({ px: v }), () => (session.placed?.kind === 'text' ? session.placed.p.px : session.textStyle.px));
   const boldBox = h('input', { type: 'checkbox', dataset: { text: 'bold' }, onchange: () => session.editText({ bold: boldBox.checked }) }) as HTMLInputElement;
   const bold = h('label', { class: 'check', title: t('太字。小さな文字は、太字にすると潰れにくくなります') }, boldBox, t('太字'));
   const outline = h('select', { 'aria-label': t('文字の縁取り'), dataset: { text: 'outline' }, title: t('文字の外側に付ける縁取りの太さ（画素）。色は右の欄で決めます'),
@@ -110,7 +118,8 @@ export function buildTextSettings(session: PaintSession, hooks: PlaceHooks): Pan
   const outlineColor = colorField(t('縁取りの色'), session.textStyle.outlineColor, (c) => session.editText({ outlineColor: c }));
   const gap = gapSelect(session);
   const smooth = smoothControl(session);
-  const note = h('span', { class: 'paint-place-note small', role: 'status', dataset: { place: 'note' } });
+  // 注意は、読み上げる欄（role="status"）にしない：読み上げは onAnnounce の 1 つだけにして、二重にしない（SPEC §27.7 の 7 と同じ。ドラッグ中は、ポインタが動くたびに書き直すので、読み上げが繰り返されてしまう）
+  const note = h('span', { class: 'paint-place-note small', dataset: { place: 'note' } });
   const el = h('div', { class: 'paint-settings paint-place-settings', dataset: { placeFor: 'text' } },
     font, px.el, bold, outline, outlineColor.el, gap.el, smooth.el, note);
   return {

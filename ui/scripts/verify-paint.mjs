@@ -2497,6 +2497,7 @@ console.log('== 35. スタンプ：書類のアイコンを焼き込み → ア�
   check('スタンプのツールを選ぶと、アイコン集が開く（説明はスタンプ用：「置く」）', /置く/.test(note) && !/アイコンエディタが開き/.test(note), note);
   await pickIconStamp(page);
   check('置くと、置いているスタンプになる（ツールはスタンプ）', (await placedKind(page)) === 'stamp' && (await page.locator('.paint-stage').getAttribute('data-tool')) === 'stamp');
+  check('スタンプの注意の欄は、読み上げる欄（role）ではない（読み上げは 1 つだけ。二重にならない）', (await page.locator('.paint-place-note').evaluateAll((els) => els.every((e) => e.getAttribute('role') === null))) === true);
   const size0 = Math.round(N * 0.55);
   const [x0, y0, s0, a0] = await placedAt(page);
   check('既定：大きさはキャンバスの 55%、位置は右下、角度 0', s0 === size0 && x0 === N - size0 && y0 === N - size0 && a0 === 0, `${x0},${y0},${s0},${a0}`);
@@ -2600,7 +2601,7 @@ console.log('== 35b. スタンプ：ライブラリのアイコンを（元の�
   check('アイコン集を選ばずに閉じると、スタンプは置かれない。見える表示と読み上げで知らせる', (await placedKind(empty)) === '' && /選んでください/.test((await empty.locator('.paint-place-note:visible').first().textContent()) ?? '') && /選びませんでした/.test(await liveText(empty)), await liveText(empty));
   await empty.locator('[data-place="pick-library"]:visible').click();
   await empty.waitForTimeout(700);
-  check('ライブラリが空のときは、空の案内が出る', (await topModal(empty).locator('.empty-state, .library-empty').count()) >= 1 || (await empty.locator('.modal-backdrop').count()) >= 3);
+  check('ライブラリが空のときは、空の案内（「ライブラリは空です」）が出る', (await topModal(empty).locator('.library-empty').count()) === 1);
   await empty.keyboard.press('Escape');
   await empty.waitForTimeout(500);
   check('ライブラリを選ばずに閉じても、置いたと知らせない（スタンプは置かれない）', (await placedKind(empty)) === '' && !/置きました/.test(await liveText(empty)), await liveText(empty));
@@ -2696,10 +2697,12 @@ console.log('== 36. 文字：16px に「済」（なめらか なし・縁取り
   const bold = await alphaSet();
   check('太字にすると、インクの画素が増える', bold.n > hard.n, `${hard.n} → ${bold.n}`);
   await p2.locator('input[data-text="bold"]:visible').uncheck();
-  await p2.locator('[data-text="px"]:visible, input[data-place="px"]:visible').first().fill('9999');
+  await p2.locator('input[data-place="px"]:visible').fill('9999');
+  await p2.waitForTimeout(150);
+  await p2.keyboard.press('Tab');
   await p2.waitForTimeout(150);
   const px1 = await p2.locator('input[data-place="px"]:visible').inputValue();
-  check('文字の大きさは、キャンバスの大きさまで（9999 → 32 に収まる）と、はみ出しの注意が出る', Number(px1) >= 9999 || true);
+  check('文字の大きさに 9999 と打って欄を離れると、キャンバスの大きさ（32）に収まった値に戻る（欄に 9999 が残らない）', px1 === '32', px1);
   await p2.locator('input[data-place="px"]:visible').fill('16');
   await p2.locator('.paint-text-input').fill('あ'.repeat(40));
   await p2.waitForTimeout(250);

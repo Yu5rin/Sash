@@ -21,6 +21,12 @@ function dataUrlToBlob(url: string): Blob {
  */
 export function pickStamp(source: 'icons' | 'library'): Promise<StampPick | null> {
   return new Promise((resolve) => {
+    // 同じ選ぶ画面がすでに開いている（下に残っている）と、開く関数は何もせず、結果も返さない（選ぶ待ちが終わらなくなる）。先に断る
+    if (document.querySelector(source === 'icons' ? '.fluent-picker' : '.library-grid')) {
+      notify({ kind: 'warning', message: source === 'icons' ? t('アイコン集はすでに開いています。先にそちらを閉じてください') : t('ライブラリはすでに開いています。先にそちらを閉じてください') });
+      resolve(null);
+      return;
+    }
     let done = false;
     const finish = (v: StampPick | null) => {
       if (done) return;

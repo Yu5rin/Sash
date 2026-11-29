@@ -414,4 +414,6 @@ export const en: Readonly<Record<string, string>> = {
   '「置く」を押すと、ペイント画面にスタンプとして置きます。色と、線／塗りは、ここで決めたものになります。': 'Press "Place" to put it on the paint canvas as a stamp. The color and the outline/filled style are the ones chosen here.',
   '置く': 'Place',
   '前景色が透明なので、［前景色にする］は使えません': 'The primary color is transparent, so [Use primary color] cannot be used',
+  'アイコン集はすでに開いています。先にそちらを閉じてください': 'The icon set is already open. Close it first',
+  'ライブラリはすでに開いています。先にそちらを閉じてください': 'The library is already open. Close it first',
 };
