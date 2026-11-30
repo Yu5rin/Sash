@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adjustHsl, closeness, extractColors, grayscaleMasked, hslToRgb, invertColorsMasked, makeTransparentMasked, monochromeMasked, opacityMasked, replaceColorMasked, rgbToHsl,
+  adjustHsl, closeness, colorize, extractColors, grayscaleMasked, hslToRgb, invertColorsMasked, makeTransparentMasked, monochromeMasked, opacityMasked, replaceColorMasked, rgbToHsl,
 } from '../src/icon/paint/adjust';
 import { createPixels, setPixel, getPixel } from '../src/icon/paint/pixels';
 import { maskRect } from '../src/icon/paint/selection';
@@ -196,5 +196,63 @@ describe('見直し：無彩色・低彩度への彩度・色相・明るさ', (
     expect(run(255, 255, 255, { hue: 90, saturation: 100 })).toEqual([255, 255, 255]);
     expect(run(0, 0, 0, { hue: 90, saturation: 100 })).toEqual([0, 0, 0]);
     expect(run(0, 0, 0, { lightness: 100 })).toEqual([255, 255, 255]);
+  });
+});
+
+describe('色調をそろえる（colorize）', () => {
+  // 黒から白までの灰色の階段（アルファは 255・200・128・1・0 を混ぜる）
+  const ramp = () => {
+    const px = createPixels(8, 1);
+    [0, 36, 73, 109, 146, 182, 219, 255].forEach((v, x) => setPixel(px, x, 0, { r: v, g: v, b: v, a: x === 7 ? 0 : [255, 200, 128, 1][x % 4]! }));
+    return px;
+  };
+  it('無彩色（灰色）に、選んだ色相・彩度の色が付く', () => {
+    const px = createPixels(1, 1);
+    setPixel(px, 0, 0, { r: 128, g: 128, b: 128, a: 255 });
+    colorize(px, null, { hue: 120, saturation: 100, lightness: 0 });
+    const [r, g, b] = [px.data[0]!, px.data[1]!, px.data[2]!];
+    expect(g).toBeGreaterThan(r + 100);
+    expect(g).toBeGreaterThan(b + 100);
+    const [h, s] = rgbToHsl(r, g, b);
+    expect(Math.abs(h - 120)).toBeLessThan(1);
+    expect(s).toBeGreaterThan(0.99);
+  });
+  it('明るさ（HSL の L）は、各画素のまま保たれる（丸めの 1/255 まで）', () => {
+    const px = ramp();
+    const before = Array.from({ length: 8 }, (_, x) => rgbToHsl(px.data[x * 4]!, px.data[x * 4 + 1]!, px.data[x * 4 + 2]!)[2]);
+    colorize(px, null, { hue: 200, saturation: 60, lightness: 0 });
+    for (let x = 0; x < 7; x++) {
+      const l = rgbToHsl(px.data[x * 4]!, px.data[x * 4 + 1]!, px.data[x * 4 + 2]!)[2];
+      expect(Math.abs(l - before[x]!)).toBeLessThanOrEqual(1 / 255 + 1e-9);
+    }
+  });
+  it('アルファは保たれる。完全に透明な画素には触れない', () => {
+    const px = ramp();
+    const alpha = Array.from({ length: 8 }, (_, x) => px.data[x * 4 + 3]);
+    px.data.set([255, 255, 255], 28); // setPixel は透明を 0,0,0 にそろえるので、成分を直に入れて、触れないことを見る
+    colorize(px, null, { hue: 30, saturation: 80, lightness: 10 });
+    expect(Array.from({ length: 8 }, (_, x) => px.data[x * 4 + 3])).toEqual(alpha);
+    // a=0 の画素（x=7）は、色の成分も変えない
+    expect([px.data[28], px.data[29], px.data[30]]).toEqual([255, 255, 255]);
+  });
+  it('黒と白は、明るさを残すので、色が付かない（色相のない色）', () => {
+    const px = createPixels(2, 1);
+    setPixel(px, 0, 0, { r: 0, g: 0, b: 0, a: 255 });
+    setPixel(px, 1, 0, { r: 255, g: 255, b: 255, a: 255 });
+    colorize(px, null, { hue: 0, saturation: 100, lightness: 0 });
+    expect(Array.from(px.data)).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
+  });
+  it('彩度 0 は灰色のまま。明るさの調整は adjustHsl と同じ式（+100 で白、−100 で黒）', () => {
+    const px = createPixels(2, 1);
+    setPixel(px, 0, 0, { r: 200, g: 40, b: 40, a: 255 });
+    setPixel(px, 1, 0, { r: 200, g: 40, b: 40, a: 255 });
+    colorize(px, new Uint8Array([255, 0]), { hue: 90, saturation: 0, lightness: 0 });
+    expect(px.data[0]).toBe(px.data[1]);
+    expect(px.data[1]).toBe(px.data[2]);
+    expect(px.data[4]).toBe(200); // 選択範囲の外は変わらない
+    const w = createPixels(1, 1);
+    setPixel(w, 0, 0, { r: 100, g: 100, b: 100, a: 255 });
+    colorize(w, null, { hue: 0, saturation: 50, lightness: 100 });
+    expect([w.data[0], w.data[1], w.data[2]]).toEqual([255, 255, 255]);
   });
 });

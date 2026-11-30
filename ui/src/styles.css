@@ -976,6 +976,10 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 
 /* ---- アイコンライブラリ ---- */
 
+.library-top { display: flex; align-items: center; gap: 8px; }
+.library-top input[type="search"] { flex: 1; min-width: 0; }
+.library-top button { white-space: nowrap; }
+.library-top button[hidden] { display: none; }
 .library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; overflow: auto; flex: 1; align-content: start; }
 .library-item { display: grid; grid-template-columns: 32px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); position: relative; }
 .library-item.pickable { cursor: pointer; }

@@ -560,6 +560,10 @@ const mockPending = new Set<string>();
 const mockNoExit = new Set<string>();
 /** ほかで保存中（錠が取れない）のもの。 */
 const mockBusy = new Set<string>();
+/** 検査用：上書きだけが書き込めない（権限がない）アイコン。保存先全体を読み取り専用にする ?libraryReadonly と違い、1 件だけ試せる。 */
+const mockDenied = new Set<string>();
+/** 検査用：上書きが例外で失敗する（共有フォルダの切断のつもり）アイコン。 */
+const mockReplaceThrows = new Set<string>();
 let mockConflictAlways = false;
 const mockDetail = (e: MockLibraryEntry): LibraryIconDetail => ({ id: e.id, name: e.name, tags: e.tags, png: e.png, source: e.source, sourceName: e.sourceName, sourceContentType: e.sourceContentType, options: e.options, revision: mockRevision(e), hasPrevious: e.previous !== null && !mockPending.has(e.id), pending: mockPending.has(e.id) && !mockBusy.has(e.id), busy: mockBusy.has(e.id), canRestoreSaved: mockPending.has(e.id) && !mockNoExit.has(e.id), folder: t('(ブラウザ実行中)') });
 // 検査用：ほかの人が先に変えた状況を作る（開いたあとに revision だけ進める）
@@ -582,6 +586,14 @@ if (import.meta.env.DEV && typeof window !== 'undefined' && !window.chrome?.webv
     },
     remove: (id: string) => {
       mockLibrary.delete(id);
+    },
+    deny: (id: string, on = true) => {
+      if (on) mockDenied.add(id);
+      else mockDenied.delete(id);
+    },
+    throwOnReplace: (id: string, on = true) => {
+      if (on) mockReplaceThrows.add(id);
+      else mockReplaceThrows.delete(id);
     },
     conflictAlways: (on: boolean) => {
       mockConflictAlways = on;
@@ -795,7 +807,8 @@ const mock = {
         const p = payload as { id: string; revision: string; png: string; source?: string; sourceName?: string; sourceContentType?: string; options?: unknown; name?: string; tags?: string[] };
         const cur = mockLibrary.get(p.id);
         if (!cur) return r({ ok: false, reason: 'notFound' });
-        if (mockParams.has('libraryReadonly')) return r({ ok: false, reason: 'denied' });
+        if (mockParams.has('libraryReadonly') || mockDenied.has(p.id)) return r({ ok: false, reason: 'denied' });
+        if (mockReplaceThrows.has(p.id)) return Promise.reject(new Error(t('共有フォルダにつながりません')));
         if (mockPending.has(p.id)) return r({ ok: false, reason: 'pending', pending: true });
         if (mockConflictAlways) {
           cur.rev++;

@@ -28,11 +28,15 @@ const FILES = [
   '../src/icon/stampPick.ts',
   // 0.5.0：リボンでの見え方（動的 import の塊。訳はその塊の中で足される）
   '../src/icon/ribbonLook.ts',
+  // 0.5.3：ライブラリの色の一括変更（SPEC §29。動的 import の塊。訳は選ぶモードの塊の中で足される）
+  '../src/dialogs/libraryRecolor.ts',
+  '../src/dialogs/recolorDialog.ts',
 ];
 
 // ペイント画面の英語の訳は、画面の塊を読み込んだときに足される（起動時の辞書に入れない）。その経路のまま確かめる
 await import('../src/icon/paint/paintDialog');
 await import('../src/icon/ribbonLook');
+await import('../src/dialogs/libraryRecolor');
 
 const sources = import.meta.glob(['../src/**/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 

@@ -25,6 +25,39 @@ export interface LibraryOptions {
   onCreateIcon?: (target: Path) => void;
 }
 
+/**
+ * 選ぶモード（色の一括変更。SPEC §29）が、一覧の画面とやりとりする窓口。選ぶモードの本体（libraryRecolor.ts）は動的 import の塊で、
+ * ここ（起動時に読む側）には型と、最小の受け口だけを置く。
+ */
+export interface LibrarySelectHost {
+  /** 一覧の格子。 */
+  grid: HTMLElement;
+  /** ダイアログの中身（帯は status の前に入れる）。 */
+  root: HTMLElement;
+  status: HTMLElement;
+  /** ［選んでまとめて変える］のボタン（選ぶモードの間は隠れる。終えたら、ここへフォーカスを戻す）。 */
+  trigger: HTMLButtonElement;
+  toast?: (m: string, k?: ToastKind) => void;
+  /** いまの一覧（描いたものではなく、持っているデータ）。 */
+  icons(): readonly LibraryIconDto[];
+  /** 一覧を描き直す。 */
+  render(): void;
+  /** ホストから一覧を読み直して描く（書き込んだあと）。 */
+  reload(): Promise<void>;
+  /** 選ぶモードを終えた（受け口を外して、描き直す）。 */
+  exited(): void;
+}
+
+export interface LibrarySelect {
+  has(id: string): boolean;
+  /** クリック・Enter で、そのアイコンを選ぶ／外す（Shift で範囲）。 */
+  activate(icon: LibraryIconDto, e: { shiftKey: boolean }): void;
+  /** 一覧を描いたあと（見えているものを、並びの順に渡す）。選びを、見えているものだけに絞る。 */
+  rendered(visible: readonly LibraryIconDto[]): void;
+  /** 終える（選びを捨てる）。 */
+  exit(): void;
+}
+
 let opening = false;
 
 /** 開く。onPick を渡すと、クリックでそのアイコンを選んで閉じる（渡さなければ管理だけ）。 */
@@ -54,11 +87,46 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   let tag = '';
   let favOnly = false;
   const search = h('input', { type: 'search', placeholder: tr('名前やタグで検索'), spellcheck: false });
+  // 管理のために開いたときだけ：選んでまとめて変える（SPEC §29）。選ぶために開いたとき（onPick あり）は出さない
+  let selecting: LibrarySelect | null = null;
+  let selectLoading = false;
+  let dialogClosed = false;
+  const selectBtn = onPick ? null : h('button', { type: 'button', class: 'library-select-start', title: tr('アイコンを選んで、色をまとめてそろえます'), onclick: () => void startSelect() }, tr('選んでまとめて変える'));
   const tags = h('div', { class: 'segmented wrap library-filter' });
   const grid = h('div', { class: 'library-grid' });
   const status = h('div', { class: 'catalog-status' });
   // 空のときに検索欄・切り替え・空の格子を並べても意味がないので、代わりに次の一手を示す
   const emptyState = buildEmptyState(() => modal.close(), !!onPick, opts.onCreateIcon);
+  const catalog = h('div', { class: 'catalog' }, h('div', { class: 'library-top' }, search, selectBtn), tags, grid, emptyState, status);
+
+  const startSelect = async () => {
+    if (selecting || selectLoading || !selectBtn) return;
+    selectLoading = true;
+    try {
+      const m = await import('./libraryRecolor');
+      if (dialogClosed) return;
+      selecting = m.enterSelectMode({
+        grid, root: catalog, status, trigger: selectBtn, toast,
+        icons: () => data.icons,
+        render: () => render(),
+        reload: async () => {
+          data = await invoke('library.list');
+          render();
+        },
+        exited: () => {
+          selecting = null;
+          render();
+          selectBtn.focus();
+        },
+      });
+      render();
+      grid.querySelector<HTMLElement>('.library-item')?.focus();
+    } catch (e) {
+      toast?.(tr('色の一括変更を読み込めませんでした：{message}', { message: (e as Error).message }), 'error');
+    } finally {
+      selectLoading = false;
+    }
+  };
 
   const allTags = () => [...new Set(data.icons.flatMap((i) => i.tags))].sort((a, b) => a.localeCompare(b));
   const renderTags = () =>
@@ -243,6 +311,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   const render = () => {
     const empty = data.icons.length === 0;
     search.hidden = empty;
+    if (selectBtn) selectBtn.hidden = empty || selecting !== null;
     tags.hidden = empty;
     grid.hidden = empty;
     emptyState.hidden = !empty;
@@ -258,7 +327,17 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       ...list.map((icon) =>
         h(
           'div',
-          { class: `library-item${onPick ? ' pickable' : ''}`, tabIndex: 0, title: [icon.name, icon.tags.join(', ')].filter(Boolean).join('\n'), dataset: { id: icon.id }, onclick: () => void pick(icon), onkeydown: (e: KeyboardEvent) => !e.isComposing && e.key === 'Enter' && e.target === e.currentTarget && void pick(icon) },
+          {
+            class: `library-item${onPick ? ' pickable' : ''}${selecting?.has(icon.id) ? ' library-picked' : ''}`,
+            tabIndex: 0,
+            title: [icon.name, icon.tags.join(', ')].filter(Boolean).join('\n'),
+            dataset: { id: icon.id },
+            // 選ぶモードでは、押しても開かず、選ぶ／外す
+            ...(selecting ? { role: 'option', 'aria-selected': String(selecting.has(icon.id)) } : {}),
+            onclick: (e: MouseEvent) => (selecting ? selecting.activate(icon, e) : void pick(icon)),
+            onkeydown: (e: KeyboardEvent) => !e.isComposing && e.key === 'Enter' && e.target === e.currentTarget && (selecting ? selecting.activate(icon, e) : void pick(icon)),
+          },
+          selecting ? h('span', { class: 'library-check', 'aria-hidden': 'true' }) : null,
           h('img', { src: `data:image/png;base64,${icon.png}`, width: 32, height: 32, alt: '' }),
           h('span', { class: 'library-name' }, icon.name),
           icon.tags.length ? h('span', { class: 'library-tags' }, icon.tags.join(' ・ ')) : null,
@@ -273,6 +352,8 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
         ),
       ),
     );
+    // 選ぶモード：見えていないものの選びは捨てる（件数と、変える対象を、見えているものと一致させる）
+    selecting?.rendered(list);
     status.textContent = empty ? tr('場所：{root}', { root: data.root }) : tr('{shown} / {total} 件 ・ 場所：{root}', { shown: list.length, total: data.icons.length, root: data.root });
   };
 
@@ -284,7 +365,8 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
       grid.querySelector<HTMLElement>('.library-item')?.focus();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      grid.querySelector<HTMLElement>('.library-item')?.click();
+      // 選ぶモードでは、Enter で先頭のものを選んでしまわない
+      if (!selecting) grid.querySelector<HTMLElement>('.library-item')?.click();
     }
   });
   // 格子の中は矢印キーで移る（1行の個数は、上端の位置が同じものを数える）
@@ -303,7 +385,19 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   });
   // 空かどうかで検索欄を隠すので、先に描いてから開く（開いた時点のフォーカス先を正しく決めるため）
   render();
-  const modal = openModal(onPick ? tr('ライブラリからアイコンを選ぶ') : tr('アイコンライブラリ'), h('div', { class: 'catalog' }, search, tags, grid, emptyState, status), { wide: true, onClose: () => opts.onClose?.(picked) });
+  const modal = openModal(onPick ? tr('ライブラリからアイコンを選ぶ') : tr('アイコンライブラリ'), catalog, {
+    wide: true,
+    // 選ぶモードの間の Esc は、選ぶモードを終えるだけ（ライブラリは閉じない）
+    onEscape: () => {
+      if (!selecting) return false;
+      selecting.exit();
+      return true;
+    },
+    onClose: () => {
+      dialogClosed = true;
+      opts.onClose?.(picked);
+    },
+  });
   if (!search.hidden) search.focus();
 }
 
