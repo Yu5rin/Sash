@@ -3336,6 +3336,31 @@ console.log('== 44. 飛ばすもの：先に変えられた（衝突）・回復
 }
 
 // ---------------------------------------------------------------------------------------------
+console.log('== 44b. プレビューのとき保存中だったものは、そのあと保存中でなくなっても、書かない（プレビューで見せていないものを書かない）');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: '保存中だった' }, { kind: 'paint', name: '普通' }]);
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await mockLib(page, 'setBusy', ids[0], true);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  check('プレビュー：保存中だった行は「変えません」と出て、後の絵がない', /ほかで保存中のため、変えません/.test(await page.locator('.recolor-row').first().textContent()) && (await page.locator('.recolor-row').first().locator('.recolor-after:not([hidden])').count()) === 0);
+  await mockLib(page, 'setBusy', ids[0], false); // そのあと、保存中でなくなった
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  const after = {};
+  for (const id of ids) after[id] = await libGet(page, id);
+  const body = await page.locator('.recolor-result').textContent();
+  check('保存中だったものは、画像・元画像・設定がそのまま（書かれていない）', after[ids[0]].png === before[ids[0]].png && after[ids[0]].source === before[ids[0]].source && JSON.stringify(after[ids[0]].options) === JSON.stringify(before[ids[0]].options) && !after[ids[0]].hasPrevious);
+  check('結果は、プレビューのまとめと一致する（1 件を変え、1 件は保存中として飛ばした）', /^1 件を変えました。1 件は飛ばしました。$/.test(await page.locator('.recolor-result-title').textContent()) && /ほかで保存中.*保存中だった/s.test(body) && after[ids[1]].png !== before[ids[1]].png, body);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
 console.log('== 45. 書き込めない保存先・共有フォルダ：理由を出し、書き込めないときは［そろえる］を押せなくする');
 {
   const page = await newPage({ query: '&libraryReadonly' });

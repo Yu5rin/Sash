@@ -4,7 +4,7 @@ import { decodePng, encodePng } from '../src/icon/paint/png';
 import { createPixels, getPixel, setPixel, type Pixels } from '../src/icon/paint/pixels';
 import { upscaleNearest } from '../src/icon/paint/transform';
 import {
-  applyRecolor, base64ToBytes, bytesToBase64, isNoopOp, mapHex, mapRgb, overLimit, prepare, RECOLOR_LIMIT, recolorIcon, summarize, undoRecolor,
+  applyRecolor, base64ToBytes, bytesToBase64, isNoopOp, mapHex, mapRgb, overLimit, planApply, prepare, RECOLOR_LIMIT, recolorIcon, summarize, undoRecolor,
   type RecolorEnv, type RecolorHost, type RecolorOp, type SaveStyle,
 } from '../src/icon/recolor';
 import type { IconOptions } from '../src/icon/render';
@@ -395,5 +395,31 @@ describe('元に戻す（undoRecolor）', () => {
     const r = await applyRecolor(items(ds), COLORIZE_BLUE, 'new', fakeEnv(), f.host);
     const u = await undoRecolor(r.written, f.host);
     expect(u).toEqual({ restored: [], skipped: [] });
+  });
+});
+
+describe('書き込みの対象（planApply）：プレビューで「変える」と見せたものだけ', () => {
+  const ok = { ok: true as const, route: 'paint' as const, unchanged: false, png: 'p', source: 's', sourceName: 'n', sourceContentType: 'image/png' as const, options: {}, mono: false };
+  it('変えると見せたものだけを対象にし、ほかは、ホストを呼ばずに、プレビューで見せた理由のまま飛ばす', () => {
+    const plan = planApply([
+      { id: 'a', name: 'A', state: 'ready', revision: 'r1', outcome: ok },
+      { id: 'b', name: 'B', state: 'busy', revision: null },
+      { id: 'c', name: 'C', state: 'pending', revision: null },
+      { id: 'd', name: 'D', state: 'gone', revision: null },
+      { id: 'e', name: 'E', state: 'error', revision: null, message: '読めない' },
+      { id: 'f', name: 'F', state: 'ready', revision: 'r1', outcome: { ok: false, reason: 'newer' } },
+      { id: 'g', name: 'G', state: 'ready', revision: 'r1', outcome: { ...ok, unchanged: true } },
+      { id: 'h', name: 'H', state: 'ready', revision: 'r2', outcome: ok },
+    ]);
+    expect(plan.items).toEqual([{ id: 'a', name: 'A', revision: 'r1' }, { id: 'h', name: 'H', revision: 'r2' }]);
+    expect(plan.skipped.map((s) => [s.id, s.reason])).toEqual([['b', 'busy'], ['c', 'pending'], ['d', 'gone'], ['e', 'error'], ['f', 'newer'], ['g', 'unchanged']]);
+    expect(plan.skipped.find((s) => s.id === 'e')!.message).toBe('読めない');
+  });
+  it('プレビューのとき保存中・回復待ちだったものは、そのあと使える状態に戻っても、対象にならない（revision を持たず、衝突の確かめなしに書いてしまうため）', () => {
+    const plan = planApply([{ id: 'b', name: 'B', state: 'busy', revision: null }]);
+    expect(plan.items).toEqual([]);
+  });
+  it('revision が取れていない行は、ready でも対象にしない', () => {
+    expect(planApply([{ id: 'a', name: 'A', state: 'ready', revision: null, outcome: ok }]).items).toEqual([]);
   });
 });

@@ -300,6 +300,41 @@ export interface ApplyItem {
   revision: string | null;
 }
 
+/** プレビューの 1 行（書き込みの対象を決めるのに要る分だけ）。 */
+export interface PreviewRow {
+  id: string;
+  name: string;
+  state: 'loading' | 'ready' | 'busy' | 'pending' | 'gone' | 'error';
+  /** プレビューのときの revision（読めなかった行は null）。 */
+  revision: string | null;
+  outcome?: RecolorOutcome;
+  message?: string;
+}
+
+/**
+ * 書き込みの対象を、**プレビューで「変える」と見せたものだけ**にする。ほかは、ホストを呼ばずに、プレビューで見せた理由のまま飛ばす
+ * （読めなかった・保存中・回復待ちだった行は revision を持たないので、そのまま書くと、見せていないものを、衝突の確かめなしに書いてしまう）。
+ * 結果の画面は、プレビューのまとめと、1 件ずつ一致する。
+ */
+export function planApply(rows: readonly PreviewRow[]): { items: ApplyItem[]; skipped: Skipped[] } {
+  const items: ApplyItem[] = [];
+  const skipped: Skipped[] = [];
+  for (const r of rows) {
+    const o = r.outcome;
+    if (r.state === 'ready' && r.revision !== null && o?.ok && !o.unchanged) {
+      items.push({ id: r.id, name: r.name, revision: r.revision });
+      continue;
+    }
+    const base = { id: r.id, name: r.name };
+    if (r.state === 'busy' || r.state === 'pending' || r.state === 'gone') skipped.push({ ...base, reason: r.state });
+    else if (r.state === 'error' || r.state === 'loading') skipped.push({ ...base, reason: 'error', ...(r.message ? { message: r.message } : {}) });
+    else if (o && !o.ok) skipped.push({ ...base, reason: o.reason });
+    else if (o?.ok && o.unchanged) skipped.push({ ...base, reason: 'unchanged' });
+    else skipped.push({ ...base, reason: 'error' });
+  }
+  return { items, skipped };
+}
+
 export type SaveStyle = 'overwrite' | 'new';
 
 export interface ApplyResult {
@@ -408,9 +443,10 @@ export interface UndoResult {
  * （どの版に戻すかを、手元の中身で決めるため）。書いたあとに、ほかの人が変えていたら、上書きせずに飛ばす。
  * 戻したあとも、ホストの前の版には、色を変えた版が残る（［前の版に戻す］で、もう一度行き来できる）。
  */
-export async function undoRecolor(written: readonly Written[], host: RecolorHost, opts: { signal?: { aborted: boolean } } = {}): Promise<UndoResult> {
+export async function undoRecolor(written: readonly Written[], host: RecolorHost, opts: { signal?: { aborted: boolean }; onProgress?: (done: number, total: number) => void } = {}): Promise<UndoResult> {
   const result: UndoResult = { restored: [], skipped: [] };
-  for (const w of written) {
+  for (const [n, w] of written.entries()) {
+    opts.onProgress?.(n, written.length);
     const skip = (reason: SkipReason, msg?: string) => result.skipped.push({ id: w.id, name: w.name, reason, ...(msg ? { message: msg } : {}) });
     if (!w.before) continue;
     if (opts.signal?.aborted) {
@@ -451,6 +487,7 @@ export async function undoRecolor(written: readonly Written[], host: RecolorHost
       skip('error', message(e));
     }
   }
+  opts.onProgress?.(written.length, written.length);
   return result;
 }
 

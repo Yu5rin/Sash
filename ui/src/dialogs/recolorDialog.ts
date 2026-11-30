@@ -13,7 +13,7 @@ import { adjustLibraryCount } from '../libraryCount';
 import { STANDARD_COLORS, normalizeHex } from '../fluent/iconPalette';
 import type { ToastKind } from '../shell/toast';
 import {
-  applyRecolor, browserEnv, isNoopOp, prepare, recolorPrepared, summarize, undoRecolor,
+  applyRecolor, browserEnv, isNoopOp, planApply, prepare, recolorPrepared, summarize, undoRecolor,
   type ApplyResult, type Prepared, type RecolorHost, type RecolorOp, type RecolorOutcome, type SaveStyle, type SkipReason, type Skipped, type UndoResult,
 } from '../icon/recolor';
 import { RECOLOR_LIMIT, overLimit } from '../icon/recolorLimit';
@@ -478,15 +478,15 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     const op = readOp();
     abort = { aborted: false };
     abortNoted = false;
+    // 書き込むのは、プレビューで「変える」と見せたものだけ。ほかは、ホストを呼ばずに、プレビューで見せた理由のまま飛ばす
+    const plan = planApply(rows.map((r) => ({ id: r.icon.id, name: r.icon.name, state: r.state, revision: r.detail?.revision ?? null, outcome: r.outcome, message: r.message })));
     setPhase('running');
-    progressBar.max = rows.length;
+    progressBar.max = plan.items.length;
     progressBar.value = 0;
-    progressLabel.textContent = t('0 / {total} 件', { total: rows.length });
-    // プレビューで見た revision を持たせる（そのあとに変えられたものは、書かずに飛ばす）
-    const items = rows.map((r) => ({ id: r.icon.id, name: r.icon.name, revision: r.detail?.revision ?? null }));
+    progressLabel.textContent = t('0 / {total} 件', { total: plan.items.length });
     let res: ApplyResult;
     try {
-      res = await applyRecolor(items, op, style, env, host, {
+      res = await applyRecolor(plan.items, op, style, env, host, {
         signal: abort,
         newNameSuffix: t('（色違い）'),
         onProgress: (done, total) => {
@@ -496,8 +496,11 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
       });
     } catch (e) {
       // applyRecolor は 1 件の失敗を飛ばして進むので、ここへ来るのは想定外だけ
-      res = { written: [], skipped: rows.map((r) => ({ id: r.icon.id, name: r.icon.name, reason: 'error' as const, message: (e as Error).message })), aborted: false };
+      res = { written: [], skipped: plan.items.map((r) => ({ id: r.id, name: r.name, reason: 'error' as const, message: (e as Error).message })), aborted: false };
     }
+    // 書かなかったもの（プレビューで飛ばしたもの）を、一覧の並びの順に混ぜる
+    const order = new Map(rows.map((r, i) => [r.icon.id, i] as const));
+    res = { ...res, skipped: [...plan.skipped, ...res.skipped].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)) };
     applyResult = res;
     changed = res.written.length > 0;
     if (style === 'new' && res.written.length > 0) adjustLibraryCount(res.written.length);
@@ -517,7 +520,13 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     progressLabel.textContent = t('元に戻しています…');
     let u: UndoResult;
     try {
-      u = await undoRecolor(written, host, { signal: abort });
+      u = await undoRecolor(written, host, {
+        signal: abort,
+        onProgress: (done, total) => {
+          progressBar.value = done;
+          progressLabel.textContent = `${t('{n} / {total} 件', { n: done, total })}${abortNoted ? ` ${t('（中止しています。いまの 1 件が終わると止まります）')}` : ''}`;
+        },
+      });
     } catch (e) {
       u = { restored: [], skipped: written.map((w) => ({ id: w.id, name: w.name, reason: 'error' as const, message: (e as Error).message })) };
     }
