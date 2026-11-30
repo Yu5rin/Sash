@@ -138,3 +138,17 @@
 .paint-fx[open] > summary { margin-bottom: var(--sp-1); }
 .paint-fx-refused { margin: 0; color: var(--warning-text); line-height: 1.5; }
 .paint-fx-refused[hidden] { display: none; }
+
+/* スタンプ・文字の道具の行（paintPlace.ts）と、文字の入力欄。専用の class（paint-place-*・paint-text-input）だけを使う */
+.paint-place-settings { flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.paint-place-field { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.paint-place-num { width: 56px; }
+.paint-place-btn[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.paint-place-note { color: var(--text-subtle); min-width: 0; }
+.paint-place-note.warn { color: var(--warning-text); }
+.paint-place-note:empty { display: none; }
+.paint-stage-wrap input.paint-text-input { position: absolute; z-index: 2; box-sizing: border-box; height: auto; min-height: 1.5em; min-width: 90px; padding: 0 2px; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: transparent; caret-color: var(--select); outline: none; line-height: 1.4; }
+.paint-stage-wrap input.paint-text-input:focus { border-color: var(--select); background: transparent; }
+.paint-stage-wrap input.paint-text-input.composing { color: var(--text); background: var(--surface); }
+.paint-place-settings select[data-text="font"] { width: 150px; min-width: 0; }
+.paint-place-settings .paint-hex { width: 72px; }

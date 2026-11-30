@@ -33,6 +33,10 @@ export interface FluentPick {
 export interface FluentPickerOptions {
   /** 閉じたときに呼ぶ。picked はアイコンを選んだか（取り消したときに呼び出し元の表示を戻すため）。 */
   onClose?: (picked: boolean) => void;
+  /** 右の列の説明（「使う」を押したあとの流れ）。アイコンエディタ以外（ペイント画面のスタンプ）から開くときに、その流れの説明に替える。 */
+  note?: string;
+  /** 決定ボタンの名前（省略は「使う」）。 */
+  useLabel?: string;
 }
 
 /** 一度に描くアイコンの数。2,900 個を一度に描くと開くのが遅くなるので、スクロールに合わせて足していく。 */
@@ -120,11 +124,11 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
     h('h3', null, t('プレビュー（実寸）')),
     previewName,
     previewRow,
-    h('p', { class: 'muted small' }, t('「使う」を押すとアイコンエディタが開き、出力サイズの PNG にして設定します。バッジなどの加工もそこでできます。')),
+    h('p', { class: 'muted small' }, opts.note ?? t('「使う」を押すとアイコンエディタが開き、出力サイズの PNG にして設定します。バッジなどの加工もそこでできます。')),
     palette.el,
   );
 
-  const useButton = h('button', { type: 'button', class: 'primary', disabled: true, onclick: () => confirm() }, t('使う'));
+  const useButton = h('button', { type: 'button', class: 'primary', disabled: true, onclick: () => confirm() }, opts.useLabel ?? t('使う'));
   const content = h(
     'div',
     { class: 'catalog fluent-picker' },

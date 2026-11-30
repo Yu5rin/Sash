@@ -7,7 +7,7 @@ import { TRANSPARENT, rgbaToHex, sameRgba, type Rgba } from './color';
 import { createDoc, flatten, restoreDoc, sameSnapshot, setTarget, snapshotBytes, snapshotDoc, target, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
 import { floodFillSeeds, regionMask } from './fill';
 import { gradientCoverage, renderGradient, type GradientEnd, type GradientKind } from './gradient';
-import { History } from './history';
+import { History, type HistoryEntry } from './history';
 import { centerAxis, clampAxis, mirrorCoverage, mirrorPoints, nextMirrorMode, type MirrorAxis, type MirrorMode } from './mirror';
 import { normStabilizer, Stabilizer, type StabilizerLevel } from './stabilizer';
 import { clonePixels, equalPixels, type Pixels } from './pixels';
@@ -19,12 +19,16 @@ import {
 import {
   brushFootprint, constrainLine, normSmooth, type SmoothLevel, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
 } from './stroke';
+import {
+  applyPlaced, clampStampSize, clampTextPx, defaultStampParams, defaultTextPx, hasInk, hitPlaced, angleFromPointer, normAngle, placedIsEmpty, placedOutside, resizeKeepCenter,
+  sizeFromPointer, TEXT_MAX_LENGTH, WHITE, type GlyphMaker, type Placed, type StampParams,
+} from './placed';
 import { maxSize, stepPreset, type SizeKind } from './sizes';
 import { resizeSquare, trimToCenter, type ResizeMode } from './transform';
 
-export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'gradient' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand';
+export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'gradient' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand' | 'stamp' | 'text';
 /** ツールの並び（描く・図形・選択の順）。 */
-export const TOOL_IDS: readonly ToolId[] = ['pencil', 'brush', 'eraser', 'fill', 'gradient', 'picker', 'line', 'rect', 'ellipse', 'select', 'ellipseSelect', 'lasso', 'wand'];
+export const TOOL_IDS: readonly ToolId[] = ['pencil', 'brush', 'eraser', 'fill', 'gradient', 'picker', 'line', 'rect', 'ellipse', 'select', 'ellipseSelect', 'lasso', 'wand', 'stamp', 'text'];
 
 /** 選択を作るツール（持ち上げて動かせるものと、自動選択）。 */
 const MARQUEE_TOOLS: readonly ToolId[] = ['select', 'ellipseSelect', 'lasso'];
@@ -77,6 +81,8 @@ export interface PointerInfo {
   /** 切り捨てる前の小数の座標（画素の単位。手ぶれ補正に使う）。キーボードのカーソルなど、正確な点には付かない。 */
   fx?: number;
   fy?: number;
+  /** つまみの当たりの半径（キャンバスの画素の単位）。画面の拡大率に合わせて画面の側が決める（置いているもののつまみを押せる大きさにするため）。 */
+  hr?: number;
 }
 
 export interface KeyInfo {
@@ -96,7 +102,30 @@ type Drag =
   | { kind: 'gradient'; button: 0 | 2; ax: number; ay: number; base: Pixels; end: { x: number; y: number }; guide: { a: { x: number; y: number }; b: { x: number; y: number } } | null }
   | { kind: 'pick'; which: 'primary' | 'secondary' }
   | { kind: 'sel'; tool: 'select' | 'ellipseSelect' | 'lasso'; ax: number; ay: number; moved: boolean; mode: SelectMode; baseMask: Uint8Array | null; points: [number, number][] }
-  | { kind: 'move'; sx: number; sy: number; ox: number; oy: number; duplicate: boolean };
+  | { kind: 'move'; sx: number; sy: number; ox: number; oy: number; duplicate: boolean }
+  | { kind: 'placed'; mode: 'move' | 'scale' | 'rotate'; sx: number; sy: number; orig: StampParams | null; ox: number; oy: number; shift: boolean };
+
+/** 文字の入力の既定（次に置く文字に使う。置いている文字を直すと、これも変わる）。 */
+export interface TextStyle {
+  font: string;
+  px: number;
+  bold: boolean;
+  outlineWidth: 0 | 1 | 2;
+  outlineColor: Rgba;
+  gap: 0 | 1;
+}
+
+/** 置いている文字を直す内容（渡した項目だけ変わる）。 */
+export interface TextPatch {
+  text?: string;
+  font?: string;
+  px?: number;
+  bold?: boolean;
+  color?: Rgba;
+  outlineWidth?: 0 | 1 | 2;
+  outlineColor?: Rgba;
+  gap?: 0 | 1;
+}
 
 export interface SessionOptions {
   /** 時刻（矢印キーの連続した移動を 1 手にまとめる判定に使う。テストで差し替える）。 */
@@ -153,6 +182,16 @@ export class PaintSession {
   onColorUsed: (hex: string) => void = () => undefined;
   /** 適用していないプレビューが、ほかの操作で捨てられたとき（パネルの値を戻す）。 */
   onPreviewDropped: () => void = () => undefined;
+  /** スタンプのツールを選んだのに、置くものを選んでいないとき（画面の側が、アイコン集かライブラリを開く）。 */
+  onNeedStamp: (source: 'icons' | 'library') => void = () => undefined;
+  /** 文字の形をつくる関数（canvas に頼るので画面の側が渡す。渡さなければ文字は何も出ない）。 */
+  glyphMaker: GlyphMaker = () => null;
+  /** 直前に置いたスタンプ（スタンプのツールでキャンバスを押すと、これをそこへ置く）。 */
+  lastStamp: { art: Pixels; name: string } | null = null;
+  textStyle: TextStyle;
+  private nextPlacedId = 1;
+  /** 置いているものを直す連続した操作（文字の打ち直し・矢印での移動・数値の変更）を 1 手にまとめるための印。 */
+  private placedMerge: { key: string; at: number; entry: HistoryEntry<DocSnapshot> | null } | null = null;
 
   private before: DocSnapshot | null = null;
   private drag: Drag | null = null;
@@ -170,11 +209,14 @@ export class PaintSession {
     this.mirrorAxis = centerAxis(size);
     this.axisFor = size;
     this.initial = clonePixels(target(this.doc));
+    this.textStyle = { font: '', px: defaultTextPx(size), bold: false, outlineWidth: 0, outlineColor: { ...WHITE }, gap: 0 };
     this.now = opts.now ?? (() => Date.now());
   }
 
   /** 描いた内容が開いたときと違うか（閉じる前の確認に使う。選択だけの操作は数えない）。 */
   get changed(): boolean {
+    // 置いているもの（中身のあるもの）は、見た目が開いたときと同じでも、捨てると失うので「変わった」とする
+    if (this.doc.placed && !placedIsEmpty(this.doc.placed)) return true;
     return !equalPixels(this.displayPixels(), this.initial);
   }
 
@@ -225,6 +267,7 @@ export class PaintSession {
     this.dropPreview();
     const e = this.history.undo();
     this.arrow = null;
+    this.placedMerge = null;
     if (!e) {
       this.onAnnounce(t('元に戻す操作はありません'));
       return false;
@@ -254,6 +297,7 @@ export class PaintSession {
     this.dropPreview();
     const e = this.history.redo();
     this.arrow = null;
+    this.placedMerge = null;
     if (!e) {
       this.onAnnounce(t('やり直す操作はありません'));
       return false;
@@ -268,29 +312,40 @@ export class PaintSession {
   // ---- ツールと色 ----
 
   setTool(id: ToolId): void {
-    if (this.drag || id === this.tool) return;
+    if (this.drag) return;
+    if (id === this.tool) {
+      // スタンプを選んだままで、まだ何も選んでいないときの S は、選ぶ画面を開き直す
+      if (id === 'stamp' && !this.doc.placed && !this.lastStamp) this.onNeedStamp('icons');
+      return;
+    }
+    // 置いているもの（スタンプ・文字）は、ツールを替えると確定する（ほかのツールで、枠の中に重ねて描けてしまわないように）
+    this.commitPlaced();
     this.setCursor(null);
     // 浮いた選択は、動かせる選択ツールの間だけ持ち続ける（ほかのツールで描くと、枠の中に重ねて描けてしまうため）
     if (!MARQUEE_TOOLS.includes(id) && this.doc.floating) this.commitFloating();
     this.tool = id;
     this.onAnnounce(t('ツール：{name}', { name: toolName(id) }));
     this.onChange();
+    if (id === 'stamp' && !this.lastStamp) this.onNeedStamp('icons');
   }
 
   setColor(which: 'primary' | 'secondary', c: Rgba): void {
     if (which === 'primary') this.primary = { ...c };
     else this.secondary = { ...c };
+    if (which === 'primary') this.followPrimary();
     this.onChange();
   }
 
   swapColors(): void {
     [this.primary, this.secondary] = [this.secondary, this.primary];
+    this.followPrimary();
     this.onChange();
   }
 
   resetColors(): void {
     this.primary = { ...DEFAULT_PRIMARY };
     this.secondary = { ...TRANSPARENT };
+    this.followPrimary();
     this.onChange();
   }
 
@@ -309,6 +364,9 @@ export class PaintSession {
     n.shapeWidth = clamp(Math.round(n.shapeWidth), 1, maxSize('shape', cv));
     this.settings = n;
     this.onChange();
+    // 置いているもののなめらかさは、なめらかさの段階の切り替えに合わせる（同じ操作で直せるように）
+    const pl = this.doc.placed;
+    if (patch.smooth !== undefined && pl && pl.p.smooth !== n.smooth) this.placedStep(t('なめらかさの変更'), (doc) => { doc.placed!.p.smooth = n.smooth; }, 'smooth');
   }
 
   /** いまのツールの大きさ（太さ）を 1 つ変える（[ と ]）。大きさを持たないツールでは何もしない。 */
@@ -413,7 +471,10 @@ export class PaintSession {
     if (!this.kbdStarting) this.setCursor(null);
     this.arrow = null;
     const tool = this.effectiveTool(p);
-    if (tool === 'pencil' || tool === 'brush' || tool === 'eraser') this.downStroke(p, tool);
+    // 置いているもの（スタンプ・文字）を扱うツール以外で押したら、先に確定する（念のため。ツールを替えたときに確定している）
+    if (tool !== 'stamp' && tool !== 'text') this.commitPlaced();
+    if (tool === 'stamp' || tool === 'text') this.downPlace(p, tool);
+    else if (tool === 'pencil' || tool === 'brush' || tool === 'eraser') this.downStroke(p, tool);
     else if (tool === 'fill') this.downFill(p);
     else if (tool === 'gradient') this.downGradient(p);
     else if (tool === 'picker') this.downPick(p);
@@ -436,6 +497,8 @@ export class PaintSession {
       this.renderGradientDrag(d, p.shift);
     } else if (d.kind === 'pick') {
       this.pick(p.x, p.y, d.which);
+    } else if (d.kind === 'placed') {
+      this.dragPlaced(d, p);
     } else if (d.kind === 'sel') {
       this.moveSelection(d, p);
     } else {
@@ -461,7 +524,8 @@ export class PaintSession {
     if (!d) return;
     // 手ぶれ補正をかけたストロークは、離した位置まで必ず引いて終える（補正で遅れた分を、ここで追いつかせる）
     if (d.kind === 'stroke') this.strokeTo(d, p, true);
-    else this.pointerMove(p);
+    // 置いているものを回すときの Shift（15° 刻み）は、動かしていた間の最後の状態で終える（離す瞬間に外れても、見ていたとおりに確定する）
+    else this.pointerMove(d.kind === 'placed' ? { ...p, shift: d.shift } : p);
     this.drag = null;
     this.kbdActive = false;
     if (d.kind === 'stroke') {
@@ -478,6 +542,9 @@ export class PaintSession {
       this.commit(d.moved ? (d.mode === 'add' ? t('選択に追加') : d.mode === 'subtract' ? t('選択から除外') : t('選択')) : t('選択を解除'));
     } else if (d.kind === 'move') {
       this.commit(t('選択範囲の移動'));
+    } else if (d.kind === 'placed') {
+      const text = this.doc.placed?.kind === 'text';
+      this.commit(d.mode === 'move' ? (text ? t('文字の移動') : t('スタンプの移動')) : d.mode === 'scale' ? t('スタンプの大きさ') : t('スタンプの回転'));
     } else {
       this.before = null;
     }
@@ -651,6 +718,296 @@ export class PaintSession {
     }
   }
 
+  // ---- 置いているもの：スタンプ・文字（SPEC §28）。確定するまで画素にならず、直し続けられる ----
+
+  get placed(): Placed | null {
+    return this.doc.placed;
+  }
+
+  /**
+   * 置いているものを直す 1 手。変わらなければ積まない。mergeKey が同じ操作が 500ms 以内に続けば、1 手にまとめる
+   * （文字の打ち直し・矢印での移動・数値の変更。矢印キーでの選択の移動と同じ考え方）。キーボードのカーソルは消す（SPEC §28.4）。
+   */
+  private placedStep(label: string, change: (doc: PaintDoc) => void, mergeKey: string | null = null): boolean {
+    if (this.drag) return false;
+    this.setCursor(null);
+    const before = snapshotDoc(this.doc);
+    change(this.doc);
+    const after = snapshotDoc(this.doc);
+    if (sameSnapshot(before, after)) return false;
+    const m = this.placedMerge;
+    const merge = mergeKey !== null && m !== null && m.key === mergeKey && this.now() - m.at < ARROW_MERGE_MS && this.history.last === m.entry && before.placed?.id === after.placed?.id;
+    if (merge) this.history.amendLast(after);
+    else this.history.push({ label, before, after });
+    this.placedMerge = mergeKey !== null ? { key: mergeKey, at: this.now(), entry: this.history.last } : null;
+    this.arrow = null;
+    this.onChange();
+    return true;
+  }
+
+  /** スタンプを置く（絵は元の絵〔art〕。大きさはキャンバスの 55%、既定は右下、すき間 1）。center があればそこに中心を置く。置けたら true。 */
+  placeStamp(art: Pixels, name: string, center?: { x: number; y: number }): boolean {
+    if (this.drag) return false;
+    if (!hasInk(art)) {
+      this.onAnnounce(t('この絵は空（透明）なので、スタンプにできません'));
+      return false;
+    }
+    this.commitPlaced();
+    // 新しく置くときは、プレビュー（色の変更・縁取り・影）を先に捨てる（どの編集でも捨てる決まり。確定の中で黙って捨てたり、置いたものだけ先に焼かれたりしないように）
+    this.dropPreview();
+    this.lastStamp = { art, name };
+    const cv = this.doc.size;
+    this.tool = 'stamp';
+    const id = this.nextPlacedId++;
+    this.placedMerge = null;
+    this.placedStep(t('スタンプを置く'), (doc) => {
+      // 浮いた選択は、いっしょに確定する（置くスタンプは、選択範囲の外にも置ける。選択範囲そのものは残す）
+      dropFloating(doc);
+      doc.placed = { id, kind: 'stamp', art, name, p: defaultStampParams(cv, this.settings.smooth, center) };
+    });
+    this.onAnnounce(t('スタンプ「{name}」を置きました。ドラッグで動かし、Enter で確定します', { name }));
+    return true;
+  }
+
+  /** 文字を置く（入力欄を出す側が、続けて editText で文字を入れる）。位置はインクの囲みの左上。 */
+  startText(x: number, y: number): void {
+    if (this.drag) return;
+    this.commitPlaced();
+    this.dropPreview();
+    const cv = this.doc.size;
+    const st = this.textStyle;
+    const id = this.nextPlacedId++;
+    this.tool = 'text';
+    this.placedMerge = null;
+    this.placedStep(t('文字を置く'), (doc) => {
+      dropFloating(doc);
+      doc.placed = {
+        id, kind: 'text', glyph: null,
+        p: {
+          x: clamp(x, 0, cv - 1), y: clamp(y, 0, cv - 1), text: '', font: st.font, px: clampTextPx(st.px, cv), bold: st.bold,
+          color: { ...(this.primary.a === 0 ? DEFAULT_PRIMARY : this.primary) }, outline: { width: st.outlineWidth, color: { ...st.outlineColor } }, smooth: this.settings.smooth, gap: st.gap,
+        },
+      };
+    });
+    this.onAnnounce(t('文字を入力してください。Enter で確定します'));
+  }
+
+  /** 置いている文字を直す（文字・フォント・大きさ・太字・色・縁取り・すき間）。置いていないときは、次に置く文字の既定だけが変わる。 */
+  editText(patch: TextPatch): void {
+    const st = this.textStyle;
+    if (patch.font !== undefined) st.font = patch.font;
+    if (patch.px !== undefined) st.px = clampTextPx(patch.px, this.doc.size);
+    if (patch.bold !== undefined) st.bold = patch.bold;
+    if (patch.outlineWidth !== undefined) st.outlineWidth = patch.outlineWidth;
+    if (patch.outlineColor !== undefined) st.outlineColor = { ...patch.outlineColor };
+    if (patch.gap !== undefined) st.gap = patch.gap;
+    const pl = this.doc.placed;
+    if (!pl || pl.kind !== 'text') {
+      this.onChange();
+      return;
+    }
+    const cv = this.doc.size;
+    this.placedStep(t('文字の変更'), (doc) => {
+      const q = doc.placed as Extract<Placed, { kind: 'text' }>;
+      const old = { text: q.p.text, font: q.p.font, px: q.p.px, bold: q.p.bold };
+      if (patch.text !== undefined) q.p.text = Array.from(patch.text).slice(0, TEXT_MAX_LENGTH).join('');
+      if (patch.font !== undefined) q.p.font = patch.font;
+      if (patch.px !== undefined) q.p.px = clampTextPx(patch.px, cv);
+      if (patch.bold !== undefined) q.p.bold = patch.bold;
+      if (patch.color !== undefined) q.p.color = { ...patch.color };
+      if (patch.outlineWidth !== undefined) q.p.outline.width = patch.outlineWidth;
+      if (patch.outlineColor !== undefined) q.p.outline.color = { ...patch.outlineColor };
+      if (patch.gap !== undefined) q.p.gap = patch.gap;
+      // 文字の形は、形に関わる項目が変わったときだけ作り直す（色などを変えても、形は同じものを使い続ける）
+      if (q.p.text !== old.text || q.p.font !== old.font || q.p.px !== old.px || q.p.bold !== old.bold) {
+        q.glyph = q.p.text.trim() === '' ? null : this.glyphMaker({ text: q.p.text, font: q.p.font, px: q.p.px, bold: q.p.bold });
+      }
+    }, `text:${Object.keys(patch).sort().join(',')}`);
+  }
+
+  /** スタンプを直す（置いているのがスタンプのときだけ）。 */
+  private editStamp(label: string, key: string, fn: (p: StampParams) => void): boolean {
+    const pl = this.doc.placed;
+    if (!pl || pl.kind !== 'stamp') return false;
+    return this.placedStep(label, (doc) => fn((doc.placed as Extract<Placed, { kind: 'stamp' }>).p), key);
+  }
+
+  setStampSize(size: number): void {
+    this.editStamp(t('スタンプの大きさ'), 'size', (p) => Object.assign(p, resizeKeepCenter(p, size, this.doc.size)));
+  }
+
+  setStampAngle(angle: number): void {
+    this.editStamp(t('スタンプの回転'), 'angle', (p) => {
+      p.angle = normAngle(angle);
+    });
+  }
+
+  /** 単色に塗る色（null は元の色のまま）。 */
+  setStampTint(tint: Rgba | null): void {
+    this.editStamp(t('スタンプの色'), 'tint', (p) => {
+      p.tint = tint ? { ...tint } : null;
+    });
+  }
+
+  alignStamp(where: 'center' | 'bottomRight'): void {
+    const cv = this.doc.size;
+    this.editStamp(t('スタンプの位置'), 'align', (p) => {
+      if (where === 'center') {
+        p.x = Math.round(cv / 2 - p.size / 2);
+        p.y = Math.round(cv / 2 - p.size / 2);
+      } else {
+        p.x = cv - p.size;
+        p.y = cv - p.size;
+      }
+    });
+  }
+
+  /** すき間（置いているものの形を 1 画素広げて、下の絵を透明にする）。スタンプにも文字にも効く。置いていないときは、文字の既定だけが変わる。 */
+  setPlacedGap(gap: 0 | 1): void {
+    this.textStyle.gap = this.doc.placed?.kind === 'text' || !this.doc.placed ? gap : this.textStyle.gap;
+    if (!this.doc.placed) {
+      this.onChange();
+      return;
+    }
+    this.placedStep(t('すき間の変更'), (doc) => {
+      doc.placed!.p.gap = gap;
+    }, 'gap');
+  }
+
+  /** 矢印キーで、置いているものを動かす（Shift は呼び出し側が 4 にする）。 */
+  nudgePlaced(dx: number, dy: number): boolean {
+    const pl = this.doc.placed;
+    if (!pl) return false;
+    const cv = this.doc.size;
+    this.placedStep(pl.kind === 'stamp' ? t('スタンプの移動') : t('文字の移動'), (doc) => {
+      doc.placed!.p.x = clamp(doc.placed!.p.x + dx, -cv, cv * 2);
+      doc.placed!.p.y = clamp(doc.placed!.p.y + dy, -cv, cv * 2);
+    }, 'move');
+    // 動かせなかったとき（端）も、押したキーは処理した扱い（カーソルが出てしまわないように）
+    this.setCursor(null);
+    return true;
+  }
+
+  /** [ ] ：スタンプは大きさ、文字は文字の大きさ（px）を変える。 */
+  private stepPlacedSize(dir: -1 | 1, step: number): boolean {
+    const pl = this.doc.placed;
+    if (!pl) return false;
+    if (pl.kind === 'stamp') this.setStampSize(pl.p.size + dir * step);
+    else this.editText({ px: pl.p.px + dir * step });
+    return true;
+  }
+
+  /** , . ：スタンプを 15°（Shift で 1°）回す。 */
+  private stepStampAngle(dir: -1 | 1, step: number): boolean {
+    const pl = this.doc.placed;
+    if (!pl || pl.kind !== 'stamp') return false;
+    this.setStampAngle(pl.p.angle + dir * step);
+    return true;
+  }
+
+  /** 置いているものを捨てる（Delete）。1 手なので、元に戻せる。 */
+  discardPlaced(): boolean {
+    const pl = this.doc.placed;
+    if (!pl || this.drag) return false;
+    this.placedStep(pl.kind === 'stamp' ? t('スタンプを捨てる') : t('文字を捨てる'), (doc) => {
+      doc.placed = null;
+    });
+    this.onAnnounce(pl.kind === 'stamp' ? t('スタンプを捨てました') : t('文字を捨てました'));
+    return true;
+  }
+
+  /**
+   * 置いているものを確定する（画素として絵に焼き込む）。置き始めてからの手（置く・動かす・大きさ・回転・色・文字の打ち直し）は、
+   * 確定の 1 手にまとめる：確定のあとの元に戻すは 1 回で、置く前の絵に戻る（SPEC §28.1）。何も付かないとき（空の文字・絵の外）は、
+   * 手を残さず、その旨を知らせる（「確定しました」とは言わない）。確定したら true（置いているものがなければ false）。
+   */
+  commitPlaced(): boolean {
+    const pl = this.doc.placed;
+    if (!pl || this.drag) return false;
+    this.setCursor(null);
+    this.dropPreview();
+    const id = pl.id;
+    const start = this.history.findFirst((e) => e.after.placed?.id === id && e.before.placed?.id !== id);
+    // 置く前の状態（始めの手が上限で捨てられていたら、いまの状態。確定のあとの元に戻すで、置いている状態に戻る）
+    const before = start ? start.before : snapshotDoc(this.doc);
+    const outside = placedOutside(pl, this.doc.size);
+    const empty = placedIsEmpty(pl);
+    applyPlaced(target(this.doc), pl);
+    this.doc.placed = null;
+    const after = snapshotDoc(this.doc);
+    const entry = sameSnapshot(before, after) ? null : { label: pl.kind === 'stamp' ? t('スタンプの確定') : t('文字の確定'), before, after };
+    if (!(start && this.history.replaceFrom(start, entry)) && entry) this.history.push(entry);
+    this.arrow = null;
+    this.placedMerge = null;
+    if (empty) this.onAnnounce(t('文字が入っていないので、何も付けませんでした'));
+    else if (outside === 'all') this.onAnnounce(pl.kind === 'stamp' ? t('スタンプが絵の外にあるので、何も付きませんでした') : t('文字が絵の外にあるので、何も付きませんでした'));
+    else this.onAnnounce(pl.kind === 'stamp' ? t('スタンプを確定しました') : t('文字を確定しました'));
+    this.onChange();
+    return true;
+  }
+
+  /** 置いているものについての注意（そのときの状態から決める。なければ null）。 */
+  get placedNote(): string | null {
+    const pl = this.doc.placed;
+    if (!pl || placedIsEmpty(pl)) return null;
+    const out = placedOutside(pl, this.doc.size);
+    if (out === 'all') return t('絵の外にあります。確定しても何も付きません');
+    if (out === 'partial') return t('はみ出した部分は、確定すると切れます');
+    return null;
+  }
+
+  /** 前景色が変わったら、置いている文字（と、単色に塗っているスタンプ）の色も変える。前景色が透明のときは変えない（見えなくなるため）。 */
+  private followPrimary(): void {
+    const pl = this.doc.placed;
+    if (!pl || this.primary.a === 0) return;
+    if (pl.kind === 'text' && !sameRgba(pl.p.color, this.primary)) this.editText({ color: this.primary });
+    else if (pl.kind === 'stamp' && pl.p.tint && !sameRgba(pl.p.tint, this.primary)) this.setStampTint(this.primary);
+  }
+
+  /** ツールの押下（スタンプ・文字）：置いているものの上ならつまみ・移動、外なら確定、何もなければ置く。 */
+  private downPlace(p: PointerInfo, tool: 'stamp' | 'text'): void {
+    this.placedMerge = null;
+    const fx = p.fx ?? p.x + 0.5;
+    const fy = p.fy ?? p.y + 0.5;
+    const pl = this.doc.placed;
+    if (pl) {
+      const hit = hitPlaced(pl, fx, fy, p.hr ?? 1.5);
+      if (hit) {
+        this.begin();
+        this.drag = { kind: 'placed', mode: hit === 'rotate' ? 'rotate' : hit === 'scale' ? 'scale' : 'move', sx: p.x, sy: p.y, orig: pl.kind === 'stamp' ? { ...pl.p, tint: pl.p.tint ? { ...pl.p.tint } : null } : null, ox: pl.p.x, oy: pl.p.y, shift: p.shift };
+        return;
+      }
+      // 外を押したら確定する。スタンプは、確定だけ（続けて置かない。もう一度押すと、同じものを置く）。文字は、確定してそこから新しい文字を始める
+      this.commitPlaced();
+      if (tool === 'stamp') return;
+    }
+    if (tool === 'stamp') {
+      if (this.lastStamp) this.placeStamp(this.lastStamp.art, this.lastStamp.name, { x: p.x + 0.5, y: p.y + 0.5 });
+      else this.onNeedStamp('icons');
+    } else this.startText(p.x, p.y);
+  }
+
+  /** 置いているもののドラッグ（動かす・隅で大きさ・つまみで回転）。始めの値から求め直すので、動かしながら誤差がたまらない。 */
+  private dragPlaced(d: Extract<Drag, { kind: 'placed' }>, p: PointerInfo): void {
+    const pl = this.doc.placed;
+    if (!pl) return;
+    d.shift = p.shift;
+    const cv = this.doc.size;
+    const fx = p.fx ?? p.x + 0.5;
+    const fy = p.fy ?? p.y + 0.5;
+    if (d.mode === 'move') {
+      pl.p.x = clamp(d.ox + (p.x - d.sx), -cv, cv * 2);
+      pl.p.y = clamp(d.oy + (p.y - d.sy), -cv, cv * 2);
+    } else if (pl.kind === 'stamp' && d.orig) {
+      if (d.mode === 'scale') {
+        const r = resizeKeepCenter(d.orig, clampStampSize(sizeFromPointer(d.orig, fx, fy), cv), cv);
+        pl.p.x = r.x;
+        pl.p.y = r.y;
+        pl.p.size = r.size;
+      } else pl.p.angle = angleFromPointer(d.orig, fx, fy, p.shift);
+    }
+  }
+
   // ---- 選択 ----
 
   private modeOf(p: PointerInfo): SelectMode {
@@ -711,6 +1068,8 @@ export class PaintSession {
 
   private step(label: string, change: () => boolean | void): boolean {
     if (this.drag) return false;
+    // 絵を書き換える操作は、置いているもの（スタンプ・文字）を先に確定してから行う
+    this.commitPlaced();
     this.arrow = null;
     this.begin();
     const r = change();
@@ -791,6 +1150,8 @@ export class PaintSession {
 
   /** 色の変更のプレビューを出す（null で消す）。適用はしない。 */
   setPreview(op: ColorOp | null): void {
+    // 先に確定する（確定が begin() を通ってプレビューを捨てるので、プレビューを置く前に行う）
+    if (op) this.commitPlaced();
     this.preview = op;
     this.previewEffect = false;
     this.onChange();
@@ -802,6 +1163,7 @@ export class PaintSession {
    * 縁取り・影は選択の外にもはみ出すので、確定した位置の選択範囲を「元にする中身」として使う。
    */
   setEffectPreview(op: PixelOp | null): void {
+    if (op) this.commitPlaced();
     if (op && this.doc.floating && !this.drag) {
       // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。確定する前に判定して、確定せずに知らせる
       if (this.floatingOutside) {
@@ -832,6 +1194,7 @@ export class PaintSession {
       // 対称の軸も、新しい大きさの中央へ
       this.mirrorAxis = centerAxis(size);
       this.axisFor = size;
+      this.textStyle.px = clampTextPx(this.textStyle.px, size);
     });
   }
 
@@ -845,6 +1208,7 @@ export class PaintSession {
 
   /** 選択範囲（なければ絵の全体）をコピーする。 */
   copy(): boolean {
+    this.commitPlaced();
     const px = copySelection(this.doc) ?? flatten(this.doc);
     this.clipboard = px;
     this.clipboardFresh = true;
@@ -891,6 +1255,8 @@ export class PaintSession {
       return true;
     }
     if (this.cancelDrag()) return true;
+    // 置いているものがあれば確定する（空の文字は捨てる）。ドラッグ中の Esc は、上のドラッグの取り消しが先（SPEC §28.4）
+    if (this.doc.placed) return this.commitPlaced();
     if (this.doc.floating) return this.commitFloating();
     if (this.doc.selection) {
       this.clearSelection();
@@ -932,16 +1298,21 @@ export class PaintSession {
     }
     if (e.ctrl || e.alt) return false;
     if (k === 'Delete' || k === 'Backspace') {
+      if (this.doc.placed) return this.discardPlaced();
       if (!this.doc.selection) return false;
       this.deleteSelected();
       return true;
     }
     if (k === 'Enter') {
+      if (this.doc.placed) return this.commitPlaced();
       if (this.commitFloating()) return true;
       return this.kbdDown(e);
     }
     if (k === ' ') return this.kbdDown(e);
     if (k.startsWith('Arrow')) return this.arrowKey(k, e.shift, false);
+    // 置いているものがあるときの [ ] は、ペンの太さではなく、置いているものの大きさ（Shift で 4）
+    if (this.doc.placed && (k === '[' || k === ']' || k === '{' || k === '}')) return this.stepPlacedSize(k === '[' || k === '{' ? -1 : 1, e.shift || k === '{' || k === '}' ? 4 : 1);
+    if (this.doc.placed?.kind === 'stamp' && (k === ',' || k === '.' || k === '<' || k === '>')) return this.stepStampAngle(k === ',' || k === '<' ? -1 : 1, e.shift || k === '<' || k === '>' ? 1 : 15);
     if (k === '[' || k === ']') return e.shift ? this.stepSizePreset(k === '[' ? -1 : 1) : this.adjustSize(k === '[' ? -1 : 1);
     // 日本語・US 配列では Shift+[ ] が { } になる
     if (k === '{' || k === '}') return this.stepSizePreset(k === '{' ? -1 : 1);
@@ -962,7 +1333,7 @@ export class PaintSession {
       return true;
     }
     if (e.shift) return false;
-    const tools: Record<string, ToolId> = { p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', l: 'line', r: 'rect', o: 'ellipse', m: 'select', w: 'wand' };
+    const tools: Record<string, ToolId> = { p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', s: 'stamp', t: 'text', l: 'line', r: 'rect', o: 'ellipse', m: 'select', w: 'wand' };
     const next = tools[k];
     if (next) {
       this.setTool(next);
@@ -1069,6 +1440,11 @@ export class PaintSession {
     const step = shift ? 4 : 1;
     const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
     const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+    // 置いているものがあるときの矢印は、それを動かす（キーボードのカーソルは出さない。カーソルを使うときは Ctrl＋矢印）
+    if (this.doc.placed && !this.kbdActive && !ctrl) {
+      if (this.drag) return true;
+      return this.nudgePlaced(dx, dy);
+    }
     if (this.kbdActive || ctrl || !this.doc.selection) {
       if (this.drag && !this.kbdActive) return true;
       this.moveCursor(dx, dy, shift);
@@ -1116,5 +1492,7 @@ export function toolName(id: ToolId): string {
     case 'ellipseSelect': return t('楕円の選択');
     case 'lasso': return t('なげなわ');
     case 'wand': return t('自動選択');
+    case 'stamp': return t('スタンプ');
+    case 'text': return t('文字');
   }
 }

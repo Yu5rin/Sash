@@ -3,6 +3,7 @@
 
 import type { PaintDoc } from './doc';
 import type { MirrorAxis, MirrorMode } from './mirror';
+import type { PlacedOverlay } from './placed';
 import type { Pixels } from './pixels';
 
 /** 選べる拡大率（整数倍だけ。ドットがにじまない）。 */
@@ -55,6 +56,8 @@ export class PaintView {
   cursor: { x: number; y: number } | null = null;
   /** グラデーションをドラッグしている間の線（始点と終点の画素）。出さないときは null。 */
   guide: { a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
+  /** 置いているもの（スタンプ・文字）の枠とつまみ。出さないときは null。 */
+  placed: PlacedOverlay | null = null;
   /** 対称の軸の点線（mode が off なら出さない）。軸は、画素の縁の座標を 2 倍した整数（mirror.ts）。 */
   mirror: { mode: MirrorMode; axis: MirrorAxis } = { mode: 'off', axis: { x2: 0, y2: 0 } };
   private panX = 0;
@@ -255,6 +258,7 @@ export class PaintView {
     if (doc.selection) this.drawSelection(ctx, o, doc);
     if (this.mirror.mode !== 'off') this.drawAxes(ctx, o, doc.size);
     if (this.guide) this.drawGuide(ctx, o, this.guide);
+    if (this.placed) this.drawPlaced(ctx, o, this.placed);
     if (this.hover && this.hoverCells) this.drawHover(ctx, o, this.hover, false);
     if (this.cursor) this.drawHover(ctx, o, this.cursor, true);
   }
@@ -327,6 +331,46 @@ export class PaintView {
       ctx.beginPath();
       ctx.arc(bx, by, Math.max(4, z / 2.5) + (width === 4 ? 1.5 : 0), 0, Math.PI * 2);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** 置いているものの枠（点線）と、大きさのつまみ（隅の四角）・回転のつまみ（丸）。白の縁つきの青で、市松模様の上でも絵の上でも見える。 */
+  private drawPlaced(ctx: CanvasRenderingContext2D, o: { x: number; y: number }, ov: PlacedOverlay): void {
+    const z = this.zoom;
+    const at = ([x, y]: [number, number]): [number, number] => [o.x + x * z, o.y + y * z];
+    const r = Math.max(4, Math.min(8, z / 2));
+    ctx.save();
+    for (const [color, width] of [['#ffffff', 3.5], ['#0f6cbd', 1.5]] as const) {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ov.polygon.forEach((pt, i) => {
+        const [x, y] = at(pt);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (ov.rotate) {
+        const [fx, fy] = at(ov.rotate.from);
+        const [hx, hy] = at(ov.rotate.handle);
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(hx, hy, r + (width > 3 ? 1.5 : 0), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (const h of ov.handles) {
+        const [x, y] = at(h);
+        const e = r + (width > 3 ? 1.5 : 0);
+        ctx.fillRect(x - e, y - e, e * 2, e * 2);
+      }
     }
     ctx.restore();
   }

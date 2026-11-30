@@ -50,7 +50,7 @@ function sliderRow(label: string, min: number, max: number, value: number, onInp
 }
 
 /** 色の入力（色見本＋ #RRGGBB の欄）。 */
-function colorField(label: string, initial: Rgba | null, onChange: (c: Rgba) => void): { el: HTMLElement; set(c: Rgba | null): void } {
+export function colorField(label: string, initial: Rgba | null, onChange: (c: Rgba) => void): { el: HTMLElement; set(c: Rgba | null): void } {
   const swatch = h('span', { class: 'paint-mini-swatch' });
   const input = h('input', { type: 'text', class: 'paint-hex', placeholder: '#RRGGBB', 'aria-label': label, maxlength: 9 }) as HTMLInputElement;
   const set = (c: Rgba | null) => {
@@ -213,7 +213,7 @@ const SMOOTH_TIP: Record<SmoothLevel, () => string> = {
  * なめらかさの段階（なし／弱／中／強）。ブラシ・直線・四角形・楕円の縁のぼかし幅を変える。ブラシの「硬さ」とは別の設定。
  * 選んだ段階は次回も覚える（paintDialog.ts が保存する）。
  */
-function smoothControl(session: PaintSession): Panel {
+export function smoothControl(session: PaintSession): Panel {
   const buttons = SMOOTH_LEVELS.map((lv) => h('button', { type: 'button', class: 'paint-smooth-btn', dataset: { smooth: String(lv) }, 'aria-pressed': 'false',
     title: t('なめらかさ：{name}。{tip}', { name: SMOOTH_NAME[lv](), tip: SMOOTH_TIP[lv]() }), onclick: () => session.setSettings({ smooth: lv }) }, SMOOTH_NAME[lv]()) as HTMLButtonElement);
   return {
