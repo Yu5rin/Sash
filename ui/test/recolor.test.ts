@@ -4,10 +4,11 @@ import { decodePng, encodePng } from '../src/icon/paint/png';
 import { createPixels, getPixel, setPixel, type Pixels } from '../src/icon/paint/pixels';
 import { upscaleNearest } from '../src/icon/paint/transform';
 import {
-  applyRecolor, base64ToBytes, bytesToBase64, isNoopOp, mapHex, mapRgb, overLimit, planApply, prepare, RECOLOR_LIMIT, recolorIcon, summarize, undoRecolor,
+  applyRecolor, base64ToBytes, bytesToBase64, isNoopOp, mapHex, overLimit, planApply, prepare, RECOLOR_LIMIT, recolorIcon, summarize, undoRecolor,
   type RecolorEnv, type RecolorHost, type RecolorOp, type SaveStyle,
 } from '../src/icon/recolor';
 import type { IconOptions } from '../src/icon/render';
+import { keyOutColor, monochrome, parseHex } from '../src/icon/process';
 
 // canvas に頼る部分（出力の PNG を作る・出力の PNG を読む）は、差し替える。出力を作る関数は、元画像（1 倍・2 倍・4 倍）を
 // 最近傍で出力の大きさに縮める簡単なもの（本物の process() は、ブラウザで verify-paint.mjs が確かめる）。
@@ -32,10 +33,15 @@ function fakeEnv(outputs: Record<string, Pixels> = {}): RecolorEnv & { calls: Ca
     render(src: { image: unknown; width: number }, o: IconOptions) {
       calls.push({ size: o.size, mono: o.mono, monoColor: o.monoColor, replaceFrom: o.replaceFrom, replaceTo: o.replaceTo, key: o.transparent ? o.key : null, crop: o.crop, padding: o.padding, badgeColor: o.badgeColor });
       const px = decodePng((src.image as { png: Uint8Array }).png)!;
+      // 本物の process() と同じ順：透過する色を抜く → 縮める → 単色。出力は、読み戻せるよう、outputs に覚える
+      if (o.transparent) keyOutColor(px, o.key, o.tolerance);
       const k = px.width / o.size;
       const out = createPixels(o.size, o.size);
       for (let y = 0; y < o.size; y++) for (let x = 0; x < o.size; x++) out.data.set(px.data.subarray(((y * k) * px.width + x * k) * 4, ((y * k) * px.width + x * k) * 4 + 4), (y * o.size + x) * 4);
-      return bytesToBase64(encodePng(out));
+      if (o.mono) monochrome(out, parseHex(o.monoColor));
+      const b64 = bytesToBase64(encodePng(out));
+      outputs[b64] = out;
+      return b64;
     },
     release() {
       env.released++;
@@ -145,14 +151,14 @@ describe('描いた絵の焼き直し', () => {
     await recolorIcon(paintedDetail('m2', { mono: false, monoColor: '#808080' }), COLORIZE_BLUE, e2);
     expect(e2.calls[0]!.monoColor).toBe('#808080');
   });
-  it('色の置き換え・透過する色の設定も、絵と同じ変えをかける', async () => {
+  it('色の置き換えの設定にも絵と同じ変えをかけ、透過する色は焼き込んで出力では抜かない', async () => {
     const env = fakeEnv();
     await recolorIcon(paintedDetail('r', { replace: true, replaceFrom: '#c82828', replaceTo: '#00aa00', transparent: true, key: { r: 200, g: 40, b: 40 } }), { kind: 'gray' }, env);
     const c = env.calls[0]!;
     expect(c.replaceFrom).toBe(mapHex('#c82828', { kind: 'gray' }));
     expect(c.replaceTo).toBe(mapHex('#00aa00', { kind: 'gray' }));
-    expect(c.key).toEqual(mapRgb({ r: 200, g: 40, b: 40 }, { kind: 'gray' }));
-    expect(c.key).not.toEqual({ r: 200, g: 40, b: 40 });
+    // 透過する色は、絵のアルファへ焼き込んで、出力では抜かない（key は効かない）
+    expect(c.key).toBeNull();
   });
   it('出力の大きさが変わるもの（元画像が 1 倍で、出力が 32）は、切り抜きの範囲を外す', async () => {
     const src = encodePng(picture()); // 16px の元画像（1 倍）
@@ -421,5 +427,97 @@ describe('書き込みの対象（planApply）：プレビューで「変える�
   });
   it('revision が取れていない行は、ready でも対象にしない', () => {
     expect(planApply([{ id: 'a', name: 'A', state: 'ready', revision: null, outcome: ok }]).items).toEqual([]);
+  });
+});
+
+describe('透過する色が効いている描いた絵（変えたあとの出力で、絵が消えない）', () => {
+  /** 白地に赤と青の絵（16×16）。options は透過する色 key（既定は白）を効かせる。 */
+  function keyed(key = { r: 255, g: 255, b: 255 }): LibraryIconDetail {
+    const px = createPixels(16, 16);
+    for (let i = 0; i < 256; i++) px.data.set([255, 255, 255, 255], i * 4);
+    for (let y = 2; y < 8; y++) for (let x = 2; x < 8; x++) setPixel(px, x, y, { r: 220, g: 30, b: 30, a: 255 });
+    for (let y = 9; y < 14; y++) for (let x = 9; x < 14; x++) setPixel(px, x, y, { r: 30, g: 30, b: 220, a: 255 });
+    const src = encodePng(upscaleNearest(px, 2));
+    return detail('k', {
+      source: bytesToBase64(src), sourceName: 'k.png', sourceContentType: 'image/png',
+      options: { size: 32, padding: 0, trim: false, crop: null, transparent: true, key, tolerance: 12, mono: false, monoColor: '#1e7145', replace: false, replaceFrom: '#000000', replaceTo: '#1e7145', brightness: 0, shape: 'none', radius: 20, badge: 'none', badgeColor: '#c42b1c', sharpen: 0, paint: { v: 1, canvas: 16 } },
+    });
+  }
+  /** いまの設定で出力を作って、png に入れる（本物のライブラリのアイコンと同じ状態）。 */
+  async function withOutput(d: LibraryIconDetail, env: RecolorEnv): Promise<LibraryIconDetail> {
+    const image = await env.toSource(base64ToBytes(d.source!));
+    return { ...d, png: env.render(image, d.options as unknown as IconOptions) };
+  }
+  const opaque = (b64: string, outputs: Record<string, Pixels>) => outputs[b64]!.data.filter((_, i) => i % 4 === 3 && outputs[b64]!.data[i]! >= 128).length;
+
+  it.each<[string, RecolorOp]>([
+    ['単色にする', { kind: 'mono', color: '#00aa00' }],
+    ['色調をそろえる', { kind: 'colorize', color: '#1e7145', lightness: 0 }],
+    ['グレースケール', { kind: 'gray' }],
+    ['彩度 −100', { kind: 'hsl', hue: 0, saturation: -100, lightness: 0 }],
+  ])('白を key にした絵に「%s」をかけても、不透明な画素の数が保たれる', async (_n, op) => {
+    const outputs: Record<string, Pixels> = {};
+    const env = fakeEnv(outputs);
+    const d = await withOutput(keyed(), env);
+    const before = opaque(d.png, outputs);
+    expect(before).toBeGreaterThan(0);
+    const o = await recolorIcon(d, op, env);
+    expect(o.ok).toBe(true);
+    if (!o.ok) return;
+    expect(opaque(o.png, outputs)).toBe(before);
+    // 抜いた白は、絵のアルファに焼き込まれ、出力でもう一度抜かない
+    expect(o.options['transparent']).toBe(false);
+    expect(getPixel(decodePng(base64ToBytes(o.source))!, 0, 0).a).toBe(0);
+  });
+  it('key を絵の中の色（赤）にして色調をそろえても、変えたあとの色が抜かれて減らない', async () => {
+    const outputs: Record<string, Pixels> = {};
+    const env = fakeEnv(outputs);
+    const d = await withOutput(keyed({ r: 220, g: 30, b: 30 }), env);
+    const before = opaque(d.png, outputs);
+    const o = await recolorIcon(d, { kind: 'colorize', color: '#1e7145', lightness: 0 }, env);
+    expect(o.ok && opaque(o.png, outputs)).toBe(before);
+  });
+  it('単色の設定と透過する色の両方が効いていても、不透明な画素の数が保たれる', async () => {
+    const outputs: Record<string, Pixels> = {};
+    const env = fakeEnv(outputs);
+    const d = await withOutput({ ...keyed(), options: { ...keyed().options, mono: true } }, env);
+    const before = opaque(d.png, outputs);
+    const o = await recolorIcon(d, { kind: 'mono', color: '#ffffff' }, env);
+    expect(o.ok && opaque(o.png, outputs)).toBe(before);
+  });
+  it('出力の絵が半分未満になる（空になる）ものは、書かずに断る（最後の砦）', async () => {
+    const outputs: Record<string, Pixels> = {};
+    const env = fakeEnv(outputs);
+    const d = await withOutput(keyed(), env);
+    const blank = bytesToBase64(encodePng(createPixels(32, 32)));
+    outputs[blank] = createPixels(32, 32);
+    env.render = () => blank;
+    expect(await recolorIcon(d, COLORIZE_BLUE, env)).toEqual({ ok: false, reason: 'vanish' });
+  });
+  it('消える変えは、適用でも「飛ばした」に数えられ、書かれない', async () => {
+    const outputs: Record<string, Pixels> = {};
+    const env = fakeEnv(outputs);
+    const d = await withOutput(keyed(), env);
+    const blank = bytesToBase64(encodePng(createPixels(32, 32)));
+    outputs[blank] = createPixels(32, 32);
+    env.render = () => blank;
+    const f = fakeHost([d]);
+    const r = await applyRecolor(items([d]), COLORIZE_BLUE, 'overwrite', env, f.host);
+    expect(r.written).toEqual([]);
+    expect(r.skipped.map((s) => s.reason)).toEqual(['vanish']);
+    expect(f.calls.filter((c) => c.startsWith('replace'))).toEqual([]);
+  });
+});
+
+describe('いまある前の版が置き換わる件数（planApply の replacesPrevious）', () => {
+  const ok = { ok: true as const, route: 'paint' as const, unchanged: false, png: 'p', source: 's', sourceName: 'n', sourceContentType: 'image/png' as const, options: {}, mono: false };
+  it('書くもののうち、前の版を持つものだけを数える（飛ばすものは数えない）', () => {
+    const plan = planApply([
+      { id: 'a', name: 'A', state: 'ready', revision: 'r', hasPrevious: true, outcome: ok },
+      { id: 'b', name: 'B', state: 'ready', revision: 'r', hasPrevious: false, outcome: ok },
+      { id: 'c', name: 'C', state: 'ready', revision: 'r', hasPrevious: true, outcome: { ok: false, reason: 'vanish' } },
+    ]);
+    expect(plan.replacesPrevious).toBe(1);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['vanish']);
   });
 });

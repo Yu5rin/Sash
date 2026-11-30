@@ -14,7 +14,7 @@ import { STANDARD_COLORS, normalizeHex } from '../fluent/iconPalette';
 import type { ToastKind } from '../shell/toast';
 import {
   applyRecolor, browserEnv, isNoopOp, planApply, prepare, recolorPrepared, summarize, undoRecolor,
-  type ApplyResult, type Prepared, type RecolorHost, type RecolorOp, type RecolorOutcome, type SaveStyle, type SkipReason, type Skipped, type UndoResult,
+  type ApplyResult, type Prepared, type RecolorHost, type RecolorOp, type RecolorOutcome, type SaveStyle, type SkipReason, type Skipped, type UndoResult, type Written,
 } from '../icon/recolor';
 import { RECOLOR_LIMIT, overLimit } from '../icon/recolorLimit';
 import { openModal } from './modal';
@@ -135,6 +135,7 @@ function skipText(reason: SkipReason): string {
     case 'newer': return t('もっと新しい版の Sash で描いた絵のため、飛ばしました');
     case 'size': return t('出力が 32 × 32・64 × 64 の正方形でないため、飛ばしました');
     case 'unreadable': return t('画像を読めなかったため、飛ばしました');
+    case 'vanish': return t('色を変えると絵が消えてしまうため、飛ばしました');
     case 'unchanged': return t('変わらないため、書きませんでした');
     case 'error': return t('失敗したため、飛ばしました');
     case 'notRun': return t('中止したため、行っていません');
@@ -156,7 +157,8 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
   let refreshing = false;
   let closed = false;
   let changed = false;
-  let applyResult: ApplyResult | null = null;
+  /** 元に戻す対象（中止して残ったものがあれば、続きができる）。 */
+  let undoTargets: Written[] = [];
   let abort = { aborted: false };
   let abortNoted = false;
 
@@ -231,8 +233,8 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     if (r.state === 'error') return { text: t('読めませんでした：{message}', { message: r.message ?? '' }), warn: true };
     const o = r.outcome;
     if (!o) return { text: '', warn: false };
-    if (!o.ok) return { text: o.reason === 'newer' ? t('もっと新しい版の Sash で描いた絵のため、変えません') : o.reason === 'size' ? t('出力が 32 × 32・64 × 64 の正方形でないため、変えません') : t('画像を読めないため、変えません'), warn: true };
-    if (o.unchanged) return { text: t('変わりません'), warn: false };
+    if (!o.ok) return { text: o.reason === 'newer' ? t('もっと新しい版の Sash で描いた絵のため、変えません') : o.reason === 'size' ? t('出力が 32 × 32・64 × 64 の正方形でないため、変えません') : o.reason === 'vanish' ? t('色を変えると絵が消えてしまうため、変えません') : t('画像を読めないため、変えません'), warn: true };
+    if (o.unchanged) return { text: readOp().kind === 'colorize' ? t('変わりません（黒と白には色が付きません）') : t('変わりません'), warn: false };
     if (o.route === 'flatten') return { text: t('⚠ 描いた絵として保存し直します'), warn: true };
     if (o.mono) return { text: t('単色の設定があるため、単色の色を変えます'), warn: false };
     return { text: '', warn: false };
@@ -249,6 +251,8 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
       if (show) img.src = `data:image/png;base64,${o.png}`;
     }
   };
+
+  const previewRows = () => rows.map((r) => ({ id: r.icon.id, name: r.icon.name, state: r.state, revision: r.detail?.revision ?? null, hasPrevious: r.detail?.hasPrevious === true, outcome: r.outcome, message: r.message }));
 
   /** 変えるもの・飛ばすものの数を数え、まとめと［そろえる］の可否を決める。いまの状況から毎回決める。 */
   const updateSummary = () => {
@@ -278,6 +282,10 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
         line(style === 'overwrite'
           ? t('⚠ {n} 件は、描いた絵として保存し直します（元の SVG・写真・余白などの設定は、前の版に残ります）', { n: flatten })
           : t('⚠ {n} 件は、描いた絵として新しく保存します（元のアイコンは変わりません）', { n: flatten }), true);
+      }
+      const replacing = planApply(previewRows()).replacesPrevious;
+      if (style === 'overwrite' && replacing > 0) {
+        line(t('⚠ {n} 件は、いまある前の版が置き換わります（前の版は 1 つだけ残ります。すでに一度上書きしたアイコンは、その前の版〔元の SVG・写真など〕に戻せなくなります）', { n: replacing }), true);
       }
       if (unchanged > 0) line(t('{n} 件は、変わらないので書きません', { n: unchanged }));
       if (cannot > 0) line(t('{n} 件は、変えられません（上の一覧に理由があります）', { n: cannot }), true);
@@ -394,7 +402,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     saveNote);
   const progressBar = h('progress', { class: 'recolor-progress', value: 0, max: 1, 'aria-label': t('書き込みの進み具合') });
   const progressLabel = h('p', { class: 'recolor-progresslabel' });
-  const running = h('div', { class: 'recolor-running', hidden: true }, h('p', null, t('書き込んでいます。途中で止めても、書いた分は［元に戻す］で戻せます。')), progressBar, progressLabel);
+  const running = h('div', { class: 'recolor-running', hidden: true, tabIndex: -1 }, h('p', null, t('書き込んでいます。途中で止めても、書いた分は［元に戻す］で戻せます。')), progressBar, progressLabel);
   const result = h('div', { class: 'recolor-result', hidden: true });
   const root = h('div', { class: 'recolor' }, setup, running, result);
 
@@ -405,7 +413,6 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
 
   const requestAbort = () => {
     abort.aborted = true;
-    abortBtn.disabled = true;
     if (!abortNoted) {
       abortNoted = true;
       progressLabel.textContent = `${progressLabel.textContent ?? ''} ${t('（中止しています。いまの 1 件が終わると止まります）')}`;
@@ -419,10 +426,10 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     result.hidden = p === 'setup' || p === 'running' || p === 'undoing';
     applyBtn.hidden = p !== 'setup';
     abortBtn.hidden = p !== 'running' && p !== 'undoing';
-    abortBtn.disabled = false;
     cancelBtn.hidden = p === 'running' || p === 'undoing';
     cancelBtn.textContent = p === 'setup' ? t('キャンセル') : t('閉じる');
-    undoBtn.hidden = !(p === 'done' && style === 'overwrite' && (applyResult?.written.length ?? 0) > 0);
+    undoBtn.hidden = !((p === 'done' || p === 'undone') && style === 'overwrite' && undoTargets.length > 0);
+    undoBtn.textContent = p === 'undone' ? t('残りを元に戻す') : t('元に戻す');
     updateSummary();
   };
 
@@ -455,7 +462,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     result.replaceChildren(...[
       title,
       style === 'new' && sum.changed > 0 ? h('p', null, t('元のアイコンは、変わっていません。新しく作った {n} 件は、ライブラリの一覧から削除できます。', { n: sum.changed })) : null,
-      style === 'overwrite' && sum.changed > 0 ? h('p', null, t('前の版は残してあります。［元に戻す］で、書く前の中身に書き直します（ほかの人が変えたものは戻しません）。あとからは、アイコンごとの［前の版に戻す］でも戻せます。')) : null,
+      style === 'overwrite' && sum.changed > 0 ? h('p', null, t('前の版を 1 つだけ残してあります（もとから前の版があったものは、その版が、書く前の版に置き換わっています）。［元に戻す］で、書く前の中身に書き直します（ほかの人が変えたものは戻しません）。あとからは、アイコンごとの［前の版に戻す］でも戻せます。')) : null,
       pending > 0 ? h('p', { class: 'warn' }, t('{n} 件は、前の版の準備が途中で止まっています（次に開くとき、自動で完了します）。', { n: pending })) : null,
       ...skippedBlocks(res.skipped)].filter((x): x is HTMLElement => x !== null));
     title.focus();
@@ -479,8 +486,9 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     abort = { aborted: false };
     abortNoted = false;
     // 書き込むのは、プレビューで「変える」と見せたものだけ。ほかは、ホストを呼ばずに、プレビューで見せた理由のまま飛ばす
-    const plan = planApply(rows.map((r) => ({ id: r.icon.id, name: r.icon.name, state: r.state, revision: r.detail?.revision ?? null, outcome: r.outcome, message: r.message })));
+    const plan = planApply(previewRows());
     setPhase('running');
+    running.focus();
     progressBar.max = plan.items.length;
     progressBar.value = 0;
     progressLabel.textContent = t('0 / {total} 件', { total: plan.items.length });
@@ -501,7 +509,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     // 書かなかったもの（プレビューで飛ばしたもの）を、一覧の並びの順に混ぜる
     const order = new Map(rows.map((r, i) => [r.icon.id, i] as const));
     res = { ...res, skipped: [...plan.skipped, ...res.skipped].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)) };
-    applyResult = res;
+    undoTargets = res.written.filter((w) => w.before !== null);
     changed = res.written.length > 0;
     if (style === 'new' && res.written.length > 0) adjustLibraryCount(res.written.length);
     setPhase('done');
@@ -510,11 +518,12 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
   }
 
   async function undo(): Promise<void> {
-    if (phase !== 'done' || !applyResult) return;
+    if ((phase !== 'done' && phase !== 'undone') || undoTargets.length === 0) return;
     abort = { aborted: false };
     abortNoted = false;
     setPhase('undoing');
-    const written = applyResult.written.filter((w) => w.before !== null);
+    running.focus();
+    const written = undoTargets;
     progressBar.max = written.length;
     progressBar.value = 0;
     progressLabel.textContent = t('元に戻しています…');
@@ -530,6 +539,9 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     } catch (e) {
       u = { restored: [], skipped: written.map((w) => ({ id: w.id, name: w.name, reason: 'error' as const, message: (e as Error).message })) };
     }
+    // 中止して残ったものは、続きができるよう取っておく
+    const left = new Set(u.skipped.filter((x) => x.reason === 'notRun').map((x) => x.id));
+    undoTargets = written.filter((w) => left.has(w.id));
     setPhase('undone');
     showUndoResult(u);
     await reloadList();

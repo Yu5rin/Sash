@@ -38,6 +38,21 @@ export function enterSelectMode(host: LibrarySelectHost): LibrarySelect {
   grid.setAttribute('aria-label', t('アイコンの一覧（複数を選べます）'));
   host.root.insertBefore(bar, host.status);
 
+  /** 格子の中で Tab が止まる 1 件（listbox は、Tab で全件を通らず、矢印で移る）。 */
+  let current: string | null = null;
+  const rove = () => {
+    const items = Array.from(grid.querySelectorAll<HTMLElement>('.library-item'));
+    const at = items.find((el) => el.dataset['id'] === current) ?? items[0];
+    for (const el of items) el.tabIndex = el === at ? 0 : -1;
+  };
+  const onFocusIn = (e: FocusEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('.library-item');
+    if (!el || !grid.contains(el)) return;
+    current = el.dataset['id'] ?? null;
+    rove();
+  };
+  grid.addEventListener('focusin', onFocusIn);
+
   /** 選びの見た目と、帯の表示を、いまの選びに合わせる（格子は作り直さない：フォーカスを保つ）。 */
   const paint = () => {
     for (const el of Array.from(grid.querySelectorAll<HTMLElement>('.library-item'))) {
@@ -146,6 +161,7 @@ export function enterSelectMode(host: LibrarySelectHost): LibrarySelect {
     },
     rendered(list) {
       visible = list.map((i) => i.id);
+      rove();
       // 見えなくなったもの（絞り込み・削除）の選びは捨てる。起点も、見えなくなれば捨てる
       for (const id of [...selected]) if (!visible.includes(id)) selected.delete(id);
       if (anchor !== null && !visible.includes(anchor)) anchor = null;
@@ -156,6 +172,7 @@ export function enterSelectMode(host: LibrarySelectHost): LibrarySelect {
       exited = true;
       selected.clear();
       grid.removeEventListener('keydown', onKey);
+      grid.removeEventListener('focusin', onFocusIn);
       grid.classList.remove('selecting');
       grid.removeAttribute('role');
       grid.removeAttribute('aria-multiselectable');

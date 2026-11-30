@@ -14,7 +14,7 @@ import { isNewerPaintMeta, readPaintMeta, type CanvasSize } from './paint/doc';
 import { decodePng, encodePng } from './paint/png';
 import { clonePixels, equalPixels, type Pixels } from './paint/pixels';
 import { recoverFromSource, sourceScale, upscaleNearest } from './paint/transform';
-import { parseHex, toHex, type Rgb } from './process';
+import { keyOutColor, parseHex, toHex, type Rgb } from './process';
 import { defaultIconOptions, process as renderProcess, type IconOptions, type RenderSource } from './render';
 
 export { RECOLOR_LIMIT, overLimit } from './recolorLimit';
@@ -147,16 +147,23 @@ export function browserEnv(): RecolorEnv {
 
 /** 焼き直しの前処理の結果（変え方によらない部分。プレビューで変え方を動かすたびに、読み直さないよう取っておく）。 */
 export type Prepared =
-  | { route: 'paint'; canvas: CanvasSize; pic: Pixels; sourceWidth: number; options: Record<string, unknown> }
+  | { route: 'paint'; canvas: CanvasSize; pic: Pixels; sourceWidth: number; options: Record<string, unknown>; /** 変える前の出力の、不透明な画素の数（読めなければ null）。絵が消える変えを断る比べに使う。 */ beforeOpaque: number | null }
   | { route: 'flatten'; canvas: 32 | 64; out: Pixels }
   | { route: 'refuse'; reason: RefuseReason };
 
-/** 断る理由：newer＝もっと新しい版の形式（描き直しの形を壊すので触らない）、size＝出力が 32 / 64 の正方形でない、unreadable＝出力の画像を読めない。 */
-export type RefuseReason = 'newer' | 'size' | 'unreadable';
+/** 断る理由：newer＝もっと新しい版の形式（描き直しの形を壊すので触らない）、size＝出力が 32 / 64 の正方形でない、unreadable＝出力の画像を読めない、vanish＝変えると絵がほぼ消えてしまう。 */
+export type RefuseReason = 'newer' | 'size' | 'unreadable' | 'vanish';
+
+/** 不透明な（アルファ 128 以上の）画素の数。 */
+export function opaqueCount(px: Pixels): number {
+  let n = 0;
+  for (let i = 3; i < px.data.length; i += 4) if (px.data[i]! >= 128) n++;
+  return n;
+}
 
 export type RecolorRoute = 'paint' | 'flatten';
 
-export type RecolorSource = Pick<LibraryIconDetail, 'id' | 'name' | 'png' | 'source' | 'sourceName' | 'options'>;
+export type RecolorSource = Pick<LibraryIconDetail, 'id' | 'name' | 'png' | 'source' | 'sourceName' | 'options'> & { hasPrevious?: boolean };
 
 export async function prepare(d: RecolorSource, env: RecolorEnv): Promise<Prepared> {
   const options = (d.options ?? {}) as Record<string, unknown>;
@@ -168,7 +175,10 @@ export async function prepare(d: RecolorSource, env: RecolorEnv): Promise<Prepar
     const px = await env.readSource(base64ToBytes(d.source));
     const meta = px ? readPaintMeta(options, px.width, px.height) : null;
     const pic = px && meta ? recoverFromSource(px, meta.canvas) : null;
-    if (px && meta && pic) return { route: 'paint', canvas: meta.canvas, pic, sourceWidth: px.width, options };
+    if (px && meta && pic) {
+      const before = await env.readOutput(d.png);
+      return { route: 'paint', canvas: meta.canvas, pic, sourceWidth: px.width, options, beforeOpaque: before ? opaqueCount(before) : null };
+    }
   }
   // それ以外は、今の出力の PNG を元にする
   const out = await env.readOutput(d.png);
@@ -199,18 +209,22 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
   if (p.route === 'refuse') return { ok: false, reason: p.reason };
   const sourceName = d.sourceName ?? `${d.id}.png`;
   if (p.route === 'paint') {
-    const pic = clonePixels(p.pic);
+    const base = { ...defaultIconOptions(sizeOf(p.options)), ...p.options } as unknown as IconOptions;
+    // 「透過する色」が効いている絵は、変えをかける前に、その色を透明にして絵のアルファへ焼き込む（アイコンエディタの出力と同じ順）。
+    // そうしないと、変えたあとの絵の別の色が、変えたあとの透過する色に近づき、出力で透明になって絵が消える
+    const prior = clonePixels(p.pic);
+    if (base.transparent) keyOutColor(prior, base.key, base.tolerance);
+    const pic = clonePixels(prior);
     applyOp(pic, op);
     // 仕上げの設定のうち、色を持つものにも、同じ変えをかける（そうしないと、単色・色の置き換え・透過する色が、変えた絵と合わなくなる）。
     // バッジの色は変えない（バッジは仕上げで描く）。効いていない設定（mono が false のときの monoColor など）は触らない
-    const base = { ...defaultIconOptions(sizeOf(p.options)), ...p.options } as unknown as IconOptions;
     const next: IconOptions = { ...base, paint: { v: 1, canvas: p.canvas } };
     if (base.mono) next.monoColor = mapHex(base.monoColor, op);
     if (base.replace) {
       next.replaceFrom = mapHex(base.replaceFrom, op);
       next.replaceTo = mapHex(base.replaceTo, op);
     }
-    if (base.transparent) next.key = mapRgb(base.key, op);
+    if (base.transparent) next.transparent = false; // 焼き込んだので、出力でもう一度抜かない（key は効かなくなる）
     const big = upscaleNearest(pic, sourceScale(p.canvas, next.size));
     // 元画像の大きさが変わると、切り抜きの範囲（元画像の画素の座標）が合わなくなるので外す（アイコンエディタの rebuildPaintSource と同じ）
     if (big.width !== p.sourceWidth) next.crop = null;
@@ -218,7 +232,12 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
     const src = await env.toSource(png);
     try {
       const out = env.render(src, next);
-      const unchanged = equalPixels(pic, p.pic) && JSON.stringify(settingsOf(next)) === JSON.stringify(settingsOf(base));
+      // 最後の砦：変えると出力の絵が半分未満になる（空になる）ものは、書かない
+      if (p.beforeOpaque !== null && p.beforeOpaque > 0) {
+        const after = await env.readOutput(out);
+        if (after && opaqueCount(after) * 2 < p.beforeOpaque) return { ok: false, reason: 'vanish' };
+      }
+      const unchanged = equalPixels(pic, prior) && JSON.stringify(settingsOf(next)) === JSON.stringify(settingsOf(base));
       return { ok: true, route: 'paint', unchanged, png: out, source: bytesToBase64(png), sourceName, sourceContentType: 'image/png', options: { ...next }, mono: base.mono };
     } finally {
       env.release?.(src);
@@ -253,7 +272,7 @@ function sizeOf(options: Record<string, unknown>): 32 | 64 {
 
 /** 変わったかの比較に使う、色を持つ設定。 */
 function settingsOf(o: IconOptions): unknown[] {
-  return [o.mono ? o.monoColor : null, o.replace ? [o.replaceFrom, o.replaceTo] : null, o.transparent ? o.key : null];
+  return [o.mono ? o.monoColor : null, o.replace ? [o.replaceFrom, o.replaceTo] : null];
 }
 
 // ---- 選んだ複数のアイコンへの適用・元に戻す ----
@@ -307,6 +326,8 @@ export interface PreviewRow {
   state: 'loading' | 'ready' | 'busy' | 'pending' | 'gone' | 'error';
   /** プレビューのときの revision（読めなかった行は null）。 */
   revision: string | null;
+  /** いま前の版を持っているか（上書きすると、その前の版が置き換わる）。 */
+  hasPrevious?: boolean;
   outcome?: RecolorOutcome;
   message?: string;
 }
@@ -316,13 +337,15 @@ export interface PreviewRow {
  * （読めなかった・保存中・回復待ちだった行は revision を持たないので、そのまま書くと、見せていないものを、衝突の確かめなしに書いてしまう）。
  * 結果の画面は、プレビューのまとめと、1 件ずつ一致する。
  */
-export function planApply(rows: readonly PreviewRow[]): { items: ApplyItem[]; skipped: Skipped[] } {
+export function planApply(rows: readonly PreviewRow[]): { items: ApplyItem[]; skipped: Skipped[]; /** 書くもののうち、いまある前の版を置き換えるものの数（前の版は 1 つだけ残る）。 */ replacesPrevious: number } {
   const items: ApplyItem[] = [];
+  let replacesPrevious = 0;
   const skipped: Skipped[] = [];
   for (const r of rows) {
     const o = r.outcome;
     if (r.state === 'ready' && r.revision !== null && o?.ok && !o.unchanged) {
       items.push({ id: r.id, name: r.name, revision: r.revision });
+      if (r.hasPrevious) replacesPrevious++;
       continue;
     }
     const base = { id: r.id, name: r.name };
@@ -332,7 +355,7 @@ export function planApply(rows: readonly PreviewRow[]): { items: ApplyItem[]; sk
     else if (o?.ok && o.unchanged) skipped.push({ ...base, reason: 'unchanged' });
     else skipped.push({ ...base, reason: 'error' });
   }
-  return { items, skipped };
+  return { items, skipped, replacesPrevious };
 }
 
 export type SaveStyle = 'overwrite' | 'new';

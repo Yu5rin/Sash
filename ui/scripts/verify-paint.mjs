@@ -3081,6 +3081,16 @@ async function seedLibrary(page, specs) {
         const bmp = await createImageBitmap(new Blob([src], { type: 'image/png' }));
         const o = { ...defaultIconOptions(32), padding: 2, trim: false, badge: 'plus', paint: { v: 1, canvas: 16 } };
         body = { png: out({ image: bmp, isSvg: false, width: 32, height: 32 }, o), source: b64(src), sourceName: 'p.png', sourceContentType: 'image/png', options: o };
+      } else if (kind === 'keyed') {
+        // 白地に赤と青で、白を透過する色にした描いた絵（透過する色が効いている）
+        const pic = { width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4).fill(255) };
+        const put = (x, y, r, g, b) => pic.data.set([r, g, b, 255], (y * 16 + x) * 4);
+        for (let y = 2; y < 8; y++) for (let x = 2; x < 8; x++) put(x, y, 220, 30, 30);
+        for (let y = 9; y < 14; y++) for (let x = 9; x < 14; x++) put(x, y, 30, 30, 220);
+        const src = encodePng(upscaleNearest(pic, 2));
+        const bmp = await createImageBitmap(new Blob([src], { type: 'image/png' }));
+        const o = { ...defaultIconOptions(32), padding: 0, trim: false, transparent: true, key: { r: 255, g: 255, b: 255 }, tolerance: 12, paint: { v: 1, canvas: 16 } };
+        body = { png: out({ image: bmp, isSvg: false, width: 32, height: 32 }, o), source: b64(src), sourceName: 'k.png', sourceContentType: 'image/png', options: o };
       } else if (kind === 'svg') {
         const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40"><rect x="4" y="6" width="40" height="26" rx="5" fill="#0a7"/><circle cx="48" cy="12" r="9" fill="#e60"/></svg>';
         const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' })); });
@@ -3425,6 +3435,7 @@ console.log('== 47. 選ぶモードの操作：Space・Shift＋クリック・�
   await page.locator('.library-select-start').click();
   await page.waitForSelector('.library-grid.selecting');
   check('選ぶモードに入ると、先頭のアイコンにフォーカスが移る', await page.evaluate(() => document.activeElement?.classList.contains('library-item')));
+  check('選ぶモードの格子は、Tab が止まるのが 1 件だけ（roving tabindex）', (await page.locator('.library-item[tabindex="0"]').count()) === 1 && (await page.locator('.library-item[tabindex="-1"]').count()) === 4);
   await page.keyboard.press(' ');
   check('Space で、フォーカスのあるアイコンを選ぶ（件数が読み上げ領域に出る）', (await count()) === '1 件を選んでいます' && (await page.locator('.library-item').first().getAttribute('aria-selected')) === 'true' && (await page.locator('.library-selcount').getAttribute('role')) === 'status');
   await page.keyboard.press('ArrowRight');
@@ -3599,6 +3610,7 @@ console.log('== 51. ダイアログを閉じる各場面：開いた直後の Es
   await page.locator('.library-recolor-open').click();
   await waitPreview(page);
   await page.locator('.recolor-apply').click();
+  check('書き込みを始めても、フォーカスが body に落ちない（進み具合の要素か、結果の見出しにある）', await page.evaluate(() => document.activeElement?.tagName !== 'BODY'));
   await page.keyboard.press('Escape');
   await page.waitForSelector('.recolor-result-title');
   const r = await page.locator('.recolor-result-title').textContent();
@@ -3606,6 +3618,42 @@ console.log('== 51. ダイアログを閉じる各場面：開いた直後の Es
   const m = /^(中止しました。)?(?:(\d+) 件を変えました|変えたものはありません)/.exec(r);
   check('書き込み中の Esc：ダイアログは閉じず、中止して結果を出す（見出しの件数が、実際に書いた件数と一致し、全件でなければ「中止しました」が付く）', (await modalCount(page)) === 2 && !!m && Number(m[2] ?? 0) === written && (written === 6 || !!m[1]), `${written} ${r}`);
   if (written > 0 && written < 6) check('中止した分は「行っていません」として名前が出る', /中止したため、行っていません/.test(await page.locator('.recolor-result').textContent()));
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 52. 見直し対応：透過する色が効いている絵を単色・グレースケールにしても消えない／2 回目は「前の版が置き換わります」を警告する');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'keyed', name: '白抜き' }]);
+  const before = await libGet(page, ids[0]);
+  const opaqueOf = async (b64) => { const p = await b64Pixels(page, b64); let n = 0; for (let i = 3; i < p.data.length; i += 4) if (p.data[i] >= 128) n++; return n; };
+  const n0 = await opaqueOf(before.png);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  await page.locator('input[name=recolor-mode][value=mono]').check();
+  await waitPreview(page);
+  check('白抜きの絵を単色にするプレビューは、絵が残る（変えられないとは出ない）', (await page.locator('.recolor-row .recolor-after:not([hidden])').count()) > 0 && !/消えて/.test(await page.locator('.recolor-row').first().textContent()));
+  check('1 回目（前の版がないアイコン）には、前の版が置き換わる警告は出ない', !/いまある前の版が置き換わります/.test(await page.locator('.recolor-summary').textContent()));
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  const after = await libGet(page, ids[0]);
+  check('単色にしたあとも、不透明な画素の数が同じ（絵が消えていない）・透過する色は焼き込まれて options では効かない', (await opaqueOf(after.png)) === n0 && n0 > 0 && after.options.transparent === false, `${n0} ${await opaqueOf(after.png)}`);
+  await closeAllModals(page);
+  // 2 回目：前の版を持つので、警告が出る
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await page.locator('input[name=recolor-mode][value=hsl]').check();
+  await page.locator('.recolor-pane:not([hidden]) input[type=range]').first().fill('90');
+  await waitPreview(page);
+  check('2 回目：いまある前の版が置き換わる警告が出る（元に戻せなくなる旨）', /いまある前の版が置き換わります/.test(await page.locator('.recolor-summary').textContent()));
+  await page.locator('input[name=recolor-save][value=new]').check();
+  check('「新しいアイコンとして保存」に替えると、その警告は出ない', !/いまある前の版が置き換わります/.test(await page.locator('.recolor-summary').textContent()));
   await page.close();
 }
 
