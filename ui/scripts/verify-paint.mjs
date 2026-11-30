@@ -3,6 +3,7 @@
 //   PLAYWRIGHT=/path/to/node_modules/playwright SHOTS=/path/to/dir node scripts/verify-paint.mjs [http://localhost:5411]
 // 確かめること：描く・消す・塗る・スポイト・選択して動かす・元に戻す／やり直し・完了してアイコンエディタへ戻る・保存と描き直し・
 // 旧版（0.3.1）の加工の手順に通しても画素が一致すること・Esc の順番・Enter・貼り付け。画面は SHOTS に撮る（ライト・ダーク・英語・1366×700）。
+// 0.5.3 の 42〜51：ライブラリの色の一括変更（ダミーのホストに、描いた絵・SVG・写真を入れて、選ぶ・そろえる・結果・元に戻す・衝突・書き込めない・上限・レイアウト・英語）。
 // 失敗があれば、終了コード 1 で、何が合わなかったかを出す。Windows 実機（WebView2・ペン・タッチ・高 DPI）では確かめていない。
 
 import { createRequire } from 'node:module';
@@ -13,7 +14,7 @@ const BASE = process.argv[2] ?? 'http://localhost:5411';
 const SHOTS = process.env.SHOTS ?? 'paint-shots';
 mkdirSync(SHOTS, { recursive: true });
 
-// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節）
+// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節、42〜51 は 0.5.3 の節。42〜51 は ONLY=new でも動く）
 const ONLY_NEW = process.env.ONLY === 'new';
 
 let failures = 0;
@@ -3053,6 +3054,533 @@ for (const dark of [false, true]) {
   const k = out.width / 32;
   const c = rgbaAt(out, Math.round(10 * k), Math.round(16 * k));
   check('［完了］：線は灰色（66,66,66）のまま（プレビューが黙って焼かれていない）・文字は入っている', c[0] === 66 && c[1] === 66 && c[2] === 66 && inkBox(out, (q) => q[3] === 255 && q[0] === 66).n > 30, `${c}`);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// 0.5.3：ライブラリの色の一括変更（SPEC §29）。ダミーのホストのライブラリに、描いた絵・SVG・写真を入れて、実際に操作して確かめる。
+
+/** ダミーのホストのライブラリに、アイコンを入れる（kind：paint＝16×16 の描いた絵・svg・photo）。入れた id の並びを返す。 */
+async function seedLibrary(page, specs) {
+  return page.evaluate(async (specs) => {
+    const { invoke } = await window.__mod('bridge.ts');
+    const { process: proc, defaultIconOptions } = await import('/src/icon/render.ts');
+    const { encodePng } = await import('/src/icon/paint/png.ts');
+    const { upscaleNearest } = await import('/src/icon/paint/transform.ts');
+    const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+    const out = (src, o) => { const c = document.createElement('canvas'); proc(src, o, c); return c.toDataURL('image/png').split(',')[1]; };
+    const ids = [];
+    for (const { kind, name, tags } of specs) {
+      let body;
+      if (kind === 'paint') {
+        const pic = { width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4) };
+        const put = (x, y, r, g, b, a = 255) => pic.data.set([r, g, b, a], (y * 16 + x) * 4);
+        for (let y = 2; y < 9; y++) for (let x = 2; x < 9; x++) put(x, y, 200, 40, 40);
+        for (let y = 8; y < 14; y++) for (let x = 8; x < 14; x++) put(x, y, 128, 128, 128, 128);
+        const src = encodePng(upscaleNearest(pic, 2));
+        const bmp = await createImageBitmap(new Blob([src], { type: 'image/png' }));
+        const o = { ...defaultIconOptions(32), padding: 2, trim: false, badge: 'plus', paint: { v: 1, canvas: 16 } };
+        body = { png: out({ image: bmp, isSvg: false, width: 32, height: 32 }, o), source: b64(src), sourceName: 'p.png', sourceContentType: 'image/png', options: o };
+      } else if (kind === 'svg') {
+        const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40"><rect x="4" y="6" width="40" height="26" rx="5" fill="#0a7"/><circle cx="48" cy="12" r="9" fill="#e60"/></svg>';
+        const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' })); });
+        const o = defaultIconOptions(32);
+        body = { png: out({ image: img, isSvg: true, width: 64, height: 40 }, o), source: b64(new TextEncoder().encode(svgText)), sourceName: 's.svg', sourceContentType: 'image/svg+xml', options: o };
+      } else if (kind === 'photo') {
+        const pc = document.createElement('canvas'); pc.width = 80; pc.height = 60; const px = pc.getContext('2d');
+        const g = px.createLinearGradient(0, 0, 80, 60); g.addColorStop(0, '#123'); g.addColorStop(1, '#fa0'); px.fillStyle = '#fff'; px.fillRect(0, 0, 80, 60); px.fillStyle = g; px.fillRect(10, 8, 52, 40);
+        const blob = await new Promise((r) => pc.toBlob(r, 'image/png'));
+        const bmp = await createImageBitmap(blob);
+        const o = defaultIconOptions(32);
+        body = { png: out({ image: bmp, isSvg: false, width: 80, height: 60 }, o), source: b64(new Uint8Array(await blob.arrayBuffer())), sourceName: 'x.png', sourceContentType: 'image/png', options: o };
+      } else {
+        // 件数の上限の確認用：画素を持たない軽いアイコン（1×1 の透明 PNG）
+        body = { png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' };
+      }
+      ids.push((await invoke('library.save', { name, tags: tags ?? [], ...body })).id);
+    }
+    return ids;
+  }, specs);
+}
+
+const libGet = (page, id) => page.evaluate(async (id) => { const { invoke } = await window.__mod('bridge.ts'); return invoke('library.get', { id }); }, id);
+const libIds = (page) => page.evaluate(async () => { const { invoke } = await window.__mod('bridge.ts'); return (await invoke('library.list')).icons.map((i) => i.id); });
+const mockLib = (page, fn, ...args) => page.evaluate(([fn, args]) => window.__sashMockLibrary[fn](...args), [fn, args]);
+
+/** PNG（base64）の画素。 */
+const b64Pixels = (page, b64) => page.evaluate(async (b64) => {
+  const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode();
+  const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0);
+  return { width: c.width, height: c.height, data: Array.from(x.getImageData(0, 0, c.width, c.height).data) };
+}, b64);
+
+/** ツールメニューから、管理のためにライブラリを開く。 */
+async function openLibraryManage(page) {
+  await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+  await page.waitForTimeout(250);
+  await page.locator('text=/アイコンライブラリ…|Icon library…/').first().click();
+  await page.waitForSelector('.library-grid .library-item');
+  await page.waitForTimeout(300);
+}
+
+/** 色をそろえるダイアログのプレビューが出そろい、［そろえる］が押せる（または理由が出る）まで待つ。 */
+async function waitPreview(page) {
+  await page.waitForSelector('.recolor-apply');
+  await page.waitForFunction(() => { const h = document.querySelector('.recolor-hint'); return h && !/プレビューを作っています|Building the preview/.test(h.textContent) && !document.querySelector('.recolor-progresstext')?.textContent; }, null, { timeout: 15000 });
+}
+
+const modalCount = (page) => page.locator('.modal-backdrop').count();
+
+/** 開いているダイアログを、Esc で順に閉じる（捨てる確認が出たら、捨てる）。 */
+async function closeAllModals(page) {
+  for (let n = 0; n < 8 && (await modalCount(page)) > 0; n++) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+    const top = page.locator('.modal-backdrop').last();
+    if ((await top.count()) > 0 && /捨てますか|Discard/.test(await top.textContent())) await top.locator('button:has-text("捨てる"), button:has-text("Discard")').first().click();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 42. 一括変更：描いた絵・SVG・写真 → 選ぶ（Ctrl+A）→ 色調をそろえる → 一覧の画像 → アイコンエディタで開き直して見た目が一致する／0.3.1 の手順とも一致する');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: '描いた絵' }, { kind: 'svg', name: 'SVG' }, { kind: 'photo', name: '写真' }]);
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  check('管理のために開いたとき、［選んでまとめて変える］がある', (await page.locator('.library-select-start').count()) === 1);
+  check('ふだんは、格子に role も選びの印もなく、アイコンの操作（お気に入りなど）はそのまま', (await page.locator('.library-grid').getAttribute('role')) === null && (await page.locator('.library-check').count()) === 0);
+  await page.locator('.library-select-start').click();
+  await page.waitForSelector('.library-grid.selecting');
+  check('選ぶモード：格子は listbox・aria-multiselectable、各アイコンは option・aria-selected=false', (await page.locator('.library-grid').getAttribute('role')) === 'listbox' && (await page.locator('.library-grid').getAttribute('aria-multiselectable')) === 'true' && (await page.locator('.library-item[role=option][aria-selected=false]').count()) === 3);
+  check('選ぶモード：［選んでまとめて変える］は隠れ、帯に 0 件の案内と、押せない［色をそろえる…］', !(await page.locator('.library-select-start').isVisible()) && /クリックか Space/.test(await page.locator('.library-selcount').textContent()) && (await page.locator('.library-recolor-open').isDisabled()));
+  check('選ぶモードの間、アイコンごとの操作ボタン（お気に入り・削除など）は出ない', (await page.locator('.library-grid .library-actions').first().evaluate((e) => getComputedStyle(e).display)) === 'none');
+  await page.locator('.library-item').first().focus();
+  await page.keyboard.press('Control+a');
+  check('格子の中の Ctrl+A で、見えているものがすべて選ばれ、件数が出る', (await page.locator('.library-selcount').textContent()) === '3 件を選んでいます' && (await page.locator('.library-item[aria-selected=true]').count()) === 3);
+  await page.locator('.library-recolor-open').click();
+  await page.waitForSelector('.recolor');
+  await waitPreview(page);
+  await page.screenshot({ path: `${SHOTS}/110-recolor-dialog.png` });
+  check('ダイアログ：全件の前後が並び（3 行）、変わるものの後の絵が出る', (await page.locator('.recolor-row').count()) === 3 && (await page.locator('.recolor-row .recolor-after:not([hidden])').count()) === 6);
+  check('描いた絵でないもの（SVG・写真）の 2 件が、描いた絵として保存し直す警告に数えられる', /2 件は、描いた絵として保存し直します/.test(await page.locator('.recolor-summary').textContent()) && (await page.locator('.recolor-note.warn').count()) === 2);
+  check('保存のしかたの既定は「上書き（前の版を残す）」', await page.locator('input[name=recolor-save][value=overwrite]').isChecked());
+  // 変え方を替えると、プレビューが作り直される（グレースケールでは、後の絵が灰色になる）
+  await page.locator('input[name=recolor-mode][value=gray]').check();
+  await waitPreview(page);
+  const grayAfter = await page.locator('.recolor-row').first().locator('.recolor-after').first().evaluate(async (img) => {
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data; let colorful = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && !(d[i] === d[i + 1] && d[i + 1] === d[i + 2])) colorful++; return colorful;
+  });
+  check('グレースケールのプレビューは、後の絵が灰色（バッジの赤と白を除いた絵の部分）', grayAfter < 400, String(grayAfter));
+  await page.locator('input[name=recolor-mode][value=colorize]').check();
+  await page.locator('.recolor-hex').first().fill('#0000ff');
+  await page.locator('.recolor-hex').first().press('Tab');
+  await waitPreview(page);
+  const rev0 = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, (await libGet(page, id)).revision])));
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  await page.screenshot({ path: `${SHOTS}/111-recolor-result.png` });
+  const titleText = await page.locator('.recolor-result-title').textContent();
+  check('結果：3 件を変えました（飛ばしたものがないので、警告の見た目ではない）', /^3 件を変えました。$/.test(titleText) && !(await page.locator('.recolor-result-title.warn').count()), titleText);
+  check('結果の見出しにフォーカスが移り、知らせは 1 か所（通知とライブ領域が二重にならない：トーストなし・role=status の結果なし）', (await page.evaluate(() => document.activeElement?.className)) === 'recolor-result-title' && (await page.locator('.toast').count()) === 0 && (await page.locator('.recolor-result [role=status], .recolor-result [aria-live]').count()) === 0);
+  const after = {};
+  for (const id of ids) after[id] = await libGet(page, id);
+  check('3 件とも、revision が進み、前の版が残る', ids.every((id) => after[id].revision !== rev0[id] && after[id].hasPrevious));
+  // 一覧の画像が、ライブラリの画像と同じ（読み直されている）
+  await page.locator('.modal-backdrop').last().locator('footer button', { hasText: '閉じる' }).click();
+  await page.waitForTimeout(400);
+  const listPngs = await page.evaluate(() => [...document.querySelectorAll('.library-item img')].map((i) => i.src.split(',')[1]));
+  check('閉じたあと：選ぶモードが終わり、一覧の画像が新しい画像になる', (await page.locator('.library-grid.selecting').count()) === 0 && ids.every((id) => listPngs.includes(after[id].png)) && ids.every((id) => !listPngs.includes(before[id].png)));
+  check('閉じたあと：フォーカスは［選んでまとめて変える］に戻る', await page.evaluate(() => document.activeElement?.classList.contains('library-select-start')));
+  // 描いた絵：絵の色が青系になり、アルファが保たれ、バッジの色は変わらず、options（仕上げ）はそのまま
+  const paintId = ids[0];
+  const a = after[paintId];
+  check('描いた絵：options は、paint と仕上げ（padding 2・バッジ plus・バッジの色）がそのまま', a.options.paint.canvas === 16 && a.options.padding === 2 && a.options.badge === 'plus' && a.options.badgeColor === '#c42b1c', JSON.stringify(a.options));
+  const recovered = await page.evaluate(async (src) => {
+    const { decodePng } = await import('/src/icon/paint/png.ts'); const { recoverFromSource } = await import('/src/icon/paint/transform.ts');
+    const { colorize, rgbToHsl } = await import('/src/icon/paint/adjust.ts');
+    const bytes = Uint8Array.from(atob(src), (c) => c.charCodeAt(0));
+    const px = recoverFromSource(decodePng(bytes), 16);
+    const probe = { data: new Uint8ClampedArray([200, 40, 40, 255]), width: 1, height: 1 };
+    const [hue, s] = rgbToHsl(0, 0, 255); colorize(probe, null, { hue, saturation: s * 100, lightness: 0 });
+    return { ok: !!px, red: px ? Array.from(px.data.slice((4 * 16 + 4) * 4, (4 * 16 + 4) * 4 + 4)) : null, grey: px ? Array.from(px.data.slice((11 * 16 + 11) * 4, (11 * 16 + 11) * 4 + 4)) : null, empty: px ? Array.from(px.data.slice(0, 4)) : null, want: Array.from(probe.data) };
+  }, a.source);
+  check('描いた絵：元画像は絵に戻せて、赤は colorize した色（青系）・半透明の灰色はアルファ 128 のまま・透明は透明', recovered.ok && recovered.red.every((v, i) => v === recovered.want[i]) && recovered.grey[3] === 128 && recovered.empty[3] === 0, JSON.stringify(recovered));
+  const px0 = await b64Pixels(page, before[paintId].png);
+  const px1 = await b64Pixels(page, a.png);
+  const at = (p, x, y) => p.data.slice((y * p.width + x) * 4, (y * p.width + x) * 4 + 4);
+  check('描いた絵：バッジの赤は変わらない（バッジは仕上げで描く）・絵の部分は変わっている', same(at(px0, 22, 19), at(px1, 22, 19)) && at(px1, 22, 19)[0] > 150 && !same(at(px0, 8, 8), at(px1, 8, 8)), `${at(px0, 22, 19)} ${at(px1, 22, 19)} ${at(px0, 8, 8)} ${at(px1, 8, 8)}`);
+  // SVG・写真：描いた絵として保存し直されている（中立の設定・paint.canvas 32・元画像は image/png）
+  for (const id of [ids[1], ids[2]]) {
+    const o = after[id].options;
+    check(`${before[id].name}：描いた絵として保存し直された（中立の設定・canvas 32・source は image/png）`, o.paint?.v === 1 && o.paint.canvas === 32 && o.padding === 0 && o.trim === false && o.badge === 'none' && o.mono === false && after[id].sourceContentType === 'image/png', JSON.stringify(o));
+  }
+  // 旧版（0.3.1）の process() の手順（中立の設定）に、保存し直した元画像を通すと、保存した画像と画素が一致する
+  for (const id of [ids[1], ids[2]]) {
+    const legacy = await page.evaluate(async ({ src, size }) => {
+      const { fitRect, adjustBrightness, shapeMask } = await import('/src/icon/process.ts');
+      const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(src), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+      const r = document.createElement('canvas'); r.width = bmp.width; r.height = bmp.height;
+      const rc = r.getContext('2d', { willReadFrequently: true }); rc.drawImage(bmp, 0, 0, r.width, r.height);
+      const px = rc.getImageData(0, 0, r.width, r.height);
+      const tmp = document.createElement('canvas'); tmp.width = px.width; tmp.height = px.height; tmp.getContext('2d').putImageData(px, 0, 0);
+      let step = document.createElement('canvas'); step.width = px.width; step.height = px.height; step.getContext('2d').drawImage(tmp, 0, 0);
+      const fit = fitRect(step.width, step.height, size, 0);
+      while (step.width / 2 >= fit.width && step.height / 2 >= fit.height) { const half = document.createElement('canvas'); half.width = Math.ceil(step.width / 2); half.height = Math.ceil(step.height / 2); const hc = half.getContext('2d'); hc.imageSmoothingQuality = 'high'; hc.drawImage(step, 0, 0, half.width, half.height); step = half; }
+      const o = document.createElement('canvas'); o.width = o.height = size;
+      const oc = o.getContext('2d', { willReadFrequently: true }); oc.clearRect(0, 0, size, size); oc.imageSmoothingQuality = 'high'; oc.drawImage(step, fit.x, fit.y, fit.width, fit.height);
+      const result = oc.getImageData(0, 0, size, size); adjustBrightness(result, 0); shapeMask(result, 'none', 20); oc.putImageData(result, 0, 0);
+      return Array.from(oc.getImageData(0, 0, size, size).data);
+    }, { src: after[id].source, size: 32 });
+    const saved = await b64Pixels(page, after[id].png);
+    check(`${before[id].name}：旧版（0.3.1）の process() の手順に通した出力が、保存した画像と画素まで一致する`, same(legacy, saved.data));
+    // 今の出力に色調をそろえたものと同じ見た目（色相は青系）：灰色でない画素の多くが青寄り
+    let blueish = 0; let total = 0;
+    for (let i = 0; i < saved.data.length; i += 4) if (saved.data[i + 3] > 200) { total++; if (saved.data[i + 2] >= saved.data[i] && saved.data[i + 2] >= saved.data[i + 1]) blueish++; }
+    check(`${before[id].name}：保存した画像は、青の色調（不透明な画素の 9 割以上で、青の成分が最大）`, total > 0 && blueish / total > 0.9, `${blueish}/${total}`);
+  }
+  // 1 件ずつ、アイコンエディタで開き直して、見た目が一覧の画像と一致する
+  await closeAllModals(page);
+  for (const id of ids) {
+    await openIconEditor(page);
+    await page.locator('.icon-sources button:has-text("ライブラリ"), .icon-sources button:has-text("Library")').click();
+    await page.waitForSelector('.library-grid .library-item');
+    check('選ぶために開いたライブラリには、［選んでまとめて変える］を出さない', (await page.locator('.library-select-start').count()) === 0);
+    // 項目の中央には、マウスを乗せたときの操作ボタン（お気に入りなど）が重なることがあるので、絵の上を押す
+    await page.locator(`.library-item[data-id="${id}"]`).click({ position: { x: 16, y: 20 } });
+    await page.waitForTimeout(900);
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop')].at(-1).querySelector('.icon-preview img').src.split(',')[1]);
+    const a2 = await b64Pixels(page, shown);
+    const b2 = await b64Pixels(page, after[id].png);
+    check(`${before[id].name}：アイコンエディタで開き直した見た目が、ライブラリの画像と画素まで一致する`, a2.width === b2.width && same(a2.data, b2.data));
+    await closeAllModals(page);
+  }
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 43. 元に戻す：前の中身（画像・元画像・設定）に書き直す／あとからのアイコンごとの［前の版に戻す］でも戻せる');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: '甲' }, { kind: 'svg', name: '乙' }, { kind: 'photo', name: '丙' }]);
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  check('結果の画面に［元に戻す］が出る（上書きのとき）', await page.locator('.recolor-undo').isVisible());
+  await page.locator('.recolor-undo').click();
+  await page.waitForFunction(() => /元に戻しました/.test(document.querySelector('.recolor-result-title')?.textContent ?? ''));
+  check('元に戻した結果：3 件を元に戻しました（警告の見た目ではない）・［元に戻す］は消える', /^3 件を元に戻しました。$/.test(await page.locator('.recolor-result-title').textContent()) && !(await page.locator('.recolor-undo').isVisible()));
+  let same3 = true; const diffs = [];
+  for (const id of ids) {
+    const d = await libGet(page, id);
+    const ok = d.png === before[id].png && d.source === before[id].source && JSON.stringify(d.options) === JSON.stringify(before[id].options) && d.sourceName === before[id].sourceName && d.sourceContentType === before[id].sourceContentType;
+    if (!ok) { same3 = false; diffs.push(id); }
+  }
+  check('3 件とも、画像・元画像（SVG・写真の元のまま）・設定・元画像の名前と種類が、一括変更の前と一致する', same3, diffs.join(','));
+  check('ホストの前の版には、色を変えた版が残る（［前の版に戻す］で行き来できる）', (await libGet(page, ids[0])).hasPrevious);
+  await page.locator('.modal-backdrop').last().locator('footer button', { hasText: '閉じる' }).click();
+  await page.waitForTimeout(400);
+  check('閉じたあと：選ぶモードが終わり、一覧の画像が、元に戻った画像になる', (await page.locator('.library-grid.selecting').count()) === 0 && (await page.evaluate(() => [...document.querySelectorAll('.library-item img')].map((i) => i.src.split(',')[1]))).includes(before[ids[1]].png));
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 44. 飛ばすもの：先に変えられた（衝突）・回復待ち・保存中・書き込めない・例外 → 上書きせず、理由と名前を出し、成功の言い方をしない');
+{
+  const page = await newPage();
+  const names = ['正常', '衝突', '回復待ち', '権限なし', '保存中', '切断'];
+  const ids = await seedLibrary(page, names.map((name) => ({ kind: 'paint', name })));
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  // プレビューを見たあとに、ほかの人が変えた状況を作る
+  await mockLib(page, 'touch', ids[1]);
+  await mockLib(page, 'setPending', ids[2], true, false);
+  await mockLib(page, 'deny', ids[3], true);
+  await mockLib(page, 'setBusy', ids[4], true);
+  await mockLib(page, 'throwOnReplace', ids[5], true);
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  const t0 = await page.locator('.recolor-result-title').textContent();
+  const body = await page.locator('.recolor-result').textContent();
+  check('結果：1 件を変え、5 件を飛ばした（見出しは警告の見た目・成功の言い方ではない）', /^1 件を変えました。5 件は飛ばしました。$/.test(t0) && (await page.locator('.recolor-result-title.warn').count()) === 1, t0);
+  check('飛ばした理由が、種類ごとに、名前つきで出る（衝突・回復待ち・保存中・書き込めない・失敗）', /ほかの人が先に変えていた.*衝突/s.test(body) && /前の保存が途中で止まっている.*回復待ち/s.test(body) && /ほかで保存中.*保存中/s.test(body) && /書き込めなかった.*権限なし/s.test(body) && /失敗したため.*切断（共有フォルダにつながりません）/s.test(body), body);
+  check('トーストは出ない（成功の通知を出さず、結果の見出し 1 か所で知らせる）', (await page.locator('.toast').count()) === 0);
+  const after = {};
+  for (const id of ids) after[id] = await libGet(page, id);
+  check('変えたのは「正常」だけ。飛ばしたものは、画像・元画像・設定がそのまま', after[ids[0]].png !== before[ids[0]].png && ids.slice(1).every((id) => after[id].png === before[id].png && after[id].source === before[id].source && JSON.stringify(after[id].options) === JSON.stringify(before[id].options)));
+  check('上書きしていないので、飛ばしたものに前の版は付かない', ids.slice(1).every((id) => !after[id].hasPrevious));
+  await mockLib(page, 'touch', ids[0]); // 書いたあとに、ほかの人がさらに変えた
+  await page.locator('.recolor-undo').click();
+  await page.waitForFunction(() => /元に戻し/.test(document.querySelector('.recolor-result-title')?.textContent ?? ''));
+  const u = await page.locator('.recolor-result').textContent();
+  check('元に戻す：書いたあとにほかの人が変えたものは、上書きせず、戻せなかったと知らせる', /0 件を元に戻しました。1 件は戻せませんでした/.test(u) && /ほかの人が先に変えていた.*正常/s.test(u), u);
+  check('戻せなかったものは、いまのまま（ほかの人の変更を消していない）', (await libGet(page, ids[0])).png === after[ids[0]].png);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  check('Esc でダイアログを閉じる（書き換えがあったので、選ぶモードも終わる）', (await modalCount(page)) === 1 && (await page.locator('.library-grid.selecting').count()) === 0);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 45. 書き込めない保存先・共有フォルダ：理由を出し、書き込めないときは［そろえる］を押せなくする');
+{
+  const page = await newPage({ query: '&libraryReadonly' });
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: '読み取り専用' }]);
+  const before = await libGet(page, ids[0]);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-item').first().click();
+  check('1 件を選ぶと、件数が出て、［色をそろえる…］が押せる', (await page.locator('.library-selcount').textContent()) === '1 件を選んでいます' && (await page.locator('.library-recolor-open').isEnabled()));
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  check('書き込めない保存先：［そろえる］は押せず、理由がボタンのそばに出る', (await page.locator('.recolor-apply').isDisabled()) && /書き込めない/.test(await page.locator('.recolor-hint').textContent()), await page.locator('.recolor-hint').textContent());
+  check('書き込めない保存先：保存のしかたの選択肢は無効で、注意が警告の見た目で出る（プレビューは見られる）', (await page.locator('input[name=recolor-save]:disabled').count()) === 2 && (await page.locator('.recolor-savenote.warn').count()) === 1 && (await page.locator('.recolor-row .recolor-after:not([hidden])').count()) > 0);
+  await page.screenshot({ path: `${SHOTS}/112-recolor-readonly.png` });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('Esc で閉じると、書き換えていないので、選ぶモードと選びが残る', (await page.locator('.library-grid.selecting').count()) === 1 && (await page.locator('.library-selcount').textContent()) === '1 件を選んでいます' && (await libGet(page, ids[0])).png === before.png);
+  check('閉じたあと、フォーカスは［色をそろえる…］に戻る', await page.evaluate(() => document.activeElement?.classList.contains('library-recolor-open')));
+  await page.close();
+  const shared = await newPage({ query: '&libraryShared' });
+  const sid = await seedLibrary(shared, [{ kind: 'paint', name: '共有' }]);
+  await openLibraryManage(shared);
+  await shared.locator('.library-select-start').click();
+  await shared.locator('.library-item').first().click();
+  await shared.locator('.library-recolor-open').click();
+  await waitPreview(shared);
+  check('共有フォルダ：既定は上書きのまま（利用者の決定）で、ほかの人のライブラリでも変わる注意が出る', (await shared.locator('input[name=recolor-save][value=overwrite]').isChecked()) && /ほかの人のライブラリでも変わります/.test(await shared.locator('.recolor-savenote').textContent()) && (await shared.locator('.recolor-apply').isEnabled()), String(sid));
+  await shared.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 46. 元を残して、新しいアイコンとして保存：元は変わらず、新しいものが増え、元に戻すは出さない');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: '原本' }, { kind: 'svg', name: '図' }]);
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  await page.locator('input[name=recolor-save][value=new]').check();
+  await page.waitForTimeout(100);
+  check('新しいアイコンとして保存：警告の文が「元のアイコンは変わりません」になる', /1 件は、描いた絵として新しく保存します（元のアイコンは変わりません）/.test(await page.locator('.recolor-summary').textContent()));
+  await page.locator('.recolor-apply').click();
+  await page.waitForSelector('.recolor-result-title');
+  const all = await libIds(page);
+  check('元のアイコンは変わらず、新しいアイコンが 2 件増える（名前に（色違い）が付く）', all.length === 4 && (await Promise.all(ids.map(async (id) => (await libGet(page, id)).png === before[id].png))).every(Boolean) && all.filter((i) => /色違い/.test(i)).length === 2, all.join(','));
+  check('［元に戻す］は出さず、元は変わっていないと知らせる', !(await page.locator('.recolor-undo').isVisible()) && /元のアイコンは、変わっていません/.test(await page.locator('.recolor-result').textContent()));
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 47. 選ぶモードの操作：Space・Shift＋クリック・検索で見えなくなったものは外れる・検索欄の Ctrl+A・Esc の順番');
+{
+  const page = await newPage();
+  const names = ['りんご', 'みかん', 'ぶどう', 'もも', 'すいか'];
+  const ids = await seedLibrary(page, names.map((name) => ({ kind: 'paint', name })));
+  await openLibraryManage(page);
+  const count = () => page.locator('.library-selcount').textContent();
+  await page.locator('.library-select-start').click();
+  await page.waitForSelector('.library-grid.selecting');
+  check('選ぶモードに入ると、先頭のアイコンにフォーカスが移る', await page.evaluate(() => document.activeElement?.classList.contains('library-item')));
+  await page.keyboard.press(' ');
+  check('Space で、フォーカスのあるアイコンを選ぶ（件数が読み上げ領域に出る）', (await count()) === '1 件を選んでいます' && (await page.locator('.library-item').first().getAttribute('aria-selected')) === 'true' && (await page.locator('.library-selcount').getAttribute('role')) === 'status');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ ');
+  check('Shift＋Space で、起点から範囲を選ぶ（1〜3 番目）', (await count()) === '3 件を選んでいます');
+  await page.keyboard.press(' ');
+  check('Space をもう一度で、外れる', (await count()) === '2 件を選んでいます' && (await page.locator('.library-item').nth(2).getAttribute('aria-selected')) === 'false');
+  // Shift＋クリックの範囲
+  await page.locator('.library-item').nth(4).click({ modifiers: ['Shift'] });
+  check('Shift＋クリックで、起点から範囲を足す', (await page.locator('.library-item[aria-selected=true]').count()) >= 4, await count());
+  // 検索：見えなくなったものは選びから外れる
+  await page.locator('.catalog input[type=search]').fill('りんご');
+  await page.waitForTimeout(400);
+  check('検索で見えなくなったものは、選びから外れる（件数は、見えているものだけ）', (await page.locator('.library-item').count()) === 1 && (await count()) === '1 件を選んでいます', await count());
+  await page.locator('.catalog input[type=search]').fill('');
+  await page.waitForTimeout(400);
+  check('検索を戻しても、外れたものは選ばれ直さない', (await count()) === '1 件を選んでいます');
+  // 検索欄の Ctrl+A は、文字の全選択のまま
+  await page.locator('.catalog input[type=search]').focus();
+  await page.keyboard.press('Control+a');
+  check('検索欄の中の Ctrl+A は、アイコンを選ばない（件数が増えない）', (await count()) === '1 件を選んでいます');
+  await page.keyboard.press('Enter');
+  check('選ぶモードの検索欄の Enter は、先頭のアイコンを選ばない', (await count()) === '1 件を選んでいます');
+  await page.locator('.library-item').first().focus();
+  await page.keyboard.press('Control+a');
+  check('格子の中の Ctrl+A で、すべて選ばれ、［すべて選ぶ］は［すべて外す］になる', (await count()) === '5 件を選んでいます' && /すべて外す/.test(await page.locator('.library-select-all').textContent()));
+  await page.locator('.library-select-all').click();
+  check('［すべて外す］で、選びが空になる', (await count()) !== undefined && /クリックか Space/.test(await count()) && (await page.locator('.library-recolor-open').isDisabled()));
+  // Esc の順番：選ぶモード → ライブラリ
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('Esc 1 回目：選ぶモードを終える（ライブラリは閉じない）・フォーカスは［選んでまとめて変える］', (await page.locator('.library-grid.selecting').count()) === 0 && (await modalCount(page)) === 1 && (await page.locator('.library-grid').getAttribute('role')) === null && await page.evaluate(() => document.activeElement?.classList.contains('library-select-start')));
+  check('終えたあと、格子に選びの印（チェック・aria-selected）が残らない', (await page.locator('.library-check').count()) === 0 && (await page.locator('.library-item[aria-selected]').count()) === 0);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('Esc 2 回目：ライブラリが閉じる', (await modalCount(page)) === 0);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 48. キーボードだけで：選ぶ → そろえる → 結果を見る → 元に戻す → 閉じる');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, [{ kind: 'paint', name: 'キー甲' }, { kind: 'svg', name: 'キー乙' }]);
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  const tabTo = async (cls) => { for (let n = 0; n < 30; n++) { if (await page.evaluate((c) => document.activeElement?.classList.contains(c), cls)) return true; await page.keyboard.press('Tab'); } return false; };
+  await page.locator('.library-select-start').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.library-grid.selecting');
+  await page.keyboard.press('Control+a');
+  check('キーボード：選ぶモードに入り、Ctrl+A で選べる', (await page.locator('.library-selcount').textContent()) === '2 件を選んでいます');
+  check('キーボード：Tab で［色をそろえる…］に着く', await tabTo('library-recolor-open'));
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.recolor');
+  await waitPreview(page);
+  check('ダイアログを開くと、最初の入力（変え方のラジオ）にフォーカスがある', await page.evaluate(() => document.activeElement?.getAttribute('name') === 'recolor-mode'));
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(100);
+  check('矢印キーで変え方（ラジオ）を替えられる（2 番目＝色相・彩度・明るさ）', await page.locator('input[name=recolor-mode][value=hsl]').isChecked());
+  await page.keyboard.press('ArrowUp');
+  await waitPreview(page);
+  check('Enter はスライダー・ラジオの上では何も書き込まない（書き込みは［そろえる］だけ）', (await modalCount(page)) === 2 && !(await page.locator('.recolor-result-title').count()));
+  check('キーボード：Tab で［そろえる］に着く', await tabTo('recolor-apply'));
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.recolor-result-title');
+  check('結果の見出しにフォーカスが移る（読み上げられる）', await page.evaluate(() => document.activeElement?.className === 'recolor-result-title'));
+  check('キーボード：Tab で［元に戻す］に着いて Enter', await tabTo('recolor-undo'));
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /元に戻しました/.test(document.querySelector('.recolor-result-title')?.textContent ?? ''));
+  check('元に戻した：書く前の画像に一致する', (await Promise.all(ids.map(async (id) => (await libGet(page, id)).png === before[id].png))).every(Boolean));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
+  check('閉じると、選ぶモードが終わり、フォーカスは［選んでまとめて変える］に戻る', (await modalCount(page)) === 1 && await page.evaluate(() => document.activeElement?.classList.contains('library-select-start')));
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 49. 件数の上限：201 件を選ぶと、200 件までにするよう出し、進ませない（黙って切り捨てない）');
+{
+  const page = await newPage();
+  await seedLibrary(page, Array.from({ length: 201 }, (_, i) => ({ kind: 'plain', name: `n${String(i).padStart(3, '0')}` })));
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.waitForSelector('.library-grid.selecting');
+  await page.locator('.library-item').first().focus();
+  await page.keyboard.press('Control+a');
+  const txt = await page.locator('.library-selcount').textContent();
+  check('201 件を選ぶと、「200 件までにしてください」が警告の見た目で出る', /201 件を選んでいます。200 件までにしてください/.test(txt) && (await page.locator('.library-selcount.warn').count()) === 1, txt);
+  check('上限を超えている間は、［色をそろえる…］が押せず、理由が出る', (await page.locator('.library-recolor-open').isDisabled()) && /200 件まで/.test((await page.locator('.library-recolor-open').getAttribute('title')) ?? ''));
+  await page.locator('.library-item').nth(200).click();
+  check('1 件外すと、200 件になり、押せる', (await page.locator('.library-selcount').textContent()) === '200 件を選んでいます' && (await page.locator('.library-recolor-open').isEnabled()));
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 50. レイアウト（1366×700）：選ぶモードの帯・ダイアログのすべての部品が表示領域に入り、既存の操作が押し出されない');
+{
+  for (const lang of ['ja', 'en']) {
+    const page = await newPage({ en: lang === 'en' });
+    const en = lang === 'en';
+    await seedLibrary(page, [{ kind: 'paint', name: 'Alpha' }, { kind: 'svg', name: 'Beta' }, { kind: 'photo', name: 'Gamma' }]);
+    await page.locator('.menubar button, .menu-title, [role=menubar] *').filter({ hasText: /ツール|Tools/ }).first().click();
+    await page.waitForTimeout(250);
+    await page.locator('text=/アイコンライブラリ…|Icon library…/').first().click();
+    await page.waitForSelector('.library-grid .library-item');
+    await page.waitForTimeout(300);
+    const geo = () => page.evaluate(() => {
+      const m = document.querySelector('.modal-backdrop:last-child .modal').getBoundingClientRect();
+      const r = (sel) => { const e = document.querySelector(`.modal-backdrop:last-child ${sel}`); if (!e) return null; const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), h: Math.round(b.height) }; };
+      const body = document.querySelector('.modal-backdrop:last-child .modal-body');
+      return { modal: { top: Math.round(m.top), bottom: Math.round(m.bottom) }, search: r('.library-top input'), start: r('.library-select-start'), grid: r('.library-grid'), selbar: r('.library-selbar'), status: r('.catalog-status'), footer: r('footer'), list: r('.recolor-list'), apply: r('.recolor-apply'), save: r('.recolor-save'), body: { sw: body.scrollWidth, cw: body.clientWidth, sh: body.scrollHeight, ch: body.clientHeight } };
+    });
+    const g0 = await geo();
+    check(`${lang}：ふだんの一覧（選ぶモードの前）：検索・［選んでまとめて変える］・格子・場所の行が、ダイアログの中にあり、検索と同じ高さに並ぶ`, g0.search && g0.start && g0.grid.h > 120 && g0.status.bottom <= g0.modal.bottom && Math.abs(g0.search.top - g0.start.top) <= 6 && g0.start.right <= 1366, JSON.stringify(g0));
+    await page.locator('.library-select-start').click();
+    await page.locator('.library-select-all').click();
+    const g1 = await geo();
+    check(`${lang}：選ぶモード：帯と場所の行が、ダイアログの中にあり、格子が潰れない（高さ 120px 以上）・検索欄の位置は変わらない`, g1.selbar.bottom <= g1.status.top + 1 && g1.status.bottom <= g1.modal.bottom && g1.grid.h > 120 && g1.search.top === g0.search.top && g1.body.sw <= g1.body.cw, JSON.stringify(g1));
+    await page.screenshot({ path: `${SHOTS}/113-select-mode-${lang}.png` });
+    await page.locator('.library-recolor-open').click();
+    await waitPreview(page);
+    for (const mode of ['colorize', 'hsl', 'mono', 'replace', 'gray']) {
+      await page.locator(`input[name=recolor-mode][value=${mode}]`).check();
+      await page.waitForTimeout(200);
+      const g = await geo();
+      check(`${lang}：色をそろえる（${mode}）：［そろえる］・保存のしかた・プレビューの一覧が表示領域に入り、本文が縦にも横にもあふれない`, g.footer.bottom <= 700 && g.modal.bottom <= 700 && g.apply.bottom <= 700 && g.save.bottom <= g.footer.top + 1 && g.list.h >= 60 && g.body.sw <= g.body.cw && g.body.sh <= g.body.ch + 1, JSON.stringify(g));
+    }
+    await page.screenshot({ path: `${SHOTS}/114-recolor-dialog-${lang}.png` });
+    if (en) {
+      const jp = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop:last-child .recolor, .modal-backdrop:last-child header h2, .modal-backdrop:last-child footer')].map((e) => e.textContent).join('\n').match(/[぀-ヿ一-鿿]+/g));
+      check('英語：色をそろえるダイアログに、日本語が残らない', !jp, String(jp));
+      const bar = await page.evaluate(() => document.querySelector('.library-selbar')?.parentElement?.querySelector('.library-selbar') ? [...document.querySelectorAll('.library-selbar')].map((e) => e.textContent) : []);
+      check('英語：選ぶモードの帯にも、日本語が残らない（背面のダイアログ）', !/[぀-ヿ一-鿿]/.test(bar.join('')), bar.join('|'));
+      await page.locator('.recolor-apply').click();
+      await page.waitForSelector('.recolor-result-title');
+      const res = await page.locator('.recolor-result').textContent();
+      check('英語：結果の画面も英語（日本語が残らない）', !/[぀-ヿ一-鿿]/.test(res) && /Changed 3/.test(res), res);
+    }
+    await page.close();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+console.log('== 51. ダイアログを閉じる各場面：開いた直後の Esc・変え方を動かしている最中の閉じる・書き込み中の閉じる（中止）で、状態が残らない');
+{
+  const page = await newPage();
+  const ids = await seedLibrary(page, Array.from({ length: 6 }, (_, i) => ({ kind: i % 2 ? 'svg' : 'paint', name: `場面${i}` })));
+  const before = {};
+  for (const id of ids) before[id] = await libGet(page, id);
+  await openLibraryManage(page);
+  await page.locator('.library-select-start').click();
+  await page.locator('.library-select-all').click();
+  // ① 開いた直後に Esc（読み込みの途中）
+  await page.locator('.library-recolor-open').click();
+  await page.waitForSelector('.recolor');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(600);
+  check('開いた直後の Esc：ダイアログが閉じ、エラーも出ず、選ぶモードと選び（6 件）が残る', (await modalCount(page)) === 1 && (await page.locator('.library-selcount').textContent()) === '6 件を選んでいます');
+  // ② 変え方を動かしている最中に閉じる
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  await page.locator('input[name=recolor-mode][value=gray]').check();
+  await page.locator('input[name=recolor-mode][value=colorize]').check();
+  await page.locator('.modal-backdrop').last().locator('footer button', { hasText: 'キャンセル' }).click();
+  await page.waitForTimeout(600);
+  check('プレビューを作っている最中に［キャンセル］：閉じて、何も書き換わらない', (await modalCount(page)) === 1 && (await Promise.all(ids.map(async (id) => (await libGet(page, id)).png === before[id].png))).every(Boolean));
+  // ③ 書き込み中に Esc：閉じずに中止になる（いまの 1 件が終わって止まり、書いた分は戻せる）
+  await page.locator('.library-recolor-open').click();
+  await waitPreview(page);
+  await page.locator('.recolor-apply').click();
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.recolor-result-title');
+  const r = await page.locator('.recolor-result-title').textContent();
+  const written = (await Promise.all(ids.map(async (id) => (await libGet(page, id)).png !== before[id].png))).filter(Boolean).length;
+  const m = /^(中止しました。)?(?:(\d+) 件を変えました|変えたものはありません)/.exec(r);
+  check('書き込み中の Esc：ダイアログは閉じず、中止して結果を出す（見出しの件数が、実際に書いた件数と一致し、全件でなければ「中止しました」が付く）', (await modalCount(page)) === 2 && !!m && Number(m[2] ?? 0) === written && (written === 6 || !!m[1]), `${written} ${r}`);
+  if (written > 0 && written < 6) check('中止した分は「行っていません」として名前が出る', /中止したため、行っていません/.test(await page.locator('.recolor-result').textContent()));
   await page.close();
 }
 
