@@ -159,6 +159,9 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
   let changed = false;
   /** 元に戻す対象（中止して残ったものがあれば、続きができる）。 */
   let undoTargets: Written[] = [];
+  /** 元に戻す（続きを含む）で、戻せなかったもの（中止して手を付けなかったものは含まない）と、戻した件数の合計。 */
+  let undoFailed: Skipped[] = [];
+  let undoRestored = 0;
   let abort = { aborted: false };
   let abortNoted = false;
 
@@ -235,7 +238,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     if (!o) return { text: '', warn: false };
     if (!o.ok) return { text: o.reason === 'newer' ? t('もっと新しい版の Sash で描いた絵のため、変えません') : o.reason === 'size' ? t('出力が 32 × 32・64 × 64 の正方形でないため、変えません') : o.reason === 'vanish' ? t('色を変えると絵が消えてしまうため、変えません') : t('画像を読めないため、変えません'), warn: true };
     if (o.unchanged) return { text: readOp().kind === 'colorize' ? t('変わりません（黒と白には色が付きません）') : t('変わりません'), warn: false };
-    if (o.route === 'flatten') return { text: t('⚠ 描いた絵として保存し直します'), warn: true };
+    if (o.route === 'flatten') return { text: o.why === 'replace' ? t('⚠ 色の置き換えの設定があるため、今の見た目に色をかけて、描いた絵として保存し直します') : t('⚠ 描いた絵として保存し直します'), warn: true };
     if (o.mono) return { text: t('単色の設定があるため、単色の色を変えます'), warn: false };
     return { text: '', warn: false };
   };
@@ -468,14 +471,17 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     title.focus();
   };
 
-  const showUndoResult = (u: UndoResult) => {
-    const bad = u.skipped.length > 0;
-    const title = h('h3', { class: `recolor-result-title${bad ? ' warn' : ''}`, tabIndex: -1 },
-      u.skipped.length > 0 ? t('{n} 件を元に戻しました。{m} 件は戻せませんでした。', { n: u.restored.length, m: u.skipped.length }) : t('{n} 件を元に戻しました。', { n: u.restored.length }));
+  const showUndoResult = (left: number) => {
+    const failed = undoFailed.length;
+    // 中止して手を付けなかった分は、警告にしない（［残りを元に戻す］で続けられる）。戻せなかったものがあるときだけ警告の見た目
+    const head = left > 0
+      ? t('中止しました。{n} 件を元に戻しました。残り {k} 件は［残りを元に戻す］で戻せます。', { n: undoRestored, k: left }) + (failed > 0 ? ` ${t('{m} 件は戻せませんでした。', { m: failed })}` : '')
+      : failed > 0 ? t('{n} 件を元に戻しました。{m} 件は戻せませんでした。', { n: undoRestored, m: failed }) : t('{n} 件を元に戻しました。', { n: undoRestored });
+    const title = h('h3', { class: `recolor-result-title${failed > 0 ? ' warn' : ''}`, tabIndex: -1 }, head);
     result.replaceChildren(
       title,
       h('p', null, t('戻したあとも、ホストの前の版には、色を変えた版が残ります（アイコンごとの［前の版に戻す］で、もう一度行き来できます）。')),
-      ...skippedBlocks(u.skipped));
+      ...skippedBlocks(undoFailed));
     title.focus();
   };
 
@@ -510,6 +516,8 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     const order = new Map(rows.map((r, i) => [r.icon.id, i] as const));
     res = { ...res, skipped: [...plan.skipped, ...res.skipped].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)) };
     undoTargets = res.written.filter((w) => w.before !== null);
+    undoFailed = [];
+    undoRestored = 0;
     changed = res.written.length > 0;
     if (style === 'new' && res.written.length > 0) adjustLibraryCount(res.written.length);
     setPhase('done');
@@ -542,8 +550,10 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     // 中止して残ったものは、続きができるよう取っておく
     const left = new Set(u.skipped.filter((x) => x.reason === 'notRun').map((x) => x.id));
     undoTargets = written.filter((w) => left.has(w.id));
+    undoRestored += u.restored.length;
+    undoFailed = [...undoFailed, ...u.skipped.filter((x) => x.reason !== 'notRun')];
     setPhase('undone');
-    showUndoResult(u);
+    showUndoResult(undoTargets.length);
     await reloadList();
   }
 

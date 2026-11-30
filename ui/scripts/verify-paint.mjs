@@ -3636,7 +3636,8 @@ console.log('== 52. 見直し対応：透過する色が効いている絵を単
   await waitPreview(page);
   await page.locator('input[name=recolor-mode][value=mono]').check();
   await waitPreview(page);
-  check('白抜きの絵を単色にするプレビューは、絵が残る（変えられないとは出ない）', (await page.locator('.recolor-row .recolor-after:not([hidden])').count()) > 0 && !/消えて/.test(await page.locator('.recolor-row').first().textContent()));
+  const previewOpaque = await page.locator('.recolor-row .recolor-after').first().evaluate((img) => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] >= 128) n++; return n; });
+  check('白抜きの絵を単色にするプレビューは、変えたあとの画像の不透明な画素が、変える前と同じ数だけ残る（焼き込みがないと、白に近い色が抜かれて減る）', previewOpaque === n0 && n0 > 0 && !/消えて/.test(await page.locator('.recolor-row').first().textContent()), `${previewOpaque} ${n0}`);
   check('1 回目（前の版がないアイコン）には、前の版が置き換わる警告は出ない', !/いまある前の版が置き換わります/.test(await page.locator('.recolor-summary').textContent()));
   await page.locator('.recolor-apply').click();
   await page.waitForSelector('.recolor-result-title');

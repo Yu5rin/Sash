@@ -148,7 +148,7 @@ export function browserEnv(): RecolorEnv {
 /** 焼き直しの前処理の結果（変え方によらない部分。プレビューで変え方を動かすたびに、読み直さないよう取っておく）。 */
 export type Prepared =
   | { route: 'paint'; canvas: CanvasSize; pic: Pixels; sourceWidth: number; options: Record<string, unknown>; /** 変える前の出力の、不透明な画素の数（読めなければ null）。絵が消える変えを断る比べに使う。 */ beforeOpaque: number | null }
-  | { route: 'flatten'; canvas: 32 | 64; out: Pixels }
+  | { route: 'flatten'; canvas: 32 | 64; out: Pixels; /** 描いた絵なのに、色の置き換えが効いているので、出力から保存し直す。 */ why?: 'replace' }
   | { route: 'refuse'; reason: RefuseReason };
 
 /** 断る理由：newer＝もっと新しい版の形式（描き直しの形を壊すので触らない）、size＝出力が 32 / 64 の正方形でない、unreadable＝出力の画像を読めない、vanish＝変えると絵がほぼ消えてしまう。 */
@@ -171,12 +171,26 @@ export async function prepare(d: RecolorSource, env: RecolorEnv): Promise<Prepar
   if (isNewerPaintMeta(options)) return { route: 'refuse', reason: 'newer' };
   // 描いた絵か：options.paint の形（共有フォルダの値は信用しない）と、元画像の画素のブロックで確かめる
   const mark = options['paint'] as { v?: unknown } | undefined;
-  if (d.source && mark && typeof mark === 'object' && mark.v === 1) {
+  // 色の置き換え（options.replace）が効いている描いた絵は、経路②に回す：絵と置き換えの設定に同じ変えをかけると、色の幅をつぶす変え
+  // （グレースケール・色調・彩度 −100）で、もともと対象外だった別の色が、変えた「元の色」の許容差に入り、「今の見た目に変えをかけたもの」と違う色になる
+  const replacing = options['replace'] === true;
+  if (!replacing && d.source && mark && typeof mark === 'object' && mark.v === 1) {
     const px = await env.readSource(base64ToBytes(d.source));
     const meta = px ? readPaintMeta(options, px.width, px.height) : null;
     const pic = px && meta ? recoverFromSource(px, meta.canvas) : null;
     if (px && meta && pic) {
-      const before = await env.readOutput(d.png);
+      // 絵の部分の不透明な画素の数（バッジを除く。細い絵にバッジがあると、絵が消えても出力全体では数が減らないため）
+      const base = { ...defaultIconOptions(sizeOf(options)), ...options } as unknown as IconOptions;
+      let before: Pixels | null;
+      if (base.badge === 'none') before = await env.readOutput(d.png);
+      else {
+        const src = await env.toSource(base64ToBytes(d.source));
+        try {
+          before = await env.readOutput(env.render(src, { ...base, badge: 'none' }));
+        } finally {
+          env.release?.(src);
+        }
+      }
       return { route: 'paint', canvas: meta.canvas, pic, sourceWidth: px.width, options, beforeOpaque: before ? opaqueCount(before) : null };
     }
   }
@@ -184,7 +198,7 @@ export async function prepare(d: RecolorSource, env: RecolorEnv): Promise<Prepar
   const out = await env.readOutput(d.png);
   if (!out) return { route: 'refuse', reason: 'unreadable' };
   if (out.width !== out.height || (out.width !== 32 && out.width !== 64)) return { route: 'refuse', reason: 'size' };
-  return { route: 'flatten', canvas: out.width, out };
+  return { route: 'flatten', canvas: out.width, out, ...(replacing ? { why: 'replace' as const } : {}) };
 }
 
 export type RecolorOutcome =
@@ -202,6 +216,8 @@ export type RecolorOutcome =
     options: Record<string, unknown>;
     /** 単色の設定があり、絵の色の変更が出力に出ない（単色の色を変えた）。 */
     mono: boolean;
+    /** 描いた絵なのに出力から保存し直した理由（色の置き換えが効いている）。 */
+    why?: 'replace';
   };
 
 /** 前処理の結果に変えをかけて、書き込む中身を作る。プレビューも、書き込みも、この関数。 */
@@ -216,14 +232,10 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
     if (base.transparent) keyOutColor(prior, base.key, base.tolerance);
     const pic = clonePixels(prior);
     applyOp(pic, op);
-    // 仕上げの設定のうち、色を持つものにも、同じ変えをかける（そうしないと、単色・色の置き換え・透過する色が、変えた絵と合わなくなる）。
+    // 仕上げの設定のうち、色を持つものにも、同じ変えをかける（そうしないと、単色が、変えた絵と合わなくなる。色の置き換えが効いている絵は、ここへ来ない）。
     // バッジの色は変えない（バッジは仕上げで描く）。効いていない設定（mono が false のときの monoColor など）は触らない
     const next: IconOptions = { ...base, paint: { v: 1, canvas: p.canvas } };
     if (base.mono) next.monoColor = mapHex(base.monoColor, op);
-    if (base.replace) {
-      next.replaceFrom = mapHex(base.replaceFrom, op);
-      next.replaceTo = mapHex(base.replaceTo, op);
-    }
     if (base.transparent) next.transparent = false; // 焼き込んだので、出力でもう一度抜かない（key は効かなくなる）
     const big = upscaleNearest(pic, sourceScale(p.canvas, next.size));
     // 元画像の大きさが変わると、切り抜きの範囲（元画像の画素の座標）が合わなくなるので外す（アイコンエディタの rebuildPaintSource と同じ）
@@ -234,7 +246,7 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
       const out = env.render(src, next);
       // 最後の砦：変えると出力の絵が半分未満になる（空になる）ものは、書かない
       if (p.beforeOpaque !== null && p.beforeOpaque > 0) {
-        const after = await env.readOutput(out);
+        const after = await env.readOutput(next.badge === 'none' ? out : env.render(src, { ...next, badge: 'none' }));
         if (after && opaqueCount(after) * 2 < p.beforeOpaque) return { ok: false, reason: 'vanish' };
       }
       const unchanged = equalPixels(pic, prior) && JSON.stringify(settingsOf(next)) === JSON.stringify(settingsOf(base));
@@ -256,7 +268,7 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
   const src = await env.toSource(png);
   try {
     const rendered = env.render(src, next);
-    return { ok: true, route: 'flatten', unchanged: equalPixels(out, p.out), png: rendered, source: bytesToBase64(png), sourceName: `${d.id}.png`, sourceContentType: 'image/png', options: { ...next }, mono: false };
+    return { ok: true, route: 'flatten', unchanged: equalPixels(out, p.out), png: rendered, source: bytesToBase64(png), sourceName: `${d.id}.png`, sourceContentType: 'image/png', options: { ...next }, mono: false, ...(p.why ? { why: p.why } : {}) };
   } finally {
     env.release?.(src);
   }
