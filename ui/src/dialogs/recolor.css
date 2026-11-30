@@ -39,7 +39,7 @@
 .recolor-row { display: grid; grid-template-columns: minmax(80px, 1fr) auto auto minmax(120px, 1.4fr); align-items: center; gap: 4px 12px; padding: 3px 8px; border-bottom: 1px solid var(--border); }
 .recolor-row:last-child { border-bottom: none; }
 .recolor-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recolor-pair { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: var(--radius-sm); }
+.recolor-pair { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: var(--radius-sm); box-sizing: border-box; width: 104px; }
 /* 前後を見比べる背景は、テーマによらず、明るい・暗いの 2 つに固定する（アイコンが、白いリボンでも黒いリボンでも読めるかを見るため） */
 .recolor-light { background: #ffffff; color: #424242; }
 .recolor-dark { background: #1f1f1f; color: #d6d6d6; }

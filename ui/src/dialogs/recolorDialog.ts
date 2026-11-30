@@ -76,7 +76,28 @@ function colorField(label: string, initial: string, onChange: () => void): { el:
       b.style.background = c.color;
       return b;
     }));
+  roving(swatches);
   return { el: h('div', { class: 'recolor-color' }, h('span', { class: 'recolor-label' }, label), picker, hex, swatches), get: () => value };
+}
+
+/** 並んだボタンを、Tab では 1 か所だけ止まり、矢印・Home・End で移る形にする（10 色ぶんの Tab を連打させない）。 */
+function roving(group: HTMLElement): void {
+  const items = Array.from(group.querySelectorAll<HTMLButtonElement>('button'));
+  items.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+  group.addEventListener('keydown', (e) => {
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const next = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    const to = items[(next + items.length) % items.length]!;
+    items.forEach((b) => (b.tabIndex = b === to ? 0 : -1));
+    to.focus();
+  });
+  group.addEventListener('focusin', (e) => {
+    const b = e.target as HTMLButtonElement;
+    if (items.includes(b)) items.forEach((x) => (x.tabIndex = x === b ? 0 : -1));
+  });
 }
 
 /** スライダー（値の表示つき）。 */
@@ -379,7 +400,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
 
   const cancelBtn = h('button', { type: 'button', dataset: { role: 'cancel' }, onclick: () => modal.requestClose() }, t('キャンセル'));
   const applyBtn = h('button', { type: 'button', class: 'primary recolor-apply', disabled: true, onclick: () => void start() }, t('そろえる'));
-  const abortBtn = h('button', { type: 'button', class: 'recolor-abort', hidden: true, onclick: () => requestAbort() }, t('中止'));
+  const abortBtn = h('button', { type: 'button', class: 'recolor-abort', hidden: true, onclick: () => requestAbort() }, t('中止する'));
   const undoBtn = h('button', { type: 'button', class: 'recolor-undo', hidden: true, onclick: () => void undo() }, t('元に戻す'));
 
   const requestAbort = () => {

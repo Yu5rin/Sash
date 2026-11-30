@@ -339,6 +339,16 @@ describe('適用（applyRecolor）', () => {
     expect(r.written.map((w) => w.id)).toEqual(['a', 'b']);
     expect(r.skipped.map((s) => [s.id, s.reason])).toEqual([['c', 'notRun']]);
   });
+  it('書けたのに revision が返らなかったときは、書いたものとして数え、元に戻すでは上書きしない（安全な側）', async () => {
+    const ds = [paintedDetail('a')];
+    const f = fakeHost(ds, { replaceResult: () => ({ ok: true }) });
+    const r = await applyRecolor(items(ds), COLORIZE_BLUE, 'overwrite', fakeEnv(), f.host);
+    expect(r.written.map((w) => w.id)).toEqual(['a']);
+    expect(r.skipped).toEqual([]);
+    const u = await undoRecolor(r.written, f.host);
+    expect(u.restored).toEqual([]);
+    expect(u.skipped.map((s) => s.reason)).toEqual(['conflict']);
+  });
   it('「元を残して新しいアイコンとして保存」：replace を呼ばず、元のアイコンは変わらず、新しいものに名前の印を付ける', async () => {
     const ds = [paintedDetail('a')];
     const f = fakeHost(ds);

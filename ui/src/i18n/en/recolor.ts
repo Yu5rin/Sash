@@ -1,7 +1,17 @@
 // 英語の辞書（0.5.3：ライブラリの色の一括変更。SPEC §29）。選ぶモード（libraryRecolor.ts）を開くときに読み込んで足す（起動時の辞書を増やさないため）。
-// キーは日本語の文言そのもの。すでに別の辞書にある文言（キャンセル・閉じる・明るさ など）は、ここに書かない。
+// キーは日本語の文言そのもの。起動時の辞書（a〜i）にすでにある文言（キャンセル・閉じる・明るさ など）は、ここに書かない。
+// ペイント画面の辞書（paint.ts。開くときに初めて読む）にしかない文言は、ライブラリだけを開いたときに英語にならないので、同じ訳をここにも書く。
 
 export const en: Readonly<Record<string, string>> = {
+  // ペイント画面の辞書と同じ訳
+  '色相': 'Hue',
+  '彩度': 'Saturation',
+  '元の色': 'From',
+  '新しい色': 'To',
+  '許容差': 'Tolerance',
+  '色相・彩度・明るさ': 'Hue, saturation, brightness',
+  'グレースケール': 'Grayscale',
+  '中止する': 'Stop',
   '{label}（#RRGGBB）': '{label} (#RRGGBB)',
   '{label}：標準の色': '{label}: standard colors',
   'ほかの人が先に変えていたため、飛ばしました': 'Skipped because someone else changed it first',

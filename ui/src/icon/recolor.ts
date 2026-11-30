@@ -379,11 +379,12 @@ export async function applyRecolor(
       if (style === 'overwrite') {
         // 名前とタグは送らない（変えない）
         const res = await host.replace({ id: d.id, revision: d.revision, ...body });
-        if (!res.ok || !res.revision) {
+        if (!res.ok) {
           skip(it, skipReasonOf(res.reason, res.pending));
           continue;
         }
-        result.written.push({ id: d.id, name: d.name, route: o.route, before: d, revision: res.revision, promotionPending: res.pending === true, mono: o.mono });
+        // 書けたのに revision が返らなかったときは、書いたものとして数える。revision は空にして、元に戻すときは「変えられた」扱いで、上書きしない（安全な側）
+        result.written.push({ id: d.id, name: d.name, route: o.route, before: d, revision: res.revision ?? '', promotionPending: res.pending === true, mono: o.mono });
       } else {
         const saved = await host.save({ name: recoloredName(d.name, opts.newNameSuffix ?? ''), tags: d.tags, ...body });
         result.written.push({ id: d.id, name: d.name, route: o.route, before: null, revision: saved.revision, newId: saved.id, promotionPending: false, mono: o.mono });
