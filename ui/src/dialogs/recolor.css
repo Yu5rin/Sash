@@ -1,0 +1,67 @@
+/* ライブラリの色の一括変更（SPEC §29）：選ぶモードと、色をそろえるダイアログ。色・大きさはトークンだけを使う（color-mix・入れ子は使わない）。
+   この CSS は、選ぶモードの塊（libraryRecolor.ts）を読み込んだときに初めて読む。既存の選択子（.library-item など）には、
+   選ぶモードの間だけ（.selecting・.library-picked）効く指定を足すだけで、ふだんの見た目は変えない。 */
+
+/* ---- 選ぶモードの格子 ---- */
+.library-grid.selecting .library-item { cursor: pointer; padding-left: 30px; }
+.library-grid.selecting .library-actions { display: none; }
+.library-item.library-picked { background: var(--sel-bg); border-color: var(--sel-border); }
+.library-check { position: absolute; left: 7px; top: 50%; width: 16px; height: 16px; margin-top: -8px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.library-picked .library-check { background: var(--select); border-color: var(--select); }
+.library-picked .library-check::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
+/* ---- 下の帯 ---- */
+.library-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 0; border-top: 1px solid var(--border); }
+.library-selcount { flex: 1; min-width: 160px; font-size: var(--fs-xs); color: var(--text-muted); }
+.library-selcount.warn { color: var(--error); font-weight: 600; }
+
+/* ---- 色をそろえるダイアログ ---- */
+.modal footer button[hidden], .recolor-after[hidden] { display: none; }
+.recolor { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: 100%; }
+.recolor-setup { display: flex; flex-direction: column; gap: 6px; min-height: 0; height: 100%; }
+.recolor-setup[hidden], .recolor-running[hidden], .recolor-result[hidden] { display: none; }
+.recolor-modes { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.recolor-mode, .recolor-saveopt { display: inline-flex; align-items: center; gap: 4px; }
+.recolor-pane[hidden] { display: none; }
+.recolor-help { margin: 0 0 4px; font-size: var(--fs-xs); color: var(--text-muted); }
+.recolor-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.recolor-color { display: inline-flex; align-items: center; gap: 6px; }
+.recolor-label { font-size: var(--fs-xs); color: var(--text-muted); min-width: 3em; }
+.recolor-hex { width: 7em; font-family: var(--font-mono); }
+.recolor-picker { width: 32px; height: 24px; padding: 0; }
+.recolor-swatches { display: inline-flex; gap: 2px; }
+.recolor-swatch { width: 16px; height: 16px; min-width: 16px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.recolor-slider { display: inline-flex; align-items: center; gap: 6px; }
+.recolor-slider input { width: 140px; }
+.recolor-value { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.recolor-previewhead { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); color: var(--text-muted); }
+.recolor-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 72px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.recolor-row { display: grid; grid-template-columns: minmax(80px, 1fr) auto auto minmax(120px, 1.4fr); align-items: center; gap: 4px 12px; padding: 3px 8px; border-bottom: 1px solid var(--border); }
+.recolor-row:last-child { border-bottom: none; }
+.recolor-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recolor-pair { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: var(--radius-sm); }
+/* 前後を見比べる背景は、テーマによらず、明るい・暗いの 2 つに固定する（アイコンが、白いリボンでも黒いリボンでも読めるかを見るため） */
+.recolor-light { background: #ffffff; color: #424242; }
+.recolor-dark { background: #1f1f1f; color: #d6d6d6; }
+.recolor-pair img { image-rendering: pixelated; }
+.recolor-note { font-size: var(--fs-xs); color: var(--text-muted); }
+.recolor-note.warn, .recolor-summary .warn, .recolor-savenote.warn { color: var(--warning); }
+.recolor-summary p, .recolor-hint, .recolor-savenote { margin: 0; font-size: var(--fs-xs); }
+.recolor-hint { color: var(--text-muted); min-height: 1em; }
+.recolor-save { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.recolor-running { display: flex; flex-direction: column; gap: 8px; }
+.recolor-progress { width: 100%; }
+.recolor-result { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
+.recolor-result p { margin: 0; }
+.recolor-result-title { margin: 0; font-size: var(--fs-md); font-weight: 600; outline: none; }
+.recolor-result-title:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.recolor-result-title.warn, .recolor-result .warn { color: var(--warning); }
+.recolor-reason { font-weight: 600; }
+.recolor-names { margin: 0 0 4px; padding-left: 20px; font-size: var(--fs-xs); }
+.recolor-more { list-style: none; color: var(--text-muted); }
+
+@media (forced-colors: active) {
+  .library-check { border-color: ButtonText; }
+  .library-picked .library-check { background: Highlight; border-color: Highlight; }
+  .library-item.library-picked { outline: 2px solid Highlight; }
+}

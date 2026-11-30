@@ -77,4 +77,8 @@ export const en: Readonly<Record<string, string>> = {
   '「{name}」は、先に自動で回復されていました。選んだ操作は行っていません。': '"{name}" had already been recovered automatically. The option you chose was not carried out.',
   '「{name}」は回復されました。': '"{name}" has been recovered.',
   '前の版は使えません（壊れている、または別のアイコンのものです）': 'The previous version cannot be used (it is damaged or belongs to another icon).',
+  // 0.5.3：ライブラリの色の一括変更の入口（ほかの文言は en/recolor.ts。選ぶモードを開くときに読み込む）
+  '選んでまとめて変える': 'Select and change together',
+  'アイコンを選んで、色をまとめてそろえます': 'Select icons and unify their colors at once',
+  '色の一括変更を読み込めませんでした：{message}': 'Could not load the batch recolor: {message}',
 };

@@ -17,8 +17,7 @@ import { recoverFromSource, sourceScale, upscaleNearest } from './paint/transfor
 import { parseHex, toHex, type Rgb } from './process';
 import { defaultIconOptions, process as renderProcess, type IconOptions, type RenderSource } from './render';
 
-/** 一度に変えられる件数の上限（共有フォルダへの書き込みと、画面の重さのため）。 */
-export const RECOLOR_LIMIT = 200;
+export { RECOLOR_LIMIT, overLimit } from './recolorLimit';
 
 // ---- 変え方 ----
 
@@ -28,11 +27,6 @@ export type RecolorOp =
   | { kind: 'mono'; color: string }
   | { kind: 'replace'; from: string; to: string; tolerance: number }
   | { kind: 'gray' };
-
-/** 選んだ件数が上限を超えているか（超えたら、黙って切り捨てず、「200 件までにしてください」と出して進ませない）。 */
-export function overLimit(count: number): boolean {
-  return count > RECOLOR_LIMIT;
-}
 
 /** 何も変えない設定か（そろえるボタンを押せなくする）。 */
 export function isNoopOp(op: RecolorOp): boolean {
