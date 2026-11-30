@@ -99,6 +99,34 @@ export function adjustHsl(px: Pixels, mask: Mask, a: HslAdjust): void {
   });
 }
 
+export interface Colorize {
+  /** 色相（0〜360）。 */
+  hue: number;
+  /** 彩度（0〜100）。 */
+  saturation: number;
+  /** 明るさの調整（−100〜100。adjustHsl と同じ式）。0 なら、各画素の明るさのまま。 */
+  lightness: number;
+}
+
+/**
+ * 色調をそろえる（ライブラリの色の一括変更。SPEC §29）。色相と彩度を、選んだ色のものにして、明るさ（HSL の L）は各画素のまま残す。
+ * 無彩色（灰色）の画素にも色が付く。ただし、黒（L=0）と白（L=1）は、明るさを残すので、色が付かない（色相のない色のため）。
+ * 彩度を 0 にすると、グレースケールと同じ向き（L のまま灰色）になる。アルファは保つ。
+ */
+export function colorize(px: Pixels, mask: Mask, c: Colorize): void {
+  const s = Math.min(1, Math.max(0, c.saturation / 100));
+  const dl = c.lightness / 100;
+  const d = px.data;
+  each(px, mask, (i) => {
+    let l = rgbToHsl(d[i]!, d[i + 1]!, d[i + 2]!)[2];
+    l = dl >= 0 ? l + (1 - l) * dl : l * (1 + dl);
+    const [r, g, b] = hslToRgb(c.hue, s, l);
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+  });
+}
+
 /** RGB の最大の距離（黒と白）。許容差 100% に当たる。 */
 const MAX_RGB_DISTANCE = Math.sqrt(3 * 255 * 255);
 
