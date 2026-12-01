@@ -1,8 +1,6 @@
 // 英語の辞書（0.4.0：アイコンエディタに足した［新しく描く］［描いて編集…］の文言。SPEC §25）。キーは日本語の文言そのもの。
 
 export const en: Readonly<Record<string, string>> = {
-  'レイヤーの情報が絵と合わないため、1 枚の絵として開きます': 'The layer information does not match the picture, so it is opened as a single picture.',
-  'この絵にはレイヤーがありますが、いまのペイント画面では扱えません。［完了］すると、1 枚の絵になります': 'This picture has layers, but this paint screen cannot handle them. Clicking Done turns it into a single picture.',
   'もっと新しい版の Sash で描いた絵です。見た目はそのまま使えますが、描き直しはできません': 'This picture was drawn in a newer version of Sash. It looks the same, but it cannot be redrawn.',
   '今の加工の結果を下絵にします。余白や色の設定は初期化されます（描いたあとに、もう一度かけられます）': 'The current result becomes the underlay. Padding and color settings are reset (you can apply them again after drawing).',
   '今の見た目を下絵にして、鉛筆や塗りつぶしで直します': 'Use the current look as an underlay and touch it up with the pencil and fill tools',

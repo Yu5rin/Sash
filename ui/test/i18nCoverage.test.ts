@@ -31,12 +31,15 @@ const FILES = [
   // 0.5.3：ライブラリの色の一括変更（SPEC §29。動的 import の塊。訳は選ぶモードの塊の中で足される）
   '../src/dialogs/libraryRecolor.ts',
   '../src/dialogs/recolorDialog.ts',
+  // 0.5.4：レイヤーの保存形式の知らせ（SPEC §30。元画像を読み書きする塊。訳はその塊の中で足される）
+  '../src/icon/paint/paintSource.ts',
 ];
 
 // ペイント画面の英語の訳は、画面の塊を読み込んだときに足される（起動時の辞書に入れない）。その経路のまま確かめる
 await import('../src/icon/paint/paintDialog');
 await import('../src/icon/ribbonLook');
 await import('../src/dialogs/libraryRecolor');
+await import('../src/icon/paint/paintSource');
 
 const sources = import.meta.glob(['../src/**/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
@@ -69,9 +72,6 @@ describe('英語の辞書（アイコンエディタに足した、描いて編�
       '描いた絵を捨てますか？', '描いた絵は、［設定する］を押さないと、ブックに入りません。', '捨てる', '戻る',
       '今の加工の結果を下絵にします。余白や色の設定は初期化されます（描いたあとに、もう一度かけられます）',
       'もっと新しい版の Sash で描いた絵です。見た目はそのまま使えますが、描き直しはできません',
-      // 0.5.4：レイヤーの保存形式（SPEC §30）
-      'レイヤーの情報が絵と合わないため、1 枚の絵として開きます',
-      'この絵にはレイヤーがありますが、いまのペイント画面では扱えません。［完了］すると、1 枚の絵になります',
     ];
     // 挙げた文言が、実際に iconDialog.ts にあること（書き換えて、この一覧が古くならないように）
     for (const k of used) expect(text, k).toContain(`tr('${k}'`);

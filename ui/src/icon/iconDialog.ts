@@ -561,14 +561,14 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     opts.paint = meta;
     source.paint = { canvas: meta.canvas };
     // レイヤー（元画像の saSh チャンク）。検査に通らないもの（壊れている・絵と合わない）は、無視して 1 枚の絵として開く
-    const { readLayers } = await import('./paint/layerChunk');
-    const found = readLayers(new Uint8Array(await source.blob.arrayBuffer()), meta.canvas);
-    if (found.kind === 'layers') source.layers = found.value;
+    const { loadSourceLayers } = await import('./paint/paintSource');
+    const found = loadSourceLayers(new Uint8Array(await source.blob.arrayBuffer()), meta.canvas);
+    if (found.layers) source.layers = found.layers;
     else {
       delete source.layers;
-      if (found.kind === 'rejected' && !layerNoticeShown) {
+      if (found.notice && !layerNoticeShown) {
         layerNoticeShown = true;
-        notify({ kind: 'info', message: tr('レイヤーの情報が絵と合わないため、1 枚の絵として開きます') });
+        notify({ kind: 'info', message: found.notice });
       }
     }
     // 0.3.1 などで出力の大きさを変えて保存したものは、元画像の倍率が今の出力の大きさに合わない（ぼけて見える）。絵から作り直す
@@ -679,7 +679,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       const px = recoverFromSource(await readSourcePixels(source), source.paint.canvas);
       if (px) {
         // いまのペイント画面はレイヤーを扱えない：［完了］すると、レイヤーは 1 枚にまとまる（黙って落とさない）
-        if (source.layers) notify({ kind: 'info', message: tr('この絵にはレイヤーがありますが、いまのペイント画面では扱えません。［完了］すると、1 枚の絵になります') });
+        if (source.layers) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersLostNotice() });
         await openPaint(source.paint.canvas, px);
         return;
       }
