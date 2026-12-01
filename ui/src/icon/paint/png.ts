@@ -44,8 +44,16 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** RGBA（ストレートアルファ）をそのまま PNG にする。 */
-export function encodePng(px: Pixels): Uint8Array<ArrayBuffer> {
+/** レイヤーの補助チャンクの種類（SPEC §31.1）。1 文字目が小文字＝補助（知らない読み手は無視してよい）、2 文字目が小文字＝独自。 */
+export const SASH_CHUNK = 'saSH';
+/** チャンクのデータの大きさの上限（書くときも読むときも）。 */
+export const SASH_CHUNK_MAX = 1024 * 1024;
+
+/**
+ * RGBA（ストレートアルファ）をそのまま PNG にする。
+ * saSH を渡すと、補助チャンク `saSH` を IHDR の直後（IDAT の前）に入れる。出力の PNG（ブックの画像）には渡さない：元画像だけに入れる。
+ */
+export function encodePng(px: Pixels, extra?: { saSH?: Uint8Array | null }): Uint8Array<ArrayBuffer> {
   const rowBytes = px.width * 4;
   // 各行の先頭にフィルタの種類（0＝なし）を付ける
   const raw = new Uint8Array((rowBytes + 1) * px.height);
@@ -73,7 +81,12 @@ export function encodePng(px: Pixels): Uint8Array<ArrayBuffer> {
   hv.setUint32(4, px.height);
   ihdr[8] = 8; // ビット深度
   ihdr[9] = 6; // RGBA
-  const parts = [new Uint8Array(SIGNATURE), chunk('IHDR', ihdr), chunk('IDAT', z), chunk('IEND', new Uint8Array(0))];
+  const parts = [new Uint8Array(SIGNATURE), chunk('IHDR', ihdr)];
+  if (extra?.saSH) {
+    if (extra.saSH.length > SASH_CHUNK_MAX) throw new RangeError('saSH チャンクが大きすぎます');
+    parts.push(chunk(SASH_CHUNK, extra.saSH));
+  }
+  parts.push(chunk('IDAT', z), chunk('IEND', new Uint8Array(0)));
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
@@ -140,4 +153,49 @@ export function decodePng(bytes: Uint8Array): Pixels | null {
     data.set(raw.subarray(y * (rowBytes + 1) + 1, (y + 1) * (rowBytes + 1)), y * rowBytes);
   }
   return { data, width, height };
+}
+
+/** saSH チャンクの読み取りの結果。none＝チャンクがない、bad＝あるが読めない（壊れている・2 つある・IDAT のあと・大きすぎる）、ok＝CRC まで合った中身。 */
+export type SaShRead = { kind: 'none' } | { kind: 'bad' } | { kind: 'ok'; data: Uint8Array };
+
+/**
+ * PNG から saSH チャンクの中身を取り出す（デコードはしない。中身の検査は layerChunk.ts）。信用しない入力なので、長さ・CRC・並びを確かめる：
+ * 署名と先頭の IHDR があり、saSH は IDAT より前にちょうど 1 つで、長さが 1MB 以下で、CRC が合うときだけ ok。例外は投げない。
+ */
+export function readSaShChunk(bytes: Uint8Array): SaShRead {
+  try {
+    if (bytes.length < 33 || SIGNATURE.some((b, i) => bytes[i] !== b)) return { kind: 'none' };
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let pos = 8;
+    let found: SaShRead = { kind: 'none' };
+    let first = true;
+    // 最初の IDAT までだけを見る（補助チャンクは IHDR と IDAT の間にあるはず。数も限る）
+    for (let n = 0; n < 64 && pos + 12 <= bytes.length; n++) {
+      const len = v.getUint32(pos);
+      const type = String.fromCharCode(bytes[pos + 4]!, bytes[pos + 5]!, bytes[pos + 6]!, bytes[pos + 7]!);
+      if (first && type !== 'IHDR') return { kind: 'none' };
+      first = false;
+      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === SASH_CHUNK) {
+        if (found.kind !== 'none') return { kind: 'bad' }; // 2 つ目：どちらが正しいか決められない
+        if (len > SASH_CHUNK_MAX || pos + 12 + len > bytes.length) return { kind: 'bad' };
+        const body = bytes.subarray(pos + 4, pos + 8 + len); // CRC は種類とデータにかかる
+        if (v.getUint32(pos + 8 + len) !== crc32(body)) return { kind: 'bad' };
+        found = { kind: 'ok', data: bytes.subarray(pos + 8, pos + 8 + len) };
+      }
+      pos += 12 + len;
+    }
+    // IDAT のあとの saSH は、置き場所が決まりと違う：どちらを信じるか決められないので bad（IEND までの残りを見る）
+    for (let n = 0; n < 4096 && pos + 12 <= bytes.length; n++) {
+      const len = v.getUint32(pos);
+      if (pos + 12 + len > bytes.length) break;
+      const type = String.fromCharCode(bytes[pos + 4]!, bytes[pos + 5]!, bytes[pos + 6]!, bytes[pos + 7]!);
+      if (type === SASH_CHUNK) return { kind: 'bad' };
+      if (type === 'IEND') break;
+      pos += 12 + len;
+    }
+    return found;
+  } catch {
+    return { kind: 'bad' };
+  }
 }

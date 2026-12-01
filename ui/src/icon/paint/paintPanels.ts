@@ -10,7 +10,7 @@ import { parseRgba, rgbaToHex, type Rgba } from './color';
 import type { CanvasSize } from './doc';
 import { strokeSample, SAMPLE_SIZE } from './sample';
 import { GRADIENT_KINDS, type GradientEnd, type GradientKind } from './gradient';
-import { OUTLINE_SHAPES, OUTLINE_WIDTH_MAX, SHADOW_BLUR_MAX, SHADOW_OFFSET_MAX, outlineOp, shadowOp, type OutlineShape } from './effects';
+import { OUTLINE_SHAPES, OUTLINE_WIDTH_MAX, SHADOW_BLUR_MAX, SHADOW_OFFSET_MAX, outlineLayer, outlineOp, shadowLayer, shadowOp, type EffectLayerMaker, type OutlineShape } from './effects';
 import { MIRROR_MODES, type MirrorMode } from './mirror';
 import type { PaintSession, ToolId } from './session';
 import { STABILIZER_LEVELS, type StabilizerLevel } from './stabilizer';
@@ -18,6 +18,18 @@ import { maxSize, sizePresets, type SizeKind } from './sizes';
 import { SMOOTH_LEVELS, type SmoothLevel } from './stroke';
 import type { ShapeFill } from './stroke';
 import type { ResizeMode } from './transform';
+
+/**
+ * 「対象：…」の表示。レイヤーが 1 枚のときは、これまでと同じ文言。2 枚以上のときは、どのレイヤーに効くかを出す（SPEC §31.13）：
+ * 色の変更は作業中のレイヤーの選択範囲（なければ、そのレイヤー全体）。反転・回転・キャンバスの操作（allLayers）は、選択がなければ全レイヤー。
+ */
+function scopeText(session: PaintSession, allLayers: boolean): string {
+  const sel = session.doc.selection !== null || session.doc.floating !== null;
+  if (session.layerTotal < 2) return sel ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');
+  const name = session.layerRows[session.activeLayer]!.name;
+  if (sel) return t('対象：レイヤー「{name}」の選択範囲', { name });
+  return allLayers ? t('対象：全レイヤー（選択がないとき）。縁取り・影は、作業中のレイヤー') : t('対象：レイヤー「{name}」の全体（選択がないとき）', { name });
+}
 
 export interface Panel {
   el: HTMLElement;
@@ -416,7 +428,7 @@ export function buildAdjustPanel(session: PaintSession, hooks: AdjustHooks): Pan
       preview(repOp());
     },
     sync() {
-      scope.textContent = session.doc.selection || session.doc.floating ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');
+      scope.textContent = scopeText(session, false);
     },
   };
 }
@@ -434,15 +446,22 @@ function buildEffectsSection(session: PaintSession): Panel {
   let fxOpen = false;
   const outline: { width: number; shape: OutlineShape; color: Rgba } = { width: 1, shape: 'corner', color: { r: 255, g: 255, b: 255, a: 255 } };
   const shadow = { dx: 1, dy: 1, color: { r: 0, g: 0, b: 0, a: 255 } as Rgba, opacity: 40, blur: 0 };
+  /** 新しいレイヤーに作る（作業中のレイヤーの下。既定は入。SPEC §31.15）。切ると、これまでどおり、作業中のレイヤーの中に重ねて書く。 */
+  let toNewLayer = true;
+  /** いま出しているプレビューの種類（［新しいレイヤーに作る］を切り替えたとき、同じものを出し直す）。 */
+  let shown: 'outline' | 'shadow' | null = null;
   const outlineOpNow = () => outlineOp(outline.width, outline.shape, { ...outline.color });
   const shadowOpNow = () => shadowOp(shadow.dx, shadow.dy, { ...shadow.color }, shadow.opacity, shadow.blur);
+  const outlineMakerNow = (): EffectLayerMaker => outlineLayer(outline.width, outline.shape, { ...outline.color });
+  const shadowMakerNow = (): EffectLayerMaker => shadowLayer(shadow.dx, shadow.dy, { ...shadow.color }, shadow.opacity, shadow.blur);
   // プレビューを断られたとき（preview が null のまま）は、見える形でも知らせる
-  const showPreview = (op: ReturnType<typeof outlineOpNow>) => {
-    session.setEffectPreview(op);
+  const showPreview = (op: ReturnType<typeof outlineOpNow>, kind: 'outline' | 'shadow') => {
+    shown = kind;
+    session.setEffectPreview(op, toNewLayer ? { make: kind === 'outline' ? outlineMakerNow() : shadowMakerNow(), name: kind === 'outline' ? t('縁取り') : t('影') } : null);
     refused.hidden = session.preview !== null;
   };
-  const previewOutline = () => showPreview(outlineOpNow());
-  const previewShadow = () => showPreview(shadowOpNow());
+  const previewOutline = () => showPreview(outlineOpNow(), 'outline');
+  const previewShadow = () => showPreview(shadowOpNow(), 'shadow');
 
   const widthRow = sliderRow(t('太さ'), 1, OUTLINE_WIDTH_MAX, outline.width, (v) => { outline.width = v; previewOutline(); }, t('縁取りの太さ（画素）'));
   const shapeSel = h('select', { 'aria-label': t('縁取りの形'), title: t('角まで：斜めにも広げて、四角く囲みます（8 方向）。丸：上下左右だけに広げます（4 方向。太さ 1 では角が付きません）'), dataset: { fx: 'outline-shape' },
@@ -461,12 +480,21 @@ function buildEffectsSection(session: PaintSession): Panel {
   const done = (message: string) => session.onAnnounce(message);
   // ［適用］を断ったとき（浮いた選択が全部絵の外）に、画面に見える形でも知らせる欄
   const refused = h('p', { class: 'small paint-fx-refused', hidden: true }, t('動かした選択が絵の外に出ているので、縁取り・影は付けられません')) as HTMLElement;
-  const applyFx = (label: string, op: ReturnType<typeof outlineOpNow>, message: string) => {
-    const ok = session.applyEffect(label, op);
-    refused.hidden = ok;
-    if (ok) done(message);
+  const applyFx = (label: string, op: ReturnType<typeof outlineOpNow>, maker: EffectLayerMaker, message: string) => {
+    // 新しいレイヤーに作るときの成功の知らせは、session が出す（二重にしない）
+    const ok = toNewLayer ? session.applyEffectToNewLayer(label, maker, label) : session.applyEffect(label, op);
+    refused.hidden = ok || !session.floatingOutside;
+    if (ok && !toNewLayer) done(message);
   };
-
+  const newLayerBox = h('input', { type: 'checkbox', checked: true, dataset: { fx: 'new-layer' },
+    onchange: () => {
+      toNewLayer = newLayerBox.checked;
+      // 出しているプレビューは、新しい置き先で出し直す
+      if (session.preview && session.previewEffect && shown) (shown === 'outline' ? previewOutline : previewShadow)();
+    } }) as HTMLInputElement;
+  const newLayerRow = h('label', { class: 'check paint-fx-newlayer', title: t('オンなら、縁取り・影を、作業中のレイヤーの下の新しいレイヤー（「縁取り」「影」）に作ります。作業中のレイヤーの絵は変わりません。オフなら、作業中のレイヤーの中に重ねて書きます') }, newLayerBox, t('新しいレイヤーに作る（下に）'));
+  // 新しいレイヤーに作れなかった理由（8 枚ある・付ける中身がない）。session のそのときの状態から決める
+  const layerRefused = h('p', { class: 'small paint-fx-layer-refused', hidden: true }) as HTMLElement;
   return {
     // 区画が大きく、開いたままだと［選択］などの操作が表示領域の外へ押し出されるので、折りたたんでおく（開閉は、この画面を開いている間は覚える）
     el: h('details', { class: 'paint-section paint-fx', open: fxOpen, ontoggle: (e: Event) => {
@@ -476,8 +504,10 @@ function buildEffectsSection(session: PaintSession): Panel {
     } },
       h('summary', null, t('縁取り・影')),
       h('p', { class: 'muted small paint-fx-hint' }, t('選択範囲（なければ全体）の中身に付けます。値を変えるとプレビューに出て、［適用］で確定します。選択の外にもはみ出して付きます。縁がなめらかな絵に太さ 2〜3 で付けると、縁取りの内側に透けた輪が残ることがあります')),
+      newLayerRow,
       lockNote,
       refused,
+      layerRefused,
       h('div', { class: 'paint-fx-block' },
         h('span', { class: 'paint-size-label' }, t('縁取り')),
         widthRow.el,
@@ -486,7 +516,7 @@ function buildEffectsSection(session: PaintSession): Panel {
           small(t('前景色'), t('前景色を、縁取りの色にします'), () => { outline.color = { ...session.primary }; outlineColor.set(outline.color); previewOutline(); })),
         h('div', { class: 'paint-actions' },
           fxButton(t('プレビュー'), t('縁取りを、見た目だけに出します'), 'outline-preview', previewOutline),
-          fxButton(t('適用'), t('縁取りを付けます（元に戻せます）'), 'outline-apply', () => applyFx(t('縁取り'), outlineOpNow(), t('縁取りを付けました'))))),
+          fxButton(t('適用'), t('縁取りを付けます（元に戻せます）'), 'outline-apply', () => applyFx(t('縁取り'), outlineOpNow(), outlineMakerNow(), t('縁取りを付けました'))))),
       h('div', { class: 'paint-fx-block' },
         h('span', { class: 'paint-size-label' }, t('影')),
         dxRow.el, dyRow.el,
@@ -494,13 +524,18 @@ function buildEffectsSection(session: PaintSession): Panel {
         shadowOpacity.el, blurRow.el,
         h('div', { class: 'paint-actions' },
           fxButton(t('プレビュー'), t('影を、見た目だけに出します'), 'shadow-preview', previewShadow),
-          fxButton(t('適用'), t('影を付けます（元に戻せます）'), 'shadow-apply', () => applyFx(t('影'), shadowOpNow(), t('影を付けました'))))),
+          fxButton(t('適用'), t('影を付けます（元に戻せます）'), 'shadow-apply', () => applyFx(t('影'), shadowOpNow(), shadowMakerNow(), t('影を付けました'))))),
       h('div', { class: 'paint-actions' },
         fxButton(t('プレビューをやめる'), t('プレビューを捨てます。値はそのまま残ります'), 'cancel', () => session.setEffectPreview(null)))),
     sync() {
       lockNote.hidden = !session.settings.lockAlpha;
       // 断りの警告は、そのときの状態から決める（元に戻す・プレビューをやめる・タブの行き来で、状況が変われば消える／出る）
       refused.hidden = !session.floatingOutside;
+      const kind = session.layerRefusalKind;
+      const show = toNewLayer && (kind === 'max' || kind === 'empty') && session.layerNote !== null;
+      layerRefused.hidden = !show;
+      layerRefused.textContent = show ? session.layerNote : '';
+      if (document.activeElement !== newLayerBox) newLayerBox.checked = toNewLayer;
     },
   };
 }
@@ -540,7 +575,7 @@ export function buildImagePanel(session: PaintSession, hooks: ImageHooks): Panel
       effects.el),
     sync() {
       effects.sync();
-      scope.textContent = session.doc.selection || session.doc.floating ? t('対象：選択範囲') : t('対象：絵の全体（選択がないとき）');
+      scope.textContent = scopeText(session, true);
       invertBtn.disabled = !session.doc.selection;
       sizeSel.value = String(session.doc.size);
     },

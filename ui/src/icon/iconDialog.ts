@@ -20,6 +20,7 @@ import type { FluentPick } from '../fluent/fluentDialog';
 import { approxIconCount, ICON_SET_NAMES } from '../fluent/fluent';
 import type { ColorPalette } from '../fluent/colorPalette';
 import type { CanvasSize } from './paint/doc';
+import type { CarriedLayers, ChunkLayers } from './paint/layerChunk';
 import { reportRefusal, type ImageEntry, type LibraryLink } from '../store';
 import { cornerColor, parseIco, pickIcoEntry, squareCrop, toHex, type IcoEntry } from './process';
 import { defaultIconOptions, process, rasterize, type IconOptions, type RenderSource } from './render';
@@ -30,6 +31,12 @@ interface Source extends RenderSource {
   ico?: { entries: IcoEntry[]; selected: IcoEntry };
   /** 描いた絵（ペイント画面で作った元画像）。canvas は描いた絵の大きさで、元画像はその整数倍の最近傍の拡大（SPEC §25）。 */
   paint?: { canvas: CanvasSize };
+  /**
+   * 元画像の saSH チャンクから読んだレイヤー（版 1 は検査に通ったものだけ。合成が元画像の絵と 1 バイトも違わない。新しい版のものも、使わずに持つ。SPEC §31）。
+   * ペイント画面を開くときは、版 1 のレイヤーをそのまま渡す（レイヤーごと戻る）。**絵もレイヤーの構成も変わらない書き直し（出力の大きさの変更・倍率の作り直し・
+   * 変更なしの［完了］）では、チャンクのバイト列をそのまま書き写す**（知らない鍵・新しい版のチャンクを消さないため）。
+   */
+  layers?: CarriedLayers;
 }
 
 export type { IconOptions };
@@ -114,6 +121,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   };
 
   let source: Source | null = null;
+  /** 「レイヤーの情報が絵と合わない」の知らせを、このダイアログで出したか（1 回だけ）。 */
+  let layerNoticeShown = false;
   const opts: IconOptions = { ...defaultOptions(), ...((existing?.edit?.options as Partial<IconOptions>) ?? {}) };
   let name = existing?.id ?? `img_${el?.getAttribute('id') ?? 'icon'}`;
   let dragStart: { x: number; y: number } | null = null;
@@ -552,20 +561,33 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     }
     opts.paint = meta;
     source.paint = { canvas: meta.canvas };
+    // レイヤー（元画像の saSH チャンク）。検査に通らないもの（壊れている・絵と合わない）は、無視して 1 枚の絵として開く
+    const { loadSourceLayers } = await import('./paint/paintSource');
+    const found = loadSourceLayers(new Uint8Array(await source.blob.arrayBuffer()), meta.canvas);
+    if (found.carried) source.layers = found.carried;
+    else delete source.layers;
+    // 知らせは 1 回だけ。壊れている・絵と合わない・新しい版（使わないが残す）のどれでも
+    if (found.notice && !layerNoticeShown) {
+      layerNoticeShown = true;
+      notify({ kind: 'info', message: found.notice });
+    }
     // 0.3.1 などで出力の大きさを変えて保存したものは、元画像の倍率が今の出力の大きさに合わない（ぼけて見える）。絵から作り直す
     if (source.width !== meta.canvas * sourceScale(meta.canvas, opts.size)) {
-      source = await paintedSource(px, meta.canvas, source.name);
+      source = await paintedSource(px, meta.canvas, source.name, source.layers);
     }
   }
 
-  /** 描いた絵（キャンバスの大きさ）から、出力の大きさに合わせた整数倍の元画像を作る。 */
-  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string): Promise<Source> {
-    const { sourceScale, upscaleNearest } = await import('./paint/transform');
-    const { encodePng } = await import('./paint/png');
-    const big = upscaleNearest(pixels, sourceScale(canvas, opts.size));
+  /**
+   * 描いた絵（キャンバスの大きさ）から、出力の大きさに合わせた整数倍の元画像を作る。
+   * layers を渡すと、その合成が絵と 1 バイトも違わないときだけ、saSH チャンクを書く（違えば書かずに、1 枚の絵にする）。
+   * 元画像から読んだもの（CarriedLayers）なら、絵が元画像の絵と 1 バイトも違わないときだけ、チャンクのバイト列をそのまま書き写す。
+   */
+  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string, layers?: CarriedLayers | ChunkLayers): Promise<Source> {
+    const { paintSourceBytes } = await import('./paint/paintSource');
     // 画素をそのまま書く PNG（canvas を通すと、半透明の画素がずれる）。canvas の toBlob は、画面が忙しいと 1 秒ほど待たされることもある
-    const blob = new Blob([encodePng(big)], { type: 'image/png' });
-    return { name: fileName, blob, image: await createImageBitmap(blob), isSvg: false, width: big.width, height: big.height, paint: { canvas } };
+    const made = paintSourceBytes(pixels, canvas, opts.size, layers ?? null);
+    const blob = new Blob([made.bytes], { type: 'image/png' });
+    return { name: fileName, blob, image: await createImageBitmap(blob), isSvg: false, width: made.width, height: made.height, paint: { canvas }, ...(made.carried ? { layers: made.carried } : {}) };
   }
 
   /** 出力の大きさを変えたとき、描いた絵から元画像を作り直す（拡大した元画像をさらに拡大すると、ぼけるため）。 */
@@ -577,18 +599,26 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       render();
       return;
     }
-    source = await paintedSource(px, source.paint.canvas, source.name);
+    // レイヤーは、キャンバスの大きさで持っているので、出力の大きさに関わらず、そのまま書き直す
+    source = await paintedSource(px, source.paint.canvas, source.name, source.layers);
     // 切り抜きの範囲は、前の元画像の画素の座標なので、元画像の大きさが変わったら外す（ICO の大きさを選び直したときと同じ）
     opts.crop = null;
     render();
   }
 
   /** ペイント画面で描いた絵を、アイコンエディタの新しい元画像にする。 */
-  async function installPainted(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize): Promise<void> {
+  async function installPainted(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, layers: ChunkLayers | null, untouched: boolean): Promise<void> {
     // すでに描いた絵だったときは、仕上げ（余白・色・形・バッジ）をそのまま残す。そうでなければ、焼き込んだ（または空の）絵に
     // 余白などをかけると描いた点がずれるので、加工は中立に戻す（描いたあとに、もう一度かけられる）
     const keepFinish = source?.paint !== undefined;
-    source = await paintedSource(pixels, canvas, `${name}.png`);
+    // 絵もレイヤーの構成も、開いたときのままなら、元のチャンクをバイト列のまま書き写す（新しい版のチャンクも。paintSourceBytes が、絵が違えば落とす）。
+    // そうでなければ、画面のレイヤー（2 枚以上のときだけ。絵と同じ状態から作ったもの）でチャンクを書く。1 枚のとき（結合した・消した）は、書かない
+    const prevLayers = source?.layers;
+    const ps = await import('./paint/paintSource');
+    source = await paintedSource(pixels, canvas, `${name}.png`, ps.layerSourceFor(prevLayers, untouched, layers));
+    // 落ちた・置き換わった・書けなかったときの知らせ。利用者が 1 枚に結合したときは、知らせない
+    const kind = ps.layerDoneNotice(prevLayers, untouched, layers, !!source.layers);
+    if (kind) notify({ kind: 'info', message: kind === 'notWritten' ? ps.layersNotWrittenNotice() : kind === 'replaced' ? ps.layersReplacedNotice() : ps.layersDroppedNotice() });
     opts.paint = { v: 1, canvas };
     if (!keepFinish) {
       Object.assign(opts, { padding: 0, trim: false, crop: null, transparent: false, mono: false, replace: false, brightness: 0, shape: 'none', badge: 'none', sharpen: 0 });
@@ -612,7 +642,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     }
   }
 
-  async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined): Promise<void> {
+  async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined, layers?: ChunkLayers): Promise<void> {
     if (paintOpen) return;
     paintOpen = true;
     try {
@@ -621,9 +651,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
         controlLabel: el?.getAttribute('label') ?? undefined,
         canvas,
         pixels,
+        ...(layers ? { layers } : {}),
         outputSize: opts.size,
         name,
-        onDone: (r) => void installPainted(r.pixels, r.canvas).catch(reportError),
+        onDone: (r) => void installPainted(r.pixels, r.canvas, r.layers, r.untouched).catch(reportError),
         onClose: () => {
           paintOpen = false;
         },
@@ -656,7 +687,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       const { recoverFromSource } = await import('./paint/transform');
       const px = recoverFromSource(await readSourcePixels(source), source.paint.canvas);
       if (px) {
-        await openPaint(source.paint.canvas, px);
+        // 版 1 のレイヤーは、そのまま開く（レイヤーごと戻る）。新しい版のレイヤー情報は使えない：1 枚の絵として開き、［完了］で絵が変わると落ちると知らせる
+        const found = source.layers?.layers ?? undefined;
+        if (source.layers && !found) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersLostNotice() });
+        await openPaint(source.paint.canvas, px, found);
         return;
       }
     }

@@ -238,9 +238,12 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     if (!o) return { text: '', warn: false };
     if (!o.ok) return { text: o.reason === 'newer' ? t('もっと新しい版の Sash で描いた絵のため、変えません') : o.reason === 'size' ? t('出力が 32 × 32・64 × 64 の正方形でないため、変えません') : o.reason === 'vanish' ? t('色を変えると絵が消えてしまうため、変えません') : t('画像を読めないため、変えません'), warn: true };
     if (o.unchanged) return { text: readOp().kind === 'colorize' ? t('変わりません（黒と白には色が付きません）') : t('変わりません'), warn: false };
-    if (o.route === 'flatten') return { text: o.why === 'replace' ? t('⚠ 色の置き換えの設定があるため、今の見た目に色をかけて、描いた絵として保存し直します') : t('⚠ 描いた絵として保存し直します'), warn: true };
-    if (o.mono) return { text: t('単色の設定があるため、単色の色を変えます'), warn: false };
-    return { text: '', warn: false };
+    // レイヤー付きの絵は、1 枚にまとめた絵に色をかけて保存する（レイヤーの情報は失われる。SPEC §31.4）。黙って落とさない
+    const lost = o.layersNewer ? t('⚠ 新しい版のレイヤー情報は、1 枚にまとめて保存するため、失われます') : (o.layers ?? 0) > 0 ? t('⚠ レイヤー {n} 枚を 1 枚にまとめて保存します（レイヤーの情報は失われます）', { n: o.layers ?? 0 }) : '';
+    const join = (text: string) => (lost ? `${text} ${lost}` : text);
+    if (o.route === 'flatten') return { text: join(o.why === 'replace' ? t('⚠ 色の置き換えの設定があるため、今の見た目に色をかけて、描いた絵として保存し直します') : t('⚠ 描いた絵として保存し直します')), warn: true };
+    if (o.mono) return { text: join(t('単色の設定があるため、単色の色を変えます')), warn: lost !== '' };
+    return { text: lost, warn: lost !== '' };
   };
 
   const paintRow = (r: Row) => {
@@ -261,6 +264,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
   const updateSummary = () => {
     let willChange = 0;
     let flatten = 0;
+    let layered = 0;
     let unchanged = 0;
     let cannot = 0;
     for (const r of rows) {
@@ -275,6 +279,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
       else {
         willChange++;
         if (o.route === 'flatten') flatten++;
+        if ((o.layers ?? 0) > 0 || o.layersNewer) layered++;
       }
     }
     summaryBox.replaceChildren();
@@ -286,6 +291,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
           ? t('⚠ {n} 件は、描いた絵として保存し直します（元の SVG・写真・余白などの設定は、前の版に残ります）', { n: flatten })
           : t('⚠ {n} 件は、描いた絵として新しく保存します（元のアイコンは変わりません）', { n: flatten }), true);
       }
+      if (layered > 0) line(t('⚠ {n} 件は、レイヤーを 1 枚にまとめて保存します（レイヤーの情報は失われます）', { n: layered }), true);
       const replacing = planApply(previewRows()).replacesPrevious;
       if (style === 'overwrite' && replacing > 0) {
         line(t('⚠ {n} 件は、いまある前の版が置き換わります（前の版は 1 つだけ残ります。すでに一度上書きしたアイコンは、その前の版〔元の SVG・写真など〕に戻せなくなります）', { n: replacing }), true);

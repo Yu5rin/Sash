@@ -12,10 +12,14 @@ import { allElements, elementAt, pathOf, samePath, setAttr, type Path } from '..
 import { ID_PATTERN } from '../../schema';
 import type { ImageEntry } from '../../store';
 import type { CanvasSize } from './doc';
+import { readPaintMeta } from './doc';
+import { readLayers, type ChunkLayers } from './layerChunk';
+import { samePixelBytes } from './layers';
 import { createPixels, equalPixels, setPixel, type Pixels } from './pixels';
+import { layersNotWrittenNotice, paintSourceBytes } from './paintSource';
 import { decodePng, encodePng } from './png';
 import { openPaintDialog } from './paintDialog';
-import { resizeSquare, sourceScale, upscaleNearest, type ResizeMode } from './transform';
+import { resizeSquare, type ResizeMode } from './transform';
 
 const CANVASES: readonly CanvasSize[] = [16, 32, 64];
 
@@ -103,21 +107,61 @@ export async function dataUrlToPixels(url: string): Promise<Pixels> {
   return { data: new Uint8ClampedArray(d.data), width: d.width, height: d.height };
 }
 
-/** 描いた絵から、ブックに入れる画像（キャンバスの大きさの PNG）と、あとから加工し直せる元画像・設定を作る。 */
-export function buildEntry(id: string, pixels: Pixels, canvas: CanvasSize): ImageEntry {
+/**
+ * 描いた絵から、ブックに入れる画像（キャンバスの大きさの PNG）と、あとから加工し直せる元画像・設定を作る。
+ * layers（2 枚以上のレイヤー。絵と同じ状態から作ったもの）があれば、**元画像（edit.source）にだけ** saSH チャンクを書く。ブックの画像（dataUrl）には入れない。
+ * 合成が絵と合わない・大きさの上限を超えるときは書かない（layersWritten が false）。
+ */
+export function buildEntryWithLayers(id: string, pixels: Pixels, canvas: CanvasSize, layers: ChunkLayers | null): { entry: ImageEntry; layersWritten: boolean } {
   const out: 32 | 64 = canvas === 64 ? 64 : 32;
-  const big = upscaleNearest(pixels, sourceScale(canvas, out));
-  return {
+  const made = paintSourceBytes(pixels, canvas, out, layers);
+  const entry: ImageEntry = {
     id,
     dataUrl: bytesToDataUrl(encodePng(pixels)),
     isNew: true,
     edit: {
-      source: new Blob([encodePng(big)], { type: 'image/png' }),
+      source: new Blob([made.bytes], { type: 'image/png' }),
       sourceName: `${id}.png`,
       // 描いた絵に、余白・色・形・バッジを何もかけない設定（加工し直すと、描いた絵のまま開く）
       options: { size: out, padding: 0, trim: false, crop: null, transparent: false, mono: false, replace: false, brightness: 0, shape: 'none', radius: 20, badge: 'none', sharpen: 0, paint: { v: 1, canvas } },
     },
   };
+  return { entry, layersWritten: made.carried !== null };
+}
+
+export function buildEntry(id: string, pixels: Pixels, canvas: CanvasSize, layers: ChunkLayers | null = null): ImageEntry {
+  return buildEntryWithLayers(id, pixels, canvas, layers).entry;
+}
+
+/**
+ * 埋め込み画像を再編集するときの、元のレイヤー。ブックの画像（PNG）にはレイヤーがないので、このセッションで作った元画像（edit.source）から読む。
+ * 読めるのは、元画像が描いた絵（options.paint）で、チャンクが検査に通り、しかも開く絵（pic）と 1 バイトも違わないときだけ
+ * （余白・形・バッジなどの仕上げが付いた出力と違う絵なら、レイヤーは使わない：見える絵と合わないものを、レイヤーとして戻さない）。
+ */
+/** Blob のバイト列（arrayBuffer のない環境では FileReader で読む）。 */
+export function blobBytes(blob: Blob): Promise<Uint8Array<ArrayBuffer>> {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer().then((b) => new Uint8Array(b));
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(new Uint8Array(fr.result as ArrayBuffer));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsArrayBuffer(blob);
+  });
+}
+
+export async function layersOfEntry(entry: ImageEntry, pic: FittedPicture): Promise<ChunkLayers | undefined> {
+  const edit = entry.edit;
+  if (!edit || pic.resized || pic.padded) return undefined;
+  try {
+    const bytes = await blobBytes(edit.source);
+    const dec = decodePng(bytes);
+    const meta = dec ? readPaintMeta(edit.options, dec.width, dec.height) : null;
+    if (!meta || meta.canvas !== pic.canvas) return undefined;
+    const r = readLayers(bytes, meta.canvas);
+    return r.kind === 'layers' && samePixelBytes(r.flat, pic.pixels) ? r.value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** その画像（id）を image 属性で使っている要素の数。 */
@@ -134,14 +178,15 @@ export function freeImageName(base: string, taken: ReadonlySet<string>): string 
 let open = false;
 
 /** ペイント画面を開く。onDone が false を返すと、画面は閉じずに残る（確認で「戻る」を選んだとき）。 */
-function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; name: string; onDone: (px: Pixels, canvas: CanvasSize) => Promise<boolean> }): void {
+function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; layers?: ChunkLayers; name: string; onDone: (px: Pixels, canvas: CanvasSize, layers: ChunkLayers | null, untouched: boolean) => Promise<boolean> }): void {
   open = true;
   openPaintDialog({
     canvas: opts.canvas,
     pixels: opts.pixels,
+    ...(opts.layers ? { layers: opts.layers } : {}),
     // 埋め込み画像の編集では、保存するのはキャンバスと同じ大きさの PNG なので、「出力」の大きさは出さない
     name: opts.name,
-    onDone: (r) => opts.onDone(r.pixels, r.canvas),
+    onDone: (r) => opts.onDone(r.pixels, r.canvas, r.layers, r.untouched),
     onClose: () => {
       open = false;
     },
@@ -198,18 +243,20 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
     return;
   }
   if (!(await confirmResize(fit, t('この画像（{id}）', { id })))) return;
+  const layers = await layersOfEntry(entry, fit);
 
   openPaint({
     pixels: fit.pixels,
     canvas: fit.canvas,
+    ...(layers ? { layers } : {}),
     name: id,
-    onDone: async (px, canvas) => {
+    onDone: async (px, canvas, doneLayers, untouched) => {
       const live = app.store;
       if (!live) return true;
       // 構文エラー中は、上書きも付け替えも断られる。画面を残して理由を出す（使用数を古い文書から数えて少なく見積もることもなくなる）
       if (refusedBySyntaxError()) return false;
       // 何も描いていない（サイズ合わせも余白もない）なら、画像を作り直さず、履歴も増やさない
-      if (!fit.resized && !fit.padded && canvas === fit.canvas && equalPixels(px, fit.pixels)) {
+      if (!fit.resized && !fit.padded && canvas === fit.canvas && equalPixels(px, fit.pixels) && untouched) {
         notify({ kind: 'info', message: t('変更がないので、画像は変えませんでした') });
         return true;
       }
@@ -247,7 +294,9 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
           break;
         }
       }
-      const done = buildEntry(newId, px, canvas);
+      const built = buildEntryWithLayers(newId, px, canvas, doneLayers);
+      const done = built.entry;
+      if (doneLayers && !built.layersWritten) notify({ kind: 'info', message: layersNotWrittenNotice() });
       if (mode === 'overwrite') {
         // 同じ id の上書き（1 つの履歴）。元に戻すと、前の絵に戻る
         live.addImage(done, t('画像「{id}」を描き直す', { id }));
@@ -290,13 +339,15 @@ export async function importMsoAndEdit(name: string, target: Path): Promise<void
     pixels: fit.pixels,
     canvas: fit.canvas,
     name,
-    onDone: async (px, canvas) => {
+    onDone: async (px, canvas, doneLayers) => {
       const live = app.store;
       if (!live) return true;
       if (refusedBySyntaxError()) return false;
       const ascii = name.match(/[A-Za-z0-9]+/g)?.join('_') ?? 'mso';
       const id = freeImageName(`img_${ascii}`, new Set(live.images.keys()));
-      const ok = live.addImageAndApply(buildEntry(id, px, canvas), (doc) => {
+      const built = buildEntryWithLayers(id, px, canvas, doneLayers);
+      if (doneLayers && !built.layersWritten) notify({ kind: 'info', message: layersNotWrittenNotice() });
+      const ok = live.addImageAndApply(built.entry, (doc) => {
         const el = elementAt(doc, target);
         if (!el) return undefined;
         setAttr(el, 'imageMso', null);

@@ -75,16 +75,19 @@ function underlay(dst: Pixels, color: Rgba, alpha: (p: number) => number): void 
  * 不透明な画素は変わらない。
  */
 export function outlineOp(width: number, shape: OutlineShape, color: Rgba): PixelOp {
-  return (px, mask) => {
-    const src = sourceMap(px, mask);
-    const area = dilateAlpha(px, width, shape, mask);
-    // 元の絵のアルファ 0 の画素を、同じ太さ・形で広げた範囲（その中にある半透明の画素が、外に面した縁）
-    const holes = createPixels(px.width, px.height);
-    for (let p = 0; p < px.width * px.height; p++) if (px.data[p * 4 + 3] === 0) holes.data[p * 4 + 3] = 255;
-    // 透けた輪を防ぐのに要るのは、外に面した 1 周だけ。太さに関係なく 1 画素だけ広げる（太さ分だと、内側の半透明まで埋まる）
-    const nearHole = dilateAlpha(holes, 1, shape);
-    underlay(px, color, (p) => (area[p] !== 0 && (src[p] === 0 || (px.data[p * 4 + 3]! < 255 && nearHole[p] !== 0)) ? color.a : 0));
-  };
+  return (px, mask) => underlay(px, color, outlineAlpha(px, mask, width, shape, color));
+}
+
+/** 縁取りの、画素ごとの濃さ（0〜255）を求める関数。絵は読むだけで、書き換えない。 */
+function outlineAlpha(px: Pixels, mask: Uint8Array | null | undefined, width: number, shape: OutlineShape, color: Rgba): (p: number) => number {
+  const src = sourceMap(px, mask);
+  const area = dilateAlpha(px, width, shape, mask);
+  // 元の絵のアルファ 0 の画素を、同じ太さ・形で広げた範囲（その中にある半透明の画素が、外に面した縁）
+  const holes = createPixels(px.width, px.height);
+  for (let p = 0; p < px.width * px.height; p++) if (px.data[p * 4 + 3] === 0) holes.data[p * 4 + 3] = 255;
+  // 透けた輪を防ぐのに要るのは、外に面した 1 周だけ。太さに関係なく 1 画素だけ広げる（太さ分だと、内側の半透明まで埋まる）
+  const nearHole = dilateAlpha(holes, 1, shape);
+  return (p) => (area[p] !== 0 && (src[p] === 0 || (px.data[p * 4 + 3]! < 255 && nearHole[p] !== 0)) ? color.a : 0);
 }
 
 /** 箱型のぼかしを横・縦に 1 回ずつ（半径 r。範囲の外は 0 として数える）。 */
@@ -121,22 +124,53 @@ function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Arr
  * 中身の下に重ねる。ずらしたぶんがキャンバスの外へ出たら捨てる。mask は元にする中身の範囲で、書き込みは切らない。
  */
 export function shadowOp(dx: number, dy: number, color: Rgba, opacity: number, blur: number): PixelOp {
-  return (px, mask) => {
-    const w = px.width;
-    const h = px.height;
-    const shifted = new Float32Array(w * h);
-    const src = sourceMap(px, mask);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (src[y * w + x] === 0) continue;
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < w && ny < h) shifted[ny * w + nx] = px.data[(y * w + x) * 4 + 3]! / 255;
-      }
+  return (px, mask) => underlay(px, color, shadowAlpha(px, mask, dx, dy, color, opacity, blur));
+}
+
+/** 影の、画素ごとの濃さ（0〜255）を求める関数。絵は読むだけで、書き換えない。 */
+function shadowAlpha(px: Pixels, mask: Uint8Array | null | undefined, dx: number, dy: number, color: Rgba, opacity: number, blur: number): (p: number) => number {
+  const w = px.width;
+  const h = px.height;
+  const shifted = new Float32Array(w * h);
+  const src = sourceMap(px, mask);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (src[y * w + x] === 0) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < w && ny < h) shifted[ny * w + nx] = px.data[(y * w + x) * 4 + 3]! / 255;
     }
-    const r = Math.max(0, Math.round(blur));
-    const soft = boxBlur(boxBlur(shifted, w, h, r), w, h, r);
-    const k = (Math.min(100, Math.max(0, opacity)) / 100) * (color.a / 255) * 255;
-    underlay(px, color, (p) => Math.round(soft[p]! * k));
-  };
+  }
+  const r = Math.max(0, Math.round(blur));
+  const soft = boxBlur(boxBlur(shifted, w, h, r), w, h, r);
+  const k = (Math.min(100, Math.max(0, opacity)) / 100) * (color.a / 255) * 255;
+  return (p) => Math.round(soft[p]! * k);
+}
+
+/**
+ * 縁取り・影を、元の絵に重ねずに、**それだけの絵**（色と濃さだけ。完全に透明な画素は 0）として作る関数（絵と元にする範囲を受け取る。絵は書き換えない）。
+ * 「新しいレイヤーに作る（下に）」で、作業中のレイヤーの下に入れる絵になる（SPEC §31.15）。
+ */
+export type EffectLayerMaker = (px: Pixels, mask: Uint8Array | null) => Pixels;
+
+function layerFromAlpha(w: number, h: number, color: Rgba, alpha: (p: number) => number): Pixels {
+  const out = createPixels(w, h);
+  for (let p = 0; p < w * h; p++) {
+    const a = alpha(p);
+    if (a <= 0) continue;
+    const i = p * 4;
+    out.data[i] = color.r;
+    out.data[i + 1] = color.g;
+    out.data[i + 2] = color.b;
+    out.data[i + 3] = Math.min(255, a);
+  }
+  return out;
+}
+
+export function outlineLayer(width: number, shape: OutlineShape, color: Rgba): EffectLayerMaker {
+  return (px, mask) => layerFromAlpha(px.width, px.height, color, outlineAlpha(px, mask, width, shape, color));
+}
+
+export function shadowLayer(dx: number, dy: number, color: Rgba, opacity: number, blur: number): EffectLayerMaker {
+  return (px, mask) => layerFromAlpha(px.width, px.height, color, shadowAlpha(px, mask, dx, dy, color, opacity, blur));
 }

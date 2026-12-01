@@ -1,7 +1,8 @@
 // ペイントの絵（PaintDoc）と、保存形式（options.paint の読み書きと検査）。DOM に触らない。
-// 1 枚の絵だけ（レイヤーは第 5 回。SPEC §28）。
+// レイヤーは任意（layers があるときだけ。SPEC §31.6・§31.12）。ないときは、これまでどおり 1 枚の絵（SPEC §28）。
 
 import { applyPlaced, clonePlaced, placedBytes, samePlaced, type Placed } from './placed';
+import { compositeLayers, type Layer } from './layers';
 import { blendOver, clonePixels, createPixels, equalPixels, pixelBytes, type Pixels } from './pixels';
 
 export type CanvasSize = 16 | 32 | 64;
@@ -26,6 +27,14 @@ export interface PaintDoc {
   floating: Floating | null;
   /** 置いているもの（スタンプ・文字。確定するまでは画素にならない）。浮いた選択と同じく、1 つだけ持てる（SPEC §28.1）。 */
   placed: Placed | null;
+  /**
+   * レイヤー（下から上の順。SPEC §31.12）。undefined は「1 枚の絵」（これまでと同じ動き。レイヤーの操作を初めて使ったときに作る）。
+   * **layers があるとき、pixels は layers[active].pixels と同じ物（同じ参照）**。ツールは target(doc) だけを通して書くので、
+   * 作業中のレイヤーに効く。この同じ参照は、link()（戻す・差し替える・並べ替えるたび）が保つ。
+   */
+  layers?: Layer[];
+  /** 作業中のレイヤー（layers があるときだけ）。 */
+  active?: number;
 }
 
 export function createDoc(size: CanvasSize, pixels?: Pixels): PaintDoc {
@@ -33,17 +42,39 @@ export function createDoc(size: CanvasSize, pixels?: Pixels): PaintDoc {
 }
 
 /**
- * 編集の対象の絵（書き換える先）。今は 1 枚だけなので doc.pixels そのもの。
- * 書き換える所はすべてここを通すことで、レイヤーを足すとき（第 5 回）に呼び出し側を変えずに済む。
- * 見たままの絵を読むとき（スポイト・この絵の色）は target ではなく flatten を使う。
+ * 編集の対象の絵（書き換える先）＝作業中のレイヤーの絵（レイヤーがなければ絵そのもの）。
+ * 書き換える所はすべてここを通すので、ツールはどれも作業中のレイヤーに効く（SPEC §31.13）。
+ * 見たままの絵を読むとき（スポイト・この絵の色）は target ではなく flatten・sampleDoc を使う。
  */
 export function target(doc: PaintDoc): Pixels {
   return doc.pixels;
 }
 
-/** 編集の対象の絵を丸ごと差し替える（変形・キャンバスの大きさの変更など、別の大きさの絵になる操作で使う）。 */
+/**
+ * pixels を、作業中のレイヤーの絵と同じ参照にそろえる（layers があるときだけ。active は範囲に収める）。
+ * layers・active・レイヤーの絵を差し替えたら、必ず呼ぶ（呼ぶのを忘れると、描いた絵が合成に入らない）。
+ */
+export function link(doc: PaintDoc): void {
+  if (!doc.layers || doc.layers.length === 0) return;
+  doc.active = Math.min(Math.max(doc.active ?? 0, 0), doc.layers.length - 1);
+  doc.pixels = doc.layers[doc.active]!.pixels;
+}
+
+/** 編集の対象の絵を丸ごと差し替える（作業中のレイヤーだけが別の絵になる操作で使う）。 */
 export function setTarget(doc: PaintDoc, px: Pixels): void {
   doc.pixels = px;
+  if (doc.layers) doc.layers[doc.active ?? 0]!.pixels = px;
+}
+
+/**
+ * **すべてのレイヤー**の絵に同じ変形をかけて差し替える（反転・回転〔選択なし〕・キャンバスの大きさの変更・余白のカット）。
+ * レイヤーがなければ、絵 1 枚だけ。全レイヤーが同じ大きさにそろうので、fn は同じ大きさの絵を返すこと。
+ */
+export function mapAllPixels(doc: PaintDoc, fn: (px: Pixels, index: number) => Pixels): void {
+  if (doc.layers) {
+    doc.layers.forEach((l, i) => { l.pixels = fn(l.pixels, i); });
+    link(doc);
+  } else doc.pixels = fn(doc.pixels, 0);
 }
 
 /** 履歴に積む複製。 */
@@ -55,12 +86,23 @@ export interface DocSnapshot {
   floating: Floating | null;
   /** 置いているもの。元になる絵（art・glyph）は書き換えないので、複製せずに参照を共有する。 */
   placed: Placed | null;
+  /** レイヤー（あるときだけ。全レイヤーの画素を複製して持つ）。 */
+  layers?: Layer[];
+  active?: number;
+}
+
+function cloneLayer(l: Layer): Layer {
+  return { ...l, pixels: clonePixels(l.pixels), recipe: l.recipe ? (JSON.parse(JSON.stringify(l.recipe)) as Layer['recipe']) : null };
 }
 
 export function snapshotDoc(doc: PaintDoc): DocSnapshot {
+  // レイヤーがあるときは、pixels は複製したレイヤーの作業中のもの（同じ参照。二重に複製・計上しない）
+  const layers = doc.layers ? doc.layers.map(cloneLayer) : undefined;
+  const active = layers ? Math.min(Math.max(doc.active ?? 0, 0), layers.length - 1) : 0;
   return {
+    ...(layers ? { layers, active } : {}),
     size: doc.size,
-    pixels: clonePixels(doc.pixels),
+    pixels: layers ? layers[active]!.pixels : clonePixels(doc.pixels),
     selection: doc.selection ? new Uint8Array(doc.selection) : null,
     floating: doc.floating ? { pixels: clonePixels(doc.floating.pixels), mask: new Uint8Array(doc.floating.mask), x: doc.floating.x, y: doc.floating.y, ...(doc.floating.center ? { center: { ...doc.floating.center } } : {}) } : null,
     placed: clonePlaced(doc.placed),
@@ -75,10 +117,19 @@ export function restoreDoc(doc: PaintDoc, snap: DocSnapshot): void {
   doc.selection = copy.selection;
   doc.floating = copy.floating;
   doc.placed = copy.placed;
+  if (copy.layers) {
+    doc.layers = copy.layers;
+    doc.active = copy.active ?? 0;
+  } else {
+    delete doc.layers;
+    delete doc.active;
+  }
 }
 
 export function snapshotBytes(s: DocSnapshot): number {
-  return pixelBytes(s.pixels) + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0) + placedBytes(s.placed);
+  // 全レイヤーの分を数える（1 枚ずつ足す。pixels は作業中のレイヤーと同じ物なので、レイヤーがあるときは足さない）
+  const picture = s.layers ? s.layers.reduce((n, l) => n + pixelBytes(l.pixels), 0) : pixelBytes(s.pixels);
+  return picture + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0) + placedBytes(s.placed);
 }
 
 function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
@@ -88,18 +139,59 @@ function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
   return true;
 }
 
+function sameLayers(a: Layer[] | undefined, b: Layer[] | undefined, activeA: number | undefined, activeB: number | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (a.length !== b.length || (activeA ?? 0) !== (activeB ?? 0)) return false;
+  return a.every((l, i) => {
+    const m = b[i]!;
+    return l.id === m.id && l.name === m.name && l.visible === m.visible && l.opacity === m.opacity && JSON.stringify(l.recipe) === JSON.stringify(m.recipe) && equalPixels(l.pixels, m.pixels);
+  });
+}
+
 export function sameSnapshot(a: DocSnapshot, b: DocSnapshot): boolean {
-  if (a.size !== b.size || !equalPixels(a.pixels, b.pixels) || !sameMask(a.selection, b.selection) || !samePlaced(a.placed, b.placed)) return false;
+  if (!sameLayers(a.layers, b.layers, a.active, b.active)) return false;
+  // レイヤーがあるときは、pixels は作業中のレイヤーなので、上で比べ済み
+  if (a.size !== b.size || (!a.layers && !equalPixels(a.pixels, b.pixels)) || !sameMask(a.selection, b.selection) || !samePlaced(a.placed, b.placed)) return false;
   if (a.floating === null || b.floating === null) return a.floating === b.floating;
   return a.floating.x === b.floating.x && a.floating.y === b.floating.y && equalPixels(a.floating.pixels, b.floating.pixels) && sameMask(a.floating.mask, b.floating.mask);
 }
 
-/** 浮いた選択と、置いているもの（スタンプ・文字）を重ねた、見たままの絵（doc は変えない）。出力・プレビュー・画面の表示に使う。 */
+/**
+ * 浮いた選択と、置いているもの（スタンプ・文字）を重ねた、見たままの絵（doc は変えない）。出力・プレビュー・画面の表示に使う。
+ * レイヤーがあるときは、浮いた選択・置いているものを**作業中のレイヤーに重ねてから**、整数の合成（layers.ts）で重ねる（SPEC §31.5・§31.13）。
+ * レイヤーが 1 枚（不透明度 100・表示）なら、合成はその絵をそのまま写すので、レイヤーがないときと 1 バイトも違わない。
+ */
 export function flatten(doc: PaintDoc): Pixels {
-  const out = clonePixels(doc.pixels);
-  if (doc.floating) blendOver(out, doc.floating.pixels, doc.floating.x, doc.floating.y);
-  if (doc.placed) applyPlaced(out, doc.placed);
-  return out;
+  return compose(doc, true);
+}
+
+/** flatten と同じで、置いているものを重ねない（スポイトが読む「見たままの色」。浮いた選択は含む）。 */
+export function flattenWithoutPlaced(doc: PaintDoc): Pixels {
+  return compose(doc, false);
+}
+
+function compose(doc: PaintDoc, withPlaced: boolean): Pixels {
+  const placed = withPlaced ? doc.placed : null;
+  if (!doc.layers) {
+    const out = clonePixels(doc.pixels);
+    if (doc.floating) blendOver(out, doc.floating.pixels, doc.floating.x, doc.floating.y);
+    if (placed) applyPlaced(out, placed);
+    return out;
+  }
+  const active = doc.active ?? 0;
+  const list = doc.layers.map((l, i) => {
+    if (i !== active || (!doc.floating && !placed)) return l;
+    const px = clonePixels(l.pixels);
+    if (doc.floating) blendOver(px, doc.floating.pixels, doc.floating.x, doc.floating.y);
+    if (placed) applyPlaced(px, placed);
+    return { ...l, pixels: px };
+  });
+  return compositeLayers(list, doc.size, doc.size);
+}
+
+/** doc が持つレイヤーの一覧（なければ、絵そのものを 1 枚のレイヤーとして見たもの。画素は同じ参照）。 */
+export function layerList(doc: PaintDoc, implicitName: string): Layer[] {
+  return doc.layers ?? [{ id: 0, name: implicitName, pixels: doc.pixels, visible: true, opacity: 100, recipe: null }];
 }
 
 // ---- 保存形式（options.paint） ----

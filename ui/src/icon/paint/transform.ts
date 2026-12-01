@@ -220,3 +220,52 @@ export function trimToCenter(px: Pixels): Pixels {
   }
   return out;
 }
+
+/** 余白のカットで動かす範囲（描かれた部分の囲み）と、動かす量。 */
+export interface TrimPlan {
+  box: { x: number; y: number; width: number; height: number };
+  dx: number;
+  dy: number;
+}
+
+/**
+ * 余白のカット（trimToCenter）の計画：複数のレイヤーの、アルファが 0 でない画素の**和の囲み**を、同じ大きさの中央に寄せる量。
+ * どのレイヤーにも描かれたものがなければ null。全レイヤーに同じ計画を使う（レイヤーごとに中央へ寄せると、重なりがずれる。SPEC §31.13）。
+ * レイヤーが 1 枚のときは、trimToCenter と同じ結果になる（moveBox を使う）。
+ */
+export function trimPlan(list: readonly Pixels[]): TrimPlan | null {
+  const first = list[0];
+  if (!first) return null;
+  let minX = first.width;
+  let minY = first.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (const px of list) {
+    for (let y = 0; y < px.height; y++) {
+      for (let x = 0; x < px.width; x++) {
+        if (px.data[(y * px.width + x) * 4 + 3] === 0) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  const width = maxX - minX + 1;
+  const height = maxY - minY + 1;
+  return { box: { x: minX, y: minY, width, height }, dx: Math.floor((first.width - width) / 2) - minX, dy: Math.floor((first.height - height) / 2) - minY };
+}
+
+/** 囲み（plan.box）の中だけを、(dx, dy) だけずらした新しい絵（囲みの外は透明になる。trimToCenter と同じ）。 */
+export function moveBox(px: Pixels, plan: TrimPlan): Pixels {
+  const out = createPixels(px.width, px.height);
+  const { box, dx, dy } = plan;
+  for (let y = 0; y < box.height; y++) {
+    for (let x = 0; x < box.width; x++) {
+      const si = ((box.y + y) * px.width + box.x + x) * 4;
+      out.data.set(px.data.subarray(si, si + 4), ((box.y + y + dy) * px.width + box.x + x + dx) * 4);
+    }
+  }
+  return out;
+}

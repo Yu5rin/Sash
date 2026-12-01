@@ -22,6 +22,8 @@ const FILES = [
   '../src/icon/paint/paintDialog.ts',
   '../src/icon/paint/session.ts',
   '../src/icon/paint/paintPanels.ts',
+  // 0.6.0：レイヤーのパネル（SPEC §31.12）
+  '../src/icon/paint/layerPanel.ts',
   // 0.5.2：スタンプ・文字（SPEC §28）
   '../src/icon/paint/paintPlace.ts',
   '../src/icon/paint/stampSource.ts',
@@ -31,12 +33,15 @@ const FILES = [
   // 0.5.3：ライブラリの色の一括変更（SPEC §29。動的 import の塊。訳は選ぶモードの塊の中で足される）
   '../src/dialogs/libraryRecolor.ts',
   '../src/dialogs/recolorDialog.ts',
+  // 0.6.0：レイヤーの保存形式の知らせ（SPEC §31。元画像を読み書きする塊。訳はその塊の中で足される）
+  '../src/icon/paint/paintSource.ts',
 ];
 
 // ペイント画面の英語の訳は、画面の塊を読み込んだときに足される（起動時の辞書に入れない）。その経路のまま確かめる
 await import('../src/icon/paint/paintDialog');
 await import('../src/icon/ribbonLook');
 await import('../src/dialogs/libraryRecolor');
+await import('../src/icon/paint/paintSource');
 
 const sources = import.meta.glob(['../src/**/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 

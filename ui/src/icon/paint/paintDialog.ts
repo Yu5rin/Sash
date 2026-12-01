@@ -14,8 +14,10 @@ import { analyzePixels } from '../../imageStats';
 import { notify } from '../../clipboard';
 import { extractColors } from './adjust';
 import { TRANSPARENT, parseRgba, rgbaToHex, type Rgba } from './color';
-import { flatten, type CanvasSize } from './doc';
+import type { CanvasSize } from './doc';
+import type { ChunkLayers } from './layerChunk';
 import { getPixel, type Pixels } from './pixels';
+import { buildLayerPanel } from './layerPanel';
 import { buildAdjustPanel, buildImagePanel, buildMirrorControl, buildStabilizerControl, buildToolSettings } from './paintPanels';
 import { buildStampSettings, buildTextSettings, type FontOption } from './paintPlace';
 import { placedOverlay } from './placed';
@@ -34,16 +36,22 @@ addDictionary(enPaint);
 
 export interface PaintDialogOptions {
   canvas: CanvasSize;
-  /** 描き始めの絵（canvas × canvas）。省略は空の絵。 */
+  /** 描き始めの絵（canvas × canvas）。省略は空の絵。layers があるときは、layers を重ねた絵から始める（pixels は使わない）。 */
   pixels?: Pixels;
+  /** 描き始めのレイヤー（元画像のチャンクを読んだもの。検査済みで、合成が pixels と 1 バイトも違わない）。 */
+  layers?: ChunkLayers;
   /** アイコンエディタの出力の大きさ（プレビューをこの大きさで作る）。省略（埋め込み画像の編集）は、キャンバスと同じ大きさで保存するので、「出力」の表示もしない。 */
   outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
   /** コントロールの表示名（リボンでの見え方に出す）。 */
   controlLabel?: string;
-  /** ［完了］を押したとき。描いた絵（浮いた選択も重ねたもの）を渡す。 */
-  onDone: (result: { pixels: Pixels; canvas: CanvasSize }) => void | boolean | Promise<void | boolean>;
+  /**
+   * ［完了］を押したとき。描いた絵（浮いた選択も重ねた、合成した絵）を渡す。
+   * layers は、レイヤーが 2 枚以上のときのレイヤー（合成が pixels と 1 バイトも違わない。同じ状態の複製から作る）。1 枚のときは null（チャンクを書かない）。
+   * untouched は、開いたときから、見える絵もレイヤーの構成も変わっていないか（変わっていなければ、元のチャンクをそのまま書き写してよい）。
+   */
+  onDone: (result: { pixels: Pixels; canvas: CanvasSize; layers: ChunkLayers | null; untouched: boolean }) => void | boolean | Promise<void | boolean>;
   /** 閉じたとき（完了でも取り消しでも）。 */
   onClose: () => void;
 }
@@ -201,7 +209,9 @@ function guideSeen(): boolean {
 
 /** ペイント画面を開く。 */
 export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
-  const session = new PaintSession(o.canvas, o.pixels);
+  const session = new PaintSession(o.canvas, o.pixels, o.layers ? { layers: o.layers } : {});
+  // スタンプ・文字は、既定で新しいレイヤーに確定する（SPEC §31.14）。セッションの既定（作業中のレイヤー）は、画面を使わない呼び出しのため
+  session.placeToNewLayer = true;
   // なめらかさの段階は、前回の選び方を覚えている（最近使った色と同じく、保存できない環境では開いている間だけ）
   session.settings = { ...session.settings, smooth: loadSmooth(), stabilizer: loadStabilizer() };
   /** いまのキャンバスの大きさ（［キャンバス］で変えられる）。 */
@@ -281,6 +291,14 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const lockBtn = h('button', { type: 'button', class: 'paint-lock', 'aria-pressed': 'false', dataset: { lock: 'alpha' },
     title: t('透明部分を守る (/)：オンの間、鉛筆・ブラシ・直線・四角形・楕円・塗りつぶしは、透明な画素に色をつけません。すでに色のある画素の色だけが変わり（半透明の縁は薄さのまま）、塗り絵のように塗れます。消しゴムは影響されません'),
     onclick: () => session.toggleLockAlpha() }, t('透明を守る')) as HTMLButtonElement;
+  // どこに描いているかが、どのタブを開いていても見えるように、作業中のレイヤーの切り替えを置く（レイヤーが 2 枚以上のときだけ出す）
+  const layerSelect = h('select', { class: 'paint-layer-select', 'aria-label': t('作業中のレイヤー'), title: t('作業中のレイヤー（描く・消す・塗るなどが効くレイヤー）。Alt+[ ・ Alt+] でも替えられます'),
+    onchange: () => {
+      session.selectLayer(Number(layerSelect.value));
+      stage.focus({ preventScroll: true });
+    } }) as HTMLSelectElement;
+  const layerSwitch = h('div', { class: 'paint-group paint-layer-switch', hidden: true }, layerSelect);
+  let layerSelectKey = '';
   const top = h('div', { class: 'paint-top' },
     h('div', { class: 'paint-group' }, undoBtn, redoBtn),
     h('div', { class: 'paint-group' }, lockBtn),
@@ -336,6 +354,12 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     },
   });
   const imagePanel = buildImagePanel(session, { afterResize: () => view.fit() });
+  const layerPanel = buildLayerPanel(session, {
+    confirmDelete: async (name) => (await ask(t('レイヤー「{name}」を削除しますか？', { name }), t('このレイヤーには描いたものがあります。削除しても、元に戻す (Ctrl+Z) で戻せます。'), [
+      { value: 'delete', label: t('削除'), danger: true },
+      { value: 'cancel', label: t('戻る'), primary: true },
+    ])) === 'delete',
+  });
   const usedColors = h('div', { class: 'paint-used', role: 'group', 'aria-label': t('この絵の色') });
   const colorsPanel = h('div', { class: 'paint-colors-panel' },
     h('section', { class: 'paint-section' },
@@ -349,12 +373,13 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       h('p', { class: 'muted small paint-used-hint' }, t('押すと前景色、Shift を押しながら（右クリックも）で、色の置き換えの元の色にします')),
       usedColors));
 
-  // 右の列は 3 つのタブ（色・選択範囲の色・画像）。プレビューは、どのタブでも見えるように、その下に置く
-  type TabId = 'colors' | 'adjust' | 'image';
+  // 右の列は 4 つのタブ（色・選択範囲の色・画像・レイヤー）。プレビューは、どのタブでも見えるように、その下に置く
+  type TabId = 'colors' | 'adjust' | 'image' | 'layers';
   const tabDefs: { id: TabId; label: string; panel: HTMLElement }[] = [
     { id: 'colors', label: t('色'), panel: colorsPanel },
     { id: 'adjust', label: t('選択範囲の色'), panel: adjustPanel.el },
     { id: 'image', label: t('画像'), panel: imagePanel.el },
+    { id: 'layers', label: t('レイヤー'), panel: layerPanel.el },
   ];
   const tabButtons = new Map<TabId, HTMLButtonElement>();
   const showTab = (id: TabId, focus = false) => {
@@ -372,6 +397,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       b.tabIndex = on ? 0 : -1;
       if (on && focus) b.focus();
     }
+    layerPanel.setVisible(id === 'layers');
+    if (id === 'layers') layerPanel.sync();
   };
   for (const d of tabDefs) {
     tabButtons.set(d.id, h('button', { type: 'button', role: 'tab', class: 'paint-tab', id: `paint-tab-${d.id}`, 'aria-selected': 'false', 'aria-controls': `paint-panel-${d.id}`, onclick: () => showTab(d.id) }, d.label) as HTMLButtonElement);
@@ -428,7 +455,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   const coords = h('span', { class: 'paint-coords muted small' });
   const hint = h('span', { class: 'paint-hint muted small' });
   const helpBtn = h('button', { type: 'button', class: 'icon-button', title: t('ショートカットの一覧'), 'aria-label': t('ショートカットの一覧'), onclick: () => showHelp() }, svg(ICONS.help));
-  const statusBox = h('div', { class: 'footer-start paint-status' }, helpBtn, coords, hint);
+  // 作業中のレイヤーの切り替えは、下の帯に置く（上の帯は、英語の 1366 幅で 1 行に収まる幅しかなく、足すと折り返して、キャンバスが動くため。SPEC §31.12）
+  const statusBox = h('div', { class: 'footer-start paint-status' }, helpBtn, layerSwitch, coords, hint);
   const cancelBtn = h('button', { type: 'button', onclick: () => modal.requestClose() }, t('キャンセル'));
   const doneBtn = h('button', { type: 'button', class: 'primary', onclick: () => void finish() }, t('完了'));
 
@@ -445,6 +473,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     onEscape: () => {
       // 日本語の変換中の Esc は、変換を取り消すためのもの（確定も、閉じる確認も起こさない。modal.ts は isComposing を見ないので、ここで止める）
       if (composing) return true;
+      // レイヤーの名前を直している最中の Esc は、名前の入力をやめるもの（絵の Esc の順番には進まない）
+      if (layerPanel.cancelRename()) return true;
       // スポイト（色の置き換えの元の色を絵から取る）の途中なら、それをやめる
       if (pickingHandler) {
         pickingHandler = null;
@@ -546,6 +576,10 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   /** 出力と同じ作り方（整数倍の最近傍。出力より大きいキャンバスは縮める）で、16・32px の実寸を並べる。 */
   function renderPreviews(): void {
     const px = session.displayPixels();
+    // 検査のために、見せている絵（合成）の FNV-1a を属性に出す（保存した元画像の絵と突き合わせる）
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < px.data.length; i++) hash = Math.imul(hash ^ px.data[i]!, 0x01000193) >>> 0;
+    stage.dataset['flat'] = hash.toString(16);
     const out = makeOutput(px);
     const url = out.toDataURL('image/png');
     const one = (bg: string, size: number) => h('div', { class: `icon-preview ${bg}` }, h('img', { src: url, width: size, height: size, alt: '' }), h('span', null, size === 16 ? t('小') : t('大')));
@@ -576,6 +610,20 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     if (used.length === 0) usedColors.replaceChildren(h('span', { class: 'muted small' }, t('まだ色がありません')));
   }
 
+  /** 上の帯の、作業中のレイヤーの切り替えを、いまのレイヤーに合わせる（1 枚のときは出さない：帯の様子は、これまでと同じ）。 */
+  function syncLayerSelect(): void {
+    const rows = session.layerRows;
+    layerSwitch.hidden = rows.length < 2;
+    if (rows.length < 2) return;
+    const key = rows.map((l) => `${l.id}:${l.name}:${l.visible && l.opacity > 0 ? 1 : 0}`).join('|');
+    if (key !== layerSelectKey) {
+      layerSelectKey = key;
+      // 上が前面の順（パネルの一覧と同じ）
+      layerSelect.replaceChildren(...[...rows].map((l, i) => ({ l, i })).reverse().map(({ l, i }) => h('option', { value: String(i) }, l.visible && l.opacity > 0 ? l.name : t('{name}（非表示）', { name: l.name }))));
+    }
+    layerSelect.value = String(session.activeLayer);
+  }
+
   function updateUi(): void {
     for (const [id, b] of toolButtons) {
       b.setAttribute('aria-pressed', String(id === session.tool));
@@ -604,6 +652,8 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     rememberSmooth(session.settings.smooth);
     adjustPanel.sync();
     imagePanel.sync();
+    layerPanel.sync();
+    syncLayerSelect();
     canvasInfo.textContent = infoText();
     stage.setAttribute('aria-label', t('{size} × {size} のアイコン。ツールは P・B・E・G・I・L・R・O・M・W・S・T のキーで切り替え、矢印キーでカーソルを動かし、Enter か Space で描きます', { size: canvasSize() }));
     hint.textContent = toolHint(session.tool);
@@ -918,6 +968,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     // ツールの並びの上下の矢印は、並びの中で移る
     if (target.closest('.paint-tools') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
     if (target.closest('.paint-tabs') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+    // レイヤーの一覧のキー（矢印・Home・End・Delete・F2・Enter・Space）は、一覧のもの（絵の選択を消したり、カーソルを動かしたりしない）。
+    // Ctrl+Z などの、ほかのショートカットは通す
+    if (target.closest('.paint-layer-list') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Delete', 'Backspace', 'F2', 'Enter', ' '].includes(e.key) && !e.ctrlKey && !e.metaKey) return;
     // summary（［そのほか］の開閉）も、ボタンと同じく、Enter・Space はその要素のもの
     const onButton = target.closest('button, summary') !== null;
     // Enter・Space・矢印（カーソルの移動と描画）は、キャンバス（か、フォーカスがどこにもないとき）だけのもの。
@@ -1074,10 +1127,14 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
       ['Ctrl+Z / Ctrl+Y', t('元に戻す / やり直す')],
       ['Ctrl+A / Ctrl+D', t('すべて選択 / 選択を解除')],
       ['Ctrl+C / X / V', t('コピー / 切り取り / 貼り付け（選択がなければ全体をコピー）')],
+      ['Ctrl+Shift+C', t('見たままの絵（レイヤーを重ねた絵）をコピー')],
+      ['Ctrl+Shift+N / Ctrl+J / Ctrl+E', t('レイヤー：新しいレイヤー / 複製 / 下と結合')],
+      ['Ctrl+[ / Ctrl+]', t('レイヤー：作業中のレイヤーを下へ / 上へ動かす')],
+      ['Alt+[ / Alt+]', t('作業中のレイヤーを、下 / 上のものに替える（レイヤーの一覧では、矢印・Home・End・Space で表示の切り替え・Enter か F2 で名前・Delete で削除・Alt+矢印で並べ替え）')],
       ['Delete', t('選択範囲を消す')],
       ['← ↑ → ↓', t('キーボードのカーソルを動かす（選択があるときは選択範囲を動かす。Ctrl でいつもカーソル。Shift で 4 ドット）')],
       ['Enter / Space', t('カーソルの位置で描く（押している間。矢印で動かすと線になる。Shift で前の点から直線）')],
-      ['Esc', t('プレビュー・ドラッグの取り消し → 置いているもの・浮いた選択の確定 → 選択の解除 → 閉じる確認の順（日本語の変換中は変換のもの）')],
+      ['Esc', t('プレビュー・ドラッグの取り消し → 置いているもの・浮いた選択の確定 → 選択の解除 → 閉じる確認の順（日本語の変換中は変換のもの。レイヤーの名前を直しているときは、その入力をやめる）')],
       [t('Space + ドラッグ'), t('画面を動かす（中ボタンのドラッグ、ホイールでも）')],
       ['1〜6 / 0 / + / -', t('拡大（1・2・4・8・16・32 倍）/ 全体 / 拡大 / 縮小')],
     ];
@@ -1102,9 +1159,9 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     }
     // 置いているもの（スタンプ・文字）は、プレビューの確認のあとで確定する（出力にそのまま入る。先に確定すると、プレビューが黙って捨てられる）
     session.commitPlaced();
-    // 浮いた選択も重ねた、見たままの絵を返す
+    // 浮いた選択も重ねた、見たままの絵（合成）と、レイヤーを返す。絵とレイヤーは同じ複製から作る（チャンクと絵が必ず同じ状態から作られる）
     // onDone が false を返したら（確認で「戻る」・断られた）、描いた絵を残して画面を開いたままにする
-    const accepted = await o.onDone({ pixels: flatten(session.doc), canvas: canvasSize() });
+    const accepted = await o.onDone({ ...session.doneResult(), canvas: canvasSize() });
     if (accepted === false) return;
     modal.close();
   }

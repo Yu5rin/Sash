@@ -34,7 +34,7 @@
 
 .paint-side { min-height: 0; padding-right: var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-2); }
 .paint-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); flex: none; }
-.paint-tab { flex: 1; min-width: 0; padding: 0 var(--sp-1); border-color: transparent; border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
+.paint-tab { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); border-color: transparent; border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
 .paint-tab[aria-selected="true"] { border-bottom-color: var(--select); color: var(--select); font-weight: 600; }
 .paint-tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .paint-tabbody { flex: 1; min-height: 0; overflow-y: auto; }
@@ -138,6 +138,7 @@
 .paint-fx[open] > summary { margin-bottom: var(--sp-1); }
 .paint-fx-refused { margin: 0; color: var(--warning-text); line-height: 1.5; }
 .paint-fx-refused[hidden] { display: none; }
+.paint-fx-layer-refused { margin: 0; color: var(--warning-text); line-height: 1.5; }
 
 /* スタンプ・文字の道具の行（paintPlace.ts）と、文字の入力欄。専用の class（paint-place-*・paint-text-input）だけを使う */
 .paint-place-settings { flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
@@ -152,3 +153,32 @@
 .paint-stage-wrap input.paint-text-input.composing { color: var(--text); background: var(--surface); }
 .paint-place-settings select[data-text="font"] { width: 150px; min-width: 0; }
 .paint-place-settings .paint-hex { width: 72px; }
+
+/* レイヤーのパネル（［レイヤー］タブ。layerPanel.ts）。専用の class（paint-layer-*）だけを使う */
+.paint-layers { display: flex; flex-direction: column; gap: var(--sp-1); }
+.paint-layer-scope { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paint-layer-list { display: flex; flex-direction: column; gap: 2px; padding: 2px; max-height: 126px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.paint-layer-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; padding: 1px var(--sp-1); border: 1px solid transparent; border-radius: var(--radius-sm); cursor: default; }
+.paint-layer-row:hover { background: var(--surface-3); }
+.paint-layer-row[aria-selected="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); }
+.paint-layer-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.paint-layer-row.hidden-layer .paint-layer-name, .paint-layer-row.hidden-layer .paint-layer-thumb { opacity: 0.5; }
+.paint-layer-eye { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-color: transparent; background: transparent; color: inherit; }
+.paint-layer-eye[aria-pressed="false"] { color: var(--text-subtle); }
+.paint-layer-thumb { flex: none; width: 24px; height: 24px; image-rendering: pixelated; border: 1px solid var(--border-strong); border-radius: var(--radius-xs); background: repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface) 0 50%) 0 0 / 8px 8px; }
+.paint-layer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paint-layer-name-input { flex: 1; min-width: 0; height: 22px; }
+.paint-layer-meta { flex: none; }
+.paint-layer-meta:empty { display: none; }
+.paint-layer-opacity { grid-template-columns: 52px minmax(0, 1fr) 54px; }
+.paint-layer-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.paint-layer-note { margin: 0; color: var(--warning-text); line-height: 1.5; }
+.paint-layer-note[hidden], .paint-layer-hint[hidden], .paint-layer-place-note[hidden], .paint-fx-layer-refused[hidden] { display: none; }
+.paint-layer-hint, .paint-layer-place-note { margin: 0; }
+.paint-fx-newlayer, .paint-layer-place { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
+@media (forced-colors: active) {
+  .paint-layer-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+.paint-layer-switch[hidden] { display: none; }
+.paint-layer-select { max-width: 150px; min-width: 0; height: 22px; min-height: 0; padding-block: 0; }
