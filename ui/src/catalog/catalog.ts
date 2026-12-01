@@ -101,7 +101,6 @@ export const CONTEXT_MENU_NOTES: Readonly<Record<string, string>> = {
   ContextMenuPivotTable: 'ピボットテーブル',
   ContextMenuPicture: '図',
   ContextMenuShape: '図形',
-  ContextMenuTextEdit: '図形などの文字の編集中',
   ContextMenuInk: 'インク',
   ContextMenuChartArea: 'グラフ（グラフエリア）',
   ContextMenuChartAxis: 'グラフの軸',
