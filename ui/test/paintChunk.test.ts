@@ -558,6 +558,19 @@ describe('ファジング：ランダムに壊した入力で、例外が出な�
       check(withPayload(src, q));
     }
   });
+  it('JSON の入れ子が極端に深い・巨大な数字・特殊な値でも、例外が出ない（スタックを使い切る形）', () => {
+    const seed = seeds[0]!;
+    for (const text of ['['.repeat(200_000), '{"a":'.repeat(50_000), '['.repeat(100_000) + ']'.repeat(100_000), '{"canvas":16,"active":0,"layers":' + '['.repeat(100_000)]) {
+      const json = new TextEncoder().encode(text.slice(0, 250_000));
+      const q = new Uint8Array(5 + json.length);
+      q[0] = 1;
+      new DataView(q.buffer).setUint32(1, json.length);
+      q.set(json, 5);
+      expect(() => parseChunkPayload(q, 16)).not.toThrow();
+      expect(parseChunkPayload(q, 16)).toBeNull();
+      expect(readLayers(withPayload(seed, q), 16).kind).toBe('rejected');
+    }
+  });
   it('サイズの境界：キャンバス 64・8 枚（チャンク 140KB）を壊しても、例外が出ない', () => {
     const big = sourceWithLayers(sampleLayers(64, 8, 5), 64, 1).bytes;
     expect(chunkTypes(big)).toContain('saSh');

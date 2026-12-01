@@ -20,6 +20,7 @@ import type { FluentPick } from '../fluent/fluentDialog';
 import { approxIconCount, ICON_SET_NAMES } from '../fluent/fluent';
 import type { ColorPalette } from '../fluent/colorPalette';
 import type { CanvasSize } from './paint/doc';
+import type { ChunkLayers } from './paint/layerChunk';
 import { reportRefusal, type ImageEntry, type LibraryLink } from '../store';
 import { cornerColor, parseIco, pickIcoEntry, squareCrop, toHex, type IcoEntry } from './process';
 import { defaultIconOptions, process, rasterize, type IconOptions, type RenderSource } from './render';
@@ -30,6 +31,11 @@ interface Source extends RenderSource {
   ico?: { entries: IcoEntry[]; selected: IcoEntry };
   /** 描いた絵（ペイント画面で作った元画像）。canvas は描いた絵の大きさで、元画像はその整数倍の最近傍の拡大（SPEC §25）。 */
   paint?: { canvas: CanvasSize };
+  /**
+   * 元画像の saSh チャンクから読んだレイヤー（検査に通ったものだけ。合成が元画像の絵と 1 バイトも違わない。SPEC §30）。
+   * この段階では、出力の大きさを変えて元画像を作り直すときに書き直すためだけに持つ（ペイント画面はまだレイヤーを扱わない）。
+   */
+  layers?: ChunkLayers;
 }
 
 export type { IconOptions };
@@ -114,6 +120,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   };
 
   let source: Source | null = null;
+  /** 「レイヤーの情報が絵と合わない」の知らせを、このダイアログで出したか（1 回だけ）。 */
+  let layerNoticeShown = false;
   const opts: IconOptions = { ...defaultOptions(), ...((existing?.edit?.options as Partial<IconOptions>) ?? {}) };
   let name = existing?.id ?? `img_${el?.getAttribute('id') ?? 'icon'}`;
   let dragStart: { x: number; y: number } | null = null;
@@ -552,20 +560,33 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     }
     opts.paint = meta;
     source.paint = { canvas: meta.canvas };
+    // レイヤー（元画像の saSh チャンク）。検査に通らないもの（壊れている・絵と合わない）は、無視して 1 枚の絵として開く
+    const { readLayers } = await import('./paint/layerChunk');
+    const found = readLayers(new Uint8Array(await source.blob.arrayBuffer()), meta.canvas);
+    if (found.kind === 'layers') source.layers = found.value;
+    else {
+      delete source.layers;
+      if (found.kind === 'rejected' && !layerNoticeShown) {
+        layerNoticeShown = true;
+        notify({ kind: 'info', message: tr('レイヤーの情報が絵と合わないため、1 枚の絵として開きます') });
+      }
+    }
     // 0.3.1 などで出力の大きさを変えて保存したものは、元画像の倍率が今の出力の大きさに合わない（ぼけて見える）。絵から作り直す
     if (source.width !== meta.canvas * sourceScale(meta.canvas, opts.size)) {
-      source = await paintedSource(px, meta.canvas, source.name);
+      source = await paintedSource(px, meta.canvas, source.name, source.layers);
     }
   }
 
-  /** 描いた絵（キャンバスの大きさ）から、出力の大きさに合わせた整数倍の元画像を作る。 */
-  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string): Promise<Source> {
-    const { sourceScale, upscaleNearest } = await import('./paint/transform');
-    const { encodePng } = await import('./paint/png');
-    const big = upscaleNearest(pixels, sourceScale(canvas, opts.size));
+  /**
+   * 描いた絵（キャンバスの大きさ）から、出力の大きさに合わせた整数倍の元画像を作る。
+   * layers を渡すと、その合成が絵と 1 バイトも違わないときだけ、saSh チャンクを書き直す（違えば書かずに、1 枚の絵にする）。
+   */
+  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string, layers?: ChunkLayers): Promise<Source> {
+    const { paintSourceBytes } = await import('./paint/paintSource');
     // 画素をそのまま書く PNG（canvas を通すと、半透明の画素がずれる）。canvas の toBlob は、画面が忙しいと 1 秒ほど待たされることもある
-    const blob = new Blob([encodePng(big)], { type: 'image/png' });
-    return { name: fileName, blob, image: await createImageBitmap(blob), isSvg: false, width: big.width, height: big.height, paint: { canvas } };
+    const made = paintSourceBytes(pixels, canvas, opts.size, layers ?? null);
+    const blob = new Blob([made.bytes], { type: 'image/png' });
+    return { name: fileName, blob, image: await createImageBitmap(blob), isSvg: false, width: made.width, height: made.height, paint: { canvas }, ...(made.layers ? { layers: made.layers } : {}) };
   }
 
   /** 出力の大きさを変えたとき、描いた絵から元画像を作り直す（拡大した元画像をさらに拡大すると、ぼけるため）。 */
@@ -577,7 +598,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       render();
       return;
     }
-    source = await paintedSource(px, source.paint.canvas, source.name);
+    // レイヤーは、キャンバスの大きさで持っているので、出力の大きさに関わらず、そのまま書き直す
+    source = await paintedSource(px, source.paint.canvas, source.name, source.layers);
     // 切り抜きの範囲は、前の元画像の画素の座標なので、元画像の大きさが変わったら外す（ICO の大きさを選び直したときと同じ）
     opts.crop = null;
     render();
@@ -656,6 +678,8 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       const { recoverFromSource } = await import('./paint/transform');
       const px = recoverFromSource(await readSourcePixels(source), source.paint.canvas);
       if (px) {
+        // いまのペイント画面はレイヤーを扱えない：［完了］すると、レイヤーは 1 枚にまとまる（黙って落とさない）
+        if (source.layers) notify({ kind: 'info', message: tr('この絵にはレイヤーがありますが、いまのペイント画面では扱えません。［完了］すると、1 枚の絵になります') });
         await openPaint(source.paint.canvas, px);
         return;
       }
