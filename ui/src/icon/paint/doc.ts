@@ -2,6 +2,7 @@
 // 1 枚の絵だけ（レイヤーは第 5 回。SPEC §28）。
 
 import { applyPlaced, clonePlaced, placedBytes, samePlaced, type Placed } from './placed';
+import type { Layer } from './layers';
 import { blendOver, clonePixels, createPixels, equalPixels, pixelBytes, type Pixels } from './pixels';
 
 export type CanvasSize = 16 | 32 | 64;
@@ -26,6 +27,14 @@ export interface PaintDoc {
   floating: Floating | null;
   /** 置いているもの（スタンプ・文字。確定するまでは画素にならない）。浮いた選択と同じく、1 つだけ持てる（SPEC §28.1）。 */
   placed: Placed | null;
+  /**
+   * レイヤー（第 5 回。SPEC §30.5）。**この段階では、画面もツールも使わない**（いつも undefined で、表示・出力・編集は pixels だけを見る）。
+   * 履歴が全レイヤーの分を数え・複製し・比べ・戻せる形だけを先に決めておく。次の段階で pixels を layers[active].pixels に置き換える。
+   * undefined のときの動きは、これまでと同じ。
+   */
+  layers?: Layer[];
+  /** 作業中のレイヤー（layers があるときだけ）。 */
+  active?: number;
 }
 
 export function createDoc(size: CanvasSize, pixels?: Pixels): PaintDoc {
@@ -55,10 +64,18 @@ export interface DocSnapshot {
   floating: Floating | null;
   /** 置いているもの。元になる絵（art・glyph）は書き換えないので、複製せずに参照を共有する。 */
   placed: Placed | null;
+  /** レイヤー（あるときだけ。全レイヤーの画素を複製して持つ）。 */
+  layers?: Layer[];
+  active?: number;
+}
+
+function cloneLayer(l: Layer): Layer {
+  return { ...l, pixels: clonePixels(l.pixels), recipe: l.recipe ? (JSON.parse(JSON.stringify(l.recipe)) as Layer['recipe']) : null };
 }
 
 export function snapshotDoc(doc: PaintDoc): DocSnapshot {
   return {
+    ...(doc.layers ? { layers: doc.layers.map(cloneLayer), active: doc.active ?? 0 } : {}),
     size: doc.size,
     pixels: clonePixels(doc.pixels),
     selection: doc.selection ? new Uint8Array(doc.selection) : null,
@@ -75,10 +92,19 @@ export function restoreDoc(doc: PaintDoc, snap: DocSnapshot): void {
   doc.selection = copy.selection;
   doc.floating = copy.floating;
   doc.placed = copy.placed;
+  if (copy.layers) {
+    doc.layers = copy.layers;
+    doc.active = copy.active ?? 0;
+  } else {
+    delete doc.layers;
+    delete doc.active;
+  }
 }
 
 export function snapshotBytes(s: DocSnapshot): number {
-  return pixelBytes(s.pixels) + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0) + placedBytes(s.placed);
+  // 全レイヤーの分を数える（共有はしていない複製なので、1 枚ずつ足す。多めに数える側に倒して、上限を超えないようにする）
+  const layerBytes = s.layers ? s.layers.reduce((n, l) => n + pixelBytes(l.pixels), 0) : 0;
+  return layerBytes + pixelBytes(s.pixels) + (s.selection?.byteLength ?? 0) + (s.floating ? pixelBytes(s.floating.pixels) + s.floating.mask.byteLength : 0) + placedBytes(s.placed);
 }
 
 function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
@@ -88,7 +114,17 @@ function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
   return true;
 }
 
+function sameLayers(a: Layer[] | undefined, b: Layer[] | undefined, activeA: number | undefined, activeB: number | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (a.length !== b.length || (activeA ?? 0) !== (activeB ?? 0)) return false;
+  return a.every((l, i) => {
+    const m = b[i]!;
+    return l.id === m.id && l.name === m.name && l.visible === m.visible && l.opacity === m.opacity && JSON.stringify(l.recipe) === JSON.stringify(m.recipe) && equalPixels(l.pixels, m.pixels);
+  });
+}
+
 export function sameSnapshot(a: DocSnapshot, b: DocSnapshot): boolean {
+  if (!sameLayers(a.layers, b.layers, a.active, b.active)) return false;
   if (a.size !== b.size || !equalPixels(a.pixels, b.pixels) || !sameMask(a.selection, b.selection) || !samePlaced(a.placed, b.placed)) return false;
   if (a.floating === null || b.floating === null) return a.floating === b.floating;
   return a.floating.x === b.floating.x && a.floating.y === b.floating.y && equalPixels(a.floating.pixels, b.floating.pixels) && sameMask(a.floating.mask, b.floating.mask);
