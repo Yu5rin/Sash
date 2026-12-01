@@ -13,7 +13,7 @@ isolation: worktree
 - 実行する手順：
   - UI：`cd ui && npm ci && npx tsc --noEmit && npm test && npm run build`。ビルド後の `src/Sash.App/wwwroot/assets/*.css` に `light-dark(` と `color-mix(` が無いことも確かめる。
   - .NET：`dotnet build Sash.slnx -c Release`（警告 0 であること）と `dotnet test Sash.slnx`。
-- UI の見た目の試験（`ui` の `verify-paint.mjs`、CLAUDE.md や docs/レビュー指針.md に手順がある）は、**タイムアウトを付けずに最後まで**、ほかの検査と並行せずに単独で実行する。
+- UI の見た目の試験（`ui/scripts/verify-paint.mjs`。実行は `cd ui && node scripts/verify-paint.mjs`）は、**タイムアウトを付けずに最後まで**、ほかの検査と並行せずに単独で実行する。
 - 起動時の js+css の大きさ（ビルドの出力）も測って報告する。
 - 報告：成功なら件数だけ。**失敗したときは、失敗したテスト名と、エラーの原文（先頭から 60 行まで）をそのまま貼る**（要約しない。直すのはメインなので、原文が要る）。
 - コードの正しさの評価はしない（review の担当）。ファイルを直さない、コミットしない、push しない。
