@@ -4,7 +4,7 @@ import { app } from '../src/app';
 import { copy, cut, paste, removeSelected } from '../src/clipboard';
 import { canDropInto, drop, endDrag, startDrag } from '../src/dnd';
 import { lint, type LintContext } from '../src/lint';
-import { elementAt, emptyContainers, parseXml, pathOf, pruneEmptyContainers, type Path } from '../src/model';
+import { allowedInsertIndex, elementAt, emptyContainers, parseXml, pathOf, pruneEmptyContainers, type Path } from '../src/model';
 import { clearToasts } from '../src/shell/toast';
 
 const NS = 'http://schemas.microsoft.com/office/2009/07/customui';
@@ -185,6 +185,30 @@ describe('2007 形式の文書には、2010 以降だけの要素・属性を置
     expect(copy()).toBe(true);
     expect(paste()).toBe(true);
     expect(store().doc.querySelectorAll('tabSet')).toHaveLength(2);
+  });
+
+  it('2007 形式にもある属性（dynamicMenu の invalidateContentOnDrop）は、2007 形式でもコピー・切り取りして貼り付けられ、Lint もエラーにしない', () => {
+    open07('<ribbon><tabs><tab id="t1" label="T1"><group id="g1" label="G"><dynamicMenu id="d1" label="D" getContent="f" invalidateContentOnDrop="true" /></group></tab></tabs></ribbon>');
+    store().select(at('dynamicMenu'), 'tree');
+    expect(copy()).toBe(true);
+    expect(paste()).toBe(true);
+    expect(store().doc.querySelectorAll('dynamicMenu')).toHaveLength(2);
+    store().select(at('dynamicMenu'), 'tree');
+    expect(cut()).toBe(true);
+    expect(store().doc.querySelectorAll('dynamicMenu')).toHaveLength(1);
+    expect(paste()).toBe(true);
+    expect(store().doc.querySelectorAll('dynamicMenu')).toHaveLength(2);
+    expect(lint(store().doc, { ...CTX, version: 'office2007' }).filter((p) => p.message.includes('2010以降'))).toEqual([]);
+  });
+
+  it('allowedInsertIndex 自身も、2007 形式の文書への backstage・contextMenus を断る（canContainEl とは別の、二重の守り）', () => {
+    open07();
+    const root = store().doc.documentElement;
+    expect(allowedInsertIndex(root, 'backstage', 0)).toBeNull();
+    expect(allowedInsertIndex(root, 'contextMenus', 0)).toBeNull();
+    expect(allowedInsertIndex(root, 'commands', 0)).not.toBeNull();
+    open10('<ribbon />');
+    expect(allowedInsertIndex(store().doc.documentElement, 'backstage', 1)).not.toBeNull();
   });
 
   it('2010 形式の文書では、今までどおり貼り付けられる', () => {

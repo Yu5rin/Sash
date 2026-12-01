@@ -134,8 +134,8 @@ const attrList: AttrDef[] = [
   a({ name: 'rows', kind: 'int', category: '表示', desc: 'ギャラリーの行数' }),
   a({ name: 'itemWidth', kind: 'int', category: '表示', desc: 'ギャラリー項目の幅（px）' }),
   a({ name: 'itemHeight', kind: 'int', category: '表示', desc: 'ギャラリー項目の高さ（px）' }),
-  // invalidateContentOnDrop は customUI14（2009/07）で加わった属性（2006/01 の XSD にはない）
-  a({ name: 'invalidateContentOnDrop', kind: 'bool', category: '詳細', desc: '開くたびに中身を作り直す', since2010: true }),
+  // invalidateContentOnDrop は 2006/01 の XSD にもある（AG_DynamicContentAttributes。comboBox・gallery・dynamicMenu が持つ）ので since2010 ではない
+  a({ name: 'invalidateContentOnDrop', kind: 'bool', category: '詳細', desc: '開くたびに中身を作り直す' }),
   // ギャラリーをリボン上に直接並べるか。customUI14 で加わった属性（実機の Excel では未確認）
   a({ name: 'showInRibbon', kind: 'bool', category: '表示', desc: 'ギャラリーの項目をリボン上に直接並べる', since2010: true }),
   a({ name: 'alignLabel', kind: 'enum', category: '表示', desc: 'ラベルの位置', values: ['topLeft', 'top', 'topRight', 'left', 'center', 'right', 'bottomLeft', 'bottom', 'bottomRight'], since2010: true }),
