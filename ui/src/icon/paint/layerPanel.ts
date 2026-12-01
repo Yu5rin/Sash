@@ -110,9 +110,14 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
       session.deleteLayer(index);
       return;
     }
-    const l = session.layerRows[index];
+    // 置いているものが、空のレイヤーに確定されて、中身になることがある：確定してから、空かどうかを決める
+    const target = session.layerRows[index];
+    if (!target) return;
+    session.commitPending();
+    const at = session.layerRows.findIndex((x) => x.id === target.id);
+    const l = session.layerRows[at];
     if (!l) return;
-    if (!session.isLayerBlank(index) && !(await hooks.confirmDelete(l.name))) return;
+    if (!session.isLayerBlank(at) && !(await hooks.confirmDelete(l.name))) return;
     const now = session.layerRows.findIndex((x) => x.id === l.id);
     if (now >= 0) session.deleteLayer(now);
     keepFocus(delBtn);
@@ -174,7 +179,8 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
     }
     if (renaming) return;
     session.selectLayer(i);
-    focusRow(i);
+    // 確定でレイヤーが差し込まれても、いま作業中の行（押したレイヤー）へ
+    focusRow(session.activeLayer);
   });
   list.addEventListener('dblclick', (e) => {
     if ((e.target as HTMLElement).closest('.paint-layer-eye')) return;

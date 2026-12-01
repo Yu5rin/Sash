@@ -4517,6 +4517,13 @@ console.log('== 54j. 置いているスタンプがあるまま、一覧・目�
   await page.waitForTimeout(200);
   let rows = await layerRows(page);
   check('54j 置いているスタンプがあるまま「レイヤー 3」を押すと、作業中になるのはレイヤー 3（「スタンプ」ができる）', rows.find((r) => r.selected)?.name === 'レイヤー 3' && rows.some((r) => r.name === 'スタンプ'), JSON.stringify(rows));
+  const focused = await page.evaluate(() => { const a = document.activeElement; return { sel: a?.getAttribute('aria-selected'), name: a?.querySelector?.('.paint-layer-name')?.textContent ?? '' }; });
+  check('54j マウスで「レイヤー 3」を押した直後のキーボードのフォーカスは、レイヤー 3 の行にある（確定で番号がずれても、別の行に移らない）', focused.sel === 'true' && focused.name === 'レイヤー 3', JSON.stringify(focused));
+  await page.keyboard.press(' ');
+  await page.waitForTimeout(200);
+  rows = await layerRows(page);
+  check('54j そのまま Space を押すと、非表示になるのはレイヤー 3 だけ', JSON.stringify(rows.filter((r) => !r.visible).map((r) => r.name)) === '["レイヤー 3"]', JSON.stringify(rows));
+  await page.keyboard.press(' ');
   await stampOn1();
   await rowByName(page, 'レイヤー 3').locator('.paint-layer-eye').click();
   await page.waitForTimeout(200);

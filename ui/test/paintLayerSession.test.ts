@@ -888,12 +888,24 @@ describe('置いているものがあるまま、一覧・ショートカット�
     t.deleteLayer(2);
     expect(t.layerRows.map((l) => l.name)).toEqual(['レイヤー 1', 'スタンプ', 'レイヤー 2']);
   });
-  it('Alt+] ：確定の前に作業中だったレイヤー 1 の、すぐ上（レイヤー 2）に替わる（「スタンプ」には止まらない）', () => {
+  it('Alt+] ：確定の前の並びで 1 つ上（レイヤー 2）に替わる。一覧の ↑ と同じ行き先で、「スタンプ」には止まらない', () => {
     const s = setup();
     s.stepLayer(1);
-    // 確定の前の並び（レイヤー 1・2・3）で、1 つ上は、レイヤー 1 のすぐ上（いま入った「スタンプ」の位置）。止まるのは、「スタンプ」ではなく、確定前のレイヤー 1 の上の位置
-    expect(s.layerRows[s.activeLayer]!.name).toBe('スタンプ');
-    expect(s.layerRows[s.activeLayer + 1]!.name).toBe('レイヤー 2');
+    expect(s.layerRows[s.activeLayer]!.name).toBe('レイヤー 2');
+    const t = setup();
+    t.selectLayer(1); // 一覧の ↑（確定の前の番号）
+    expect(t.layerRows[t.activeLayer]!.name).toBe('レイヤー 2');
+  });
+  it('端での Alt+[ ／ ] は、置いているものを確定せず、知らせるだけ', () => {
+    const s = fresh();
+    s.placeToNewLayer = true;
+    s.placeStamp(art, 'あ', { x: 8, y: 8 });
+    const n = s.history.count;
+    expect(s.stepLayer(1)).toBe(true);
+    expect(s.stepLayer(-1)).toBe(true);
+    expect(s.doc.placed).not.toBeNull();
+    expect(s.history.count).toBe(n);
+    expect(s.layerTotal).toBe(1);
   });
   it('下と結合・複製・並べ替え・追加は、確定の前に作業中だったレイヤー（レイヤー 1）に効く', () => {
     const a = setup();
@@ -1011,5 +1023,84 @@ describe('不透明度の途中の手が、ほかの手のあとで余分な 1 �
     expect(s.layerRows[1]!.opacity).toBe(40);
     s.undo(); // 不透明度
     expect(s.layerRows[1]!.opacity).toBe(100);
+  });
+});
+
+describe('非表示のレイヤーに描く知らせ：誤報と取りこぼし（見直し 2 回目）', () => {
+  const lastMsgs = (s: PaintSession) => {
+    const out: string[] = [];
+    s.onAnnounce = (m) => out.push(m);
+    return out;
+  };
+  const hiddenNote = (out: string[]) => out.filter((m) => /描いても見えません/.test(m)).length;
+  const art2 = fromTable(['rr', 'rr']);
+  it('置き先がオンなら、スタンプは見える新しいレイヤーに入る：非表示の作業中のレイヤーでも「描いても見えません」は出さず、印も使い切らない', () => {
+    const s = fresh();
+    s.addLayer();
+    s.toggleLayerVisible(1);
+    s.placeToNewLayer = true;
+    const out = lastMsgs(s);
+    s.placeStamp(art2, 'あ', { x: 8, y: 8 });
+    expect(hiddenNote(out)).toBe(0);
+    expect(out.some((m) => /確定しても見えません/.test(m))).toBe(false);
+    s.commitPlaced();
+    // 確定した「スタンプ」は見える。続けて鉛筆で描いても、見えるレイヤーなので出ない
+    s.setTool('pencil');
+    dot(s, 1, 1);
+    expect(hiddenNote(out)).toBe(0);
+  });
+  it('置き先がオフで非表示のレイヤーに焼き込むときは、置くときの読み上げに添える（上書きされない）。そのあと鉛筆で描けば、知らせが 1 回届く', () => {
+    const s = fresh();
+    s.addLayer();
+    s.toggleLayerVisible(1);
+    s.placeToNewLayer = false;
+    const out = lastMsgs(s);
+    s.placeStamp(art2, 'あ', { x: 8, y: 8 });
+    expect(out.at(-1)).toMatch(/置きました.*確定しても見えません/);
+    s.commitPlaced();
+    s.setTool('pencil');
+    dot(s, 1, 1);
+    expect(hiddenNote(out)).toBe(1);
+  });
+  it('元に戻す・やり直すで、印が解除される：同じ状況をやり直して描けば、また知らせる', () => {
+    const s = fresh();
+    s.addLayer();
+    s.toggleLayerVisible(1);
+    const out = lastMsgs(s);
+    dot(s, 1, 1);
+    expect(hiddenNote(out)).toBe(1);
+    s.undo();
+    s.undo();
+    s.redo();
+    dot(s, 2, 2);
+    expect(hiddenNote(out)).toBe(2);
+  });
+});
+
+describe('不透明度の途中の手と、置く操作・削除の確認（見直し 2 回目）', () => {
+  it('不透明度を動かしている途中で、スタンプを置くと、先に不透明度の手が積まれる（置く手のあとに、前の状態の古い手が積まれない）', () => {
+    const s = fresh();
+    s.addLayer();
+    s.setLayerOpacity(1, 50, false);
+    expect(s.opacityPending).toBe(true);
+    const n = s.history.count;
+    s.placeStamp(fromTable(['rr', 'rr']), 'あ', { x: 8, y: 8 });
+    expect(s.opacityPending).toBe(false);
+    expect(s.history.count).toBe(n + 2);
+    s.undo();
+    expect(s.doc.placed).toBeNull();
+    expect(s.layerRows[1]!.opacity).toBe(50);
+    s.undo();
+    expect(s.layerRows[1]!.opacity).toBe(100);
+  });
+  it('削除の確認の前に、置いているものを確定する：空のレイヤーに置いたものは、確定のあとは中身になる（確認が出る）', () => {
+    const s = fresh();
+    s.placeToNewLayer = false;
+    s.addLayer();
+    s.placeStamp(fromTable(['rr', 'rr']), 'あ', { x: 8, y: 8 });
+    expect(s.isLayerBlank(s.activeLayer)).toBe(true); // 確定の前は、まだ空
+    s.commitPending();
+    expect(s.doc.placed).toBeNull();
+    expect(s.isLayerBlank(s.activeLayer)).toBe(false);
   });
 });

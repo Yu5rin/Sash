@@ -333,6 +333,7 @@ export class PaintSession {
 
   undo(): boolean {
     if (this.drag) return false;
+    this.invisibleNoted = null;
     this.endOpacity();
     this.setCursor(null);
     this.dropPreview();
@@ -364,6 +365,7 @@ export class PaintSession {
 
   redo(): boolean {
     if (this.drag) return false;
+    this.invisibleNoted = null;
     this.endOpacity();
     this.setCursor(null);
     this.dropPreview();
@@ -543,9 +545,11 @@ export class PaintSession {
     if (!this.kbdStarting) this.setCursor(null);
     this.arrow = null;
     const tool = this.effectiveTool(p);
-    if (tool !== 'picker' && !SELECT_TOOLS.includes(tool)) this.noteInvisible();
     // 置いているもの（スタンプ・文字）を扱うツール以外で押したら、先に確定する（念のため。ツールを替えたときに確定している）
     if (tool !== 'stamp' && tool !== 'text') this.commitPlaced();
+    // 見えないレイヤーに描く知らせは、確定のあとの作業中のレイヤーで判定する（確定で見える新しいレイヤーが作業中になるなら、誤報にしない）。
+    // スタンプ・文字は、置くときの読み上げに添える（別の読み上げに上書きされて、知らせが届かないため）
+    if (tool !== 'picker' && tool !== 'stamp' && tool !== 'text' && !SELECT_TOOLS.includes(tool)) this.noteInvisible();
     if (tool === 'stamp' || tool === 'text') this.downPlace(p, tool);
     else if (tool === 'pencil' || tool === 'brush' || tool === 'eraser') this.downStroke(p, tool);
     else if (tool === 'fill') this.downFill(p);
@@ -829,7 +833,6 @@ export class PaintSession {
     this.commitPlaced();
     // 新しく置くときは、プレビュー（色の変更・縁取り・影）を先に捨てる（どの編集でも捨てる決まり。確定の中で黙って捨てたり、置いたものだけ先に焼かれたりしないように）
     this.dropPreview();
-    this.noteInvisible();
     this.lastStamp = { art, name };
     const cv = this.doc.size;
     this.tool = 'stamp';
@@ -840,7 +843,7 @@ export class PaintSession {
       dropFloating(doc);
       doc.placed = { id, kind: 'stamp', art, name, p: defaultStampParams(cv, this.settings.smooth, center) };
     });
-    this.onAnnounce(t('スタンプ「{name}」を置きました。ドラッグで動かし、Enter で確定します', { name }));
+    this.onAnnounce(t('スタンプ「{name}」を置きました。ドラッグで動かし、Enter で確定します', { name }) + this.invisiblePlaceNote());
     return true;
   }
 
@@ -849,7 +852,6 @@ export class PaintSession {
     if (this.drag) return;
     this.commitPlaced();
     this.dropPreview();
-    this.noteInvisible();
     const cv = this.doc.size;
     const st = this.textStyle;
     const id = this.nextPlacedId++;
@@ -865,7 +867,7 @@ export class PaintSession {
         },
       };
     });
-    this.onAnnounce(t('文字を入力してください。Enter で確定します'));
+    this.onAnnounce(t('文字を入力してください。Enter で確定します') + this.invisiblePlaceNote());
   }
 
   /** 置いている文字を直す（文字・フォント・大きさ・太字・色・縁取り・すき間）。置いていないときは、次に置く文字の既定だけが変わる。 */
@@ -1421,6 +1423,13 @@ export class PaintSession {
     return !!l && (!l.visible || l.opacity === 0);
   }
 
+  /** 置いているものが、非表示の作業中のレイヤーに確定されるとき（置き先がオフか、8 枚ある）の、置くときの読み上げに添える注意。 */
+  private invisiblePlaceNote(): string {
+    const pl = this.doc.placed;
+    if (!pl || !this.activeInvisible) return '';
+    return !this.placeToNewLayer || layerCount(this.doc) >= MAX_LAYERS ? ` ${t('作業中のレイヤーは非表示（か不透明度 0）なので、確定しても見えません')}` : '';
+  }
+
   /** 描き始めに、作業中のレイヤーが見えないことを、1 回だけ知らせる（状態から決める：同じレイヤーでは続けて出さず、切り替え・表示にしたら解除）。 */
   private noteInvisible(): void {
     if (!this.activeInvisible) {
@@ -1484,6 +1493,12 @@ export class PaintSession {
    * （呼び出し側が確定の前に決めた番号は、ずれた別のレイヤーを指す）。確定の前に作業中だったレイヤーを、確定のあとも作業中に戻す
    * （「作業中のレイヤーに対する操作」が、確定で入った新しいレイヤーに効かないように。SPEC §31.12）。
    */
+  /** 置いているもの・浮いた選択・不透明度の途中を確定し、作業中のレイヤーはそのままにする（画面が、確かめる前に呼ぶ）。 */
+  commitPending(): void {
+    this.settleKeepActive();
+    this.onChange();
+  }
+
   private settleKeepActive(): void {
     const keep = this.idAt(this.activeLayer);
     this.settle();
@@ -1699,8 +1714,7 @@ export class PaintSession {
   /** Alt+[ ／ Alt+] ：作業中のレイヤーを、下（−1）・上（+1）のものに替える。端では何もしない。 */
   stepLayer(dir: -1 | 1): boolean {
     if (this.drag) return false;
-    // 確定でレイヤーが差し込まれても、替える先は、確定の前に作業中だったレイヤーから数える
-    this.settleKeepActive();
+    // 替える先は、確定の前の並びで決める（確定で「スタンプ」が差し込まれても、そこには止まらない。一覧の矢印と同じ行き先）。端なら、何も確定せず知らせるだけ
     const to = this.activeLayer + dir;
     if (to < 0 || to >= this.layerTotal) {
       this.onAnnounce(dir === 1 ? t('いちばん上のレイヤーです') : t('いちばん下のレイヤーです'));
