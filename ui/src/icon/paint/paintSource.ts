@@ -27,14 +27,19 @@ export function loadSourceLayers(bytes: Uint8Array, canvas: CanvasSize): LoadedL
   return { carried, notice: null };
 }
 
-/** レイヤー付きの絵を、いまのペイント画面（レイヤーを扱えない）で開くときの知らせ。 */
+/** 新しい版のレイヤー情報（この版では使えない）を持つ絵を、ペイント画面で開くときの知らせ。 */
 export function layersLostNotice(): string {
-  return t('この絵にはレイヤーがありますが、いまのペイント画面では扱えません。［完了］で絵が変わると、1 枚の絵になります（変えなければ、レイヤーは残ります）');
+  return t('この絵のレイヤー情報は新しい版の Sash で作られたため、この版では扱えません。1 枚の絵として開き、［完了］で絵が変わると、レイヤー情報は残りません（変えなければ残ります）');
 }
 
-/** ［完了］で絵が変わったため、レイヤーを残せなかったときの知らせ。 */
+/** ［完了］で絵が変わったため、使えなかった（新しい版の）レイヤー情報を残せなかったときの知らせ。 */
 export function layersDroppedNotice(): string {
   return t('絵を変えたため、レイヤーの情報は残りませんでした（1 枚の絵になりました）');
+}
+
+/** レイヤーを書き込めなかったとき（チャンクの大きさの上限など）の知らせ。見える絵は変わらない。 */
+export function layersNotWrittenNotice(): string {
+  return t('レイヤーの情報を書き込めなかったため、1 枚の絵として保存しました（見た目は同じです）');
 }
 
 export interface PaintSourceBytes {

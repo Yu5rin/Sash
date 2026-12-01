@@ -20,7 +20,7 @@ import type { FluentPick } from '../fluent/fluentDialog';
 import { approxIconCount, ICON_SET_NAMES } from '../fluent/fluent';
 import type { ColorPalette } from '../fluent/colorPalette';
 import type { CanvasSize } from './paint/doc';
-import type { CarriedLayers } from './paint/layerChunk';
+import type { CarriedLayers, ChunkLayers } from './paint/layerChunk';
 import { reportRefusal, type ImageEntry, type LibraryLink } from '../store';
 import { cornerColor, parseIco, pickIcoEntry, squareCrop, toHex, type IcoEntry } from './process';
 import { defaultIconOptions, process, rasterize, type IconOptions, type RenderSource } from './render';
@@ -33,8 +33,8 @@ interface Source extends RenderSource {
   paint?: { canvas: CanvasSize };
   /**
    * 元画像の saSH チャンクから読んだレイヤー（版 1 は検査に通ったものだけ。合成が元画像の絵と 1 バイトも違わない。新しい版のものも、使わずに持つ。SPEC §31）。
-   * **絵が変わらない書き直し（出力の大きさの変更・倍率の作り直し・変更なしの［完了］）で、チャンクのバイト列をそのまま書き写す**ために持つ
-   * （ペイント画面はまだレイヤーを扱わない）。
+   * ペイント画面を開くときは、版 1 のレイヤーをそのまま渡す（レイヤーごと戻る）。**絵もレイヤーの構成も変わらない書き直し（出力の大きさの変更・倍率の作り直し・
+   * 変更なしの［完了］）では、チャンクのバイト列をそのまま書き写す**（知らない鍵・新しい版のチャンクを消さないため）。
    */
   layers?: CarriedLayers;
 }
@@ -579,9 +579,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
 
   /**
    * 描いた絵（キャンバスの大きさ）から、出力の大きさに合わせた整数倍の元画像を作る。
-   * layers を渡すと、その合成が絵と 1 バイトも違わないときだけ、saSH チャンクを書き直す（違えば書かずに、1 枚の絵にする）。
+   * layers を渡すと、その合成が絵と 1 バイトも違わないときだけ、saSH チャンクを書く（違えば書かずに、1 枚の絵にする）。
+   * 元画像から読んだもの（CarriedLayers）なら、絵が元画像の絵と 1 バイトも違わないときだけ、チャンクのバイト列をそのまま書き写す。
    */
-  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string, layers?: CarriedLayers): Promise<Source> {
+  async function paintedSource(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, fileName: string, layers?: CarriedLayers | ChunkLayers): Promise<Source> {
     const { paintSourceBytes } = await import('./paint/paintSource');
     // 画素をそのまま書く PNG（canvas を通すと、半透明の画素がずれる）。canvas の toBlob は、画面が忙しいと 1 秒ほど待たされることもある
     const made = paintSourceBytes(pixels, canvas, opts.size, layers ?? null);
@@ -606,14 +607,20 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   }
 
   /** ペイント画面で描いた絵を、アイコンエディタの新しい元画像にする。 */
-  async function installPainted(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize): Promise<void> {
+  async function installPainted(pixels: { data: Uint8ClampedArray; width: number; height: number }, canvas: CanvasSize, layers: ChunkLayers | null, untouched: boolean): Promise<void> {
     // すでに描いた絵だったときは、仕上げ（余白・色・形・バッジ）をそのまま残す。そうでなければ、焼き込んだ（または空の）絵に
     // 余白などをかけると描いた点がずれるので、加工は中立に戻す（描いたあとに、もう一度かけられる）
     const keepFinish = source?.paint !== undefined;
-    // 絵が 1 バイトも変わらなければ、レイヤーのチャンクをそのまま残す（paintSourceBytes が、絵が違えば落とす）。違えば、落ちたことを知らせる
-    const prevLayers = source?.layers; // キャンバスの大きさを変えたときも渡す（絵が違うので落ちる）
-    source = await paintedSource(pixels, canvas, `${name}.png`, prevLayers);
-    if (prevLayers && !source.layers) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersDroppedNotice() });
+    // 絵もレイヤーの構成も、開いたときのままなら、元のチャンクをバイト列のまま書き写す（新しい版のチャンクも。paintSourceBytes が、絵が違えば落とす）。
+    // そうでなければ、画面のレイヤー（2 枚以上のときだけ。絵と同じ状態から作ったもの）でチャンクを書く。1 枚のとき（結合した・消した）は、書かない
+    const prevLayers = source?.layers;
+    const carry = untouched && prevLayers ? prevLayers : null;
+    source = await paintedSource(pixels, canvas, `${name}.png`, carry ?? layers ?? undefined);
+    // 落ちたと知らせるのは、使えなかった（新しい版の）レイヤー情報が、絵を変えたために消えるときと、書こうとしたレイヤーを書けなかったとき。利用者が 1 枚に結合したときは、知らせない
+    if (!source.layers && ((prevLayers && prevLayers.layers === null && !untouched) || layers)) {
+      const m = await import('./paint/paintSource');
+      notify({ kind: 'info', message: layers ? m.layersNotWrittenNotice() : m.layersDroppedNotice() });
+    }
     opts.paint = { v: 1, canvas };
     if (!keepFinish) {
       Object.assign(opts, { padding: 0, trim: false, crop: null, transparent: false, mono: false, replace: false, brightness: 0, shape: 'none', badge: 'none', sharpen: 0 });
@@ -637,7 +644,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     }
   }
 
-  async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined): Promise<void> {
+  async function openPaint(canvas: CanvasSize, pixels: { data: Uint8ClampedArray; width: number; height: number } | undefined, layers?: ChunkLayers): Promise<void> {
     if (paintOpen) return;
     paintOpen = true;
     try {
@@ -646,9 +653,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
         controlLabel: el?.getAttribute('label') ?? undefined,
         canvas,
         pixels,
+        ...(layers ? { layers } : {}),
         outputSize: opts.size,
         name,
-        onDone: (r) => void installPainted(r.pixels, r.canvas).catch(reportError),
+        onDone: (r) => void installPainted(r.pixels, r.canvas, r.layers, r.untouched).catch(reportError),
         onClose: () => {
           paintOpen = false;
         },
@@ -681,9 +689,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       const { recoverFromSource } = await import('./paint/transform');
       const px = recoverFromSource(await readSourcePixels(source), source.paint.canvas);
       if (px) {
-        // いまのペイント画面はレイヤーを扱えない：［完了］すると、レイヤーは 1 枚にまとまる（黙って落とさない）
-        if (source.layers) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersLostNotice() });
-        await openPaint(source.paint.canvas, px);
+        // 版 1 のレイヤーは、そのまま開く（レイヤーごと戻る）。新しい版のレイヤー情報は使えない：1 枚の絵として開き、［完了］で絵が変わると落ちると知らせる
+        const found = source.layers?.layers ?? undefined;
+        if (source.layers && !found) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersLostNotice() });
+        await openPaint(source.paint.canvas, px, found);
         return;
       }
     }
