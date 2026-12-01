@@ -22,6 +22,8 @@ const FILES = [
   '../src/icon/paint/paintDialog.ts',
   '../src/icon/paint/session.ts',
   '../src/icon/paint/paintPanels.ts',
+  // 0.6.0：レイヤーのパネル（SPEC §31.12）
+  '../src/icon/paint/layerPanel.ts',
   // 0.5.2：スタンプ・文字（SPEC §28）
   '../src/icon/paint/paintPlace.ts',
   '../src/icon/paint/stampSource.ts',

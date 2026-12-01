@@ -230,7 +230,7 @@ export class PaintSession {
   /** 不透明度を動かしている間（離したら 1 手にする）の、手の名前。 */
   private opacityLabel: string | null = null;
   /** 直前に断ったレイヤーの操作（理由と、そのときの状態の印。状態が変わったら、断りの表示は消える）。 */
-  private refusal: { text: string; stamp: string } | null = null;
+  private refusal: { text: string; stamp: string; kind: LayerRefusal | 'name' } | null = null;
 
   constructor(size: CanvasSize, pixels?: Pixels, opts: SessionOptions = {}) {
     this.doc = createDoc(size, pixels);
@@ -1000,10 +1000,12 @@ export class PaintSession {
     const outside = placedOutside(pl, this.doc.size);
     const empty = placedIsEmpty(pl);
     const maxed = this.placedGoesToNewLayerIgnoringMax(pl) && layerCount(this.doc) >= MAX_LAYERS;
+    let newName: string | null = null;
     if (this.placedGoesToNewLayer(pl)) {
       // 新しいレイヤー（作業中のレイヤーの上）に確定する。すき間は、下になる作業中のレイヤーに効かせる
       const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
-      const layer = blankLayer(this.nextLayerId++, this.uniqueName(layers, pl.kind === 'stamp' ? t('スタンプ') : t('文字')), this.doc.size);
+      newName = this.uniqueName(layers, pl.kind === 'stamp' ? t('スタンプ') : t('文字'));
+      const layer = blankLayer(this.nextLayerId++, newName, this.doc.size);
       applyPlacedSplit(target(this.doc), layer.pixels, pl);
       insertLayer(this.doc, (this.doc.active ?? 0) + 1, layer, true);
     } else applyPlaced(target(this.doc), pl);
@@ -1016,6 +1018,7 @@ export class PaintSession {
     if (empty) this.onAnnounce(t('文字が入っていないので、何も付けませんでした'));
     else if (outside === 'all') this.onAnnounce(pl.kind === 'stamp' ? t('スタンプが絵の外にあるので、何も付きませんでした') : t('文字が絵の外にあるので、何も付きませんでした'));
     else if (maxed) this.onAnnounce(t('レイヤーが 8 枚あるので、作業中のレイヤーに確定しました'));
+    else if (newName !== null) this.onAnnounce(pl.kind === 'stamp' ? t('スタンプを確定しました（新しいレイヤー「{name}」）', { name: newName }) : t('文字を確定しました（新しいレイヤー「{name}」）', { name: newName }));
     else this.onAnnounce(pl.kind === 'stamp' ? t('スタンプを確定しました') : t('文字を確定しました'));
     this.onChange();
     return true;
@@ -1283,7 +1286,7 @@ export class PaintSession {
       this.preview = null;
       this.previewNew = null;
       this.previewEffect = false;
-      this.refuse(this.refusalText('max', ''));
+      this.refuse(this.refusalText('max', ''), 'max');
       this.onChange();
       return;
     }
@@ -1415,9 +1418,14 @@ export class PaintSession {
     return `${this.history.count}|${this.history.canRedo}|${l ? l.map((x) => `${x.id}${x.visible ? 1 : 0}`).join(',') : '-'}|${this.activeLayer}`;
   }
 
-  private refuse(text: string): void {
-    this.refusal = { text, stamp: this.stamp() };
+  private refuse(text: string, kind: LayerRefusal | 'name'): void {
+    this.refusal = { text, stamp: this.stamp(), kind };
     this.onAnnounce(text);
+  }
+
+  /** 直前に断った操作の種類（layerNote が null のときは null）。縁取り・影の欄が、自分に関わる断りだけを出すのに使う。 */
+  get layerRefusalKind(): LayerRefusal | 'name' | null {
+    return this.layerNote !== null ? this.refusal!.kind : null;
   }
 
   private refusalText(r: LayerRefusal, edge: string): string {
@@ -1448,7 +1456,7 @@ export class PaintSession {
       // 断った（change が書き換え始めていても戻す）。履歴には積まない
       restoreDoc(this.doc, this.before!);
       this.before = null;
-      this.refuse(this.refusalText(r, opts.edge ?? ''));
+      this.refuse(this.refusalText(r, opts.edge ?? ''), r);
       this.onChange();
       return false;
     }
@@ -1526,7 +1534,7 @@ export class PaintSession {
     const cur = this.layerRows[index];
     if (!cur) return false;
     if (clean === '') {
-      this.refuse(t('レイヤーの名前を空にはできません'));
+      this.refuse(t('レイヤーの名前を空にはできません'), 'name');
       this.onChange();
       return false;
     }
@@ -1569,9 +1577,15 @@ export class PaintSession {
     }
     const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
     layers[index]!.opacity = v;
-    this.onChange();
+    // 離したときは、先に 1 手にまとめてから画面を合わせる（元に戻すの表示に、この手が出る）
     if (final) this.endOpacity();
+    this.onChange();
     return true;
+  }
+
+  /** 不透明度を動かしている最中か（画面のスライダーを、状態に合わせて書き戻さないための印）。 */
+  get opacityPending(): boolean {
+    return this.opacityLabel !== null;
   }
 
   /** 動かしていた不透明度を 1 手にする（何もなければ何もしない）。 */
