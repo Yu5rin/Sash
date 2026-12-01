@@ -14,7 +14,7 @@ const BASE = process.argv[2] ?? 'http://localhost:5411';
 const SHOTS = process.env.SHOTS ?? 'paint-shots';
 mkdirSync(SHOTS, { recursive: true });
 
-// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節、42〜51 は 0.5.3 の節。42〜51 は ONLY=new でも動く。53 は 0.6.0 のレイヤーの保存形式）
+// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節、42〜51 は 0.5.3 の節。42〜51 は ONLY=new でも動く。53 は 0.6.0 のレイヤーの保存形式、54 は 0.6.0 のレイヤーの画面と操作）
 const ONLY_NEW = process.env.ONLY === 'new';
 
 let failures = 0;
@@ -2328,6 +2328,8 @@ console.log('== 32. 縁取り 1 と影 (1,1)：プレビュー → 適用 → �
   const inFrame = (what) => page.evaluate((w) => { const el = w === 'summary' ? document.querySelector('.paint-fx > summary') : [...document.querySelectorAll('.paint-image button')].find((e) => e.textContent.trim() === w); if (!el) return false; const h = el.getBoundingClientRect(); const b = document.querySelector('.paint-tabbody').getBoundingClientRect(); return h.height > 0 && h.top >= b.top - 1 && h.bottom <= b.bottom + 1; }, what);
   check('閉じた状態でも、［すべて選択］と、最後の行の［余白をカット］が表示領域に入っている（1366×700。押し出されない）', (await inFrame('すべて選択')) && (await inFrame('余白をカット')));
   await page.locator('.paint-fx > summary').click();
+  // この節は、作業中のレイヤーの中に直接書く動き（0.5.1 から変わらない）を確かめる：新しいレイヤーに作る（0.6.0 の既定）は切る。新しいレイヤーに作る動きは 54e
+  await page.locator('[data-fx="new-layer"]').uncheck();
   check('見出しを押すと開く', (await page.locator('.paint-fx').getAttribute('open')) !== null && (await page.locator('[data-fx="outline-preview"]:visible').count()) === 1);
   const px0 = await paintPreview(page);
   const k = px0.width / S;
@@ -3862,11 +3864,13 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     await page.waitForTimeout(700);
     const post = await layerStatus(page, id, flatB64);
     const rawAfter = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data ?? []);`, id);
-    if (changeIt) check(`53c(${label}) 絵を変えると、チャンクが落ちて、落ちたと知らせる`, post.chunk === 'none' && /レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
+    // 0.6.0 第 2 段階：ペイント画面がレイヤーを扱うので、版 1 は、絵を変えても、レイヤーごと書き直されて残る（落ちるのは、使えない新しい版の情報だけ）
+    if (changeIt && kind === 'layered') check(`53c(${label}) 絵（作業中の、非表示のレイヤー）を変えると、レイヤー 3 枚のチャンクが書き直されて残る（バイト列は変わる。落ちたとは言わない）`, post.kind === 'layers' && post.count === 3 && post.composite === true && rawAfter.length > 0 && !(rawBefore.length === rawAfter.length && rawBefore.every((v, i) => v === rawAfter[i])) && !/レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
+    else if (changeIt) check(`53c(${label}) 絵を変えると、使えなかった新しい版のチャンクが落ちて、落ちたと知らせる`, post.chunk === 'none' && /レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
     else check(`53c(${label}) 何も変えずに［完了］して保存し直すと、チャンクがバイト列のまま残る（絵は変わらない）`, pre.chunk === 'ok' && post.chunk === 'ok' && post.kind === (kind === 'v2' ? 'newer' : 'layers') && rawBefore.length > 0 && rawBefore.length === rawAfter.length && rawBefore.every((v, i) => v === rawAfter[i]) && post.sameAsSeed === true, JSON.stringify({ pre, post }));
     await page.context().close();
   }
-  // ペイント画面でキャンバスの大きさを変えて［完了］すると、レイヤーは落ち、落ちたと知らせる（キャンバスが違えば、絵が違う）
+  // ペイント画面でキャンバスの大きさを変えて［完了］すると、全レイヤーが同じ大きさになり、チャンクは書き直されて残る（0.6.0 第 2 段階）
   {
     const page = await newPage();
     const { id, flatB64 } = await seedLayered(page);
@@ -3882,19 +3886,29 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     await page.locator('.icon-options input[type=checkbox]').last().check();
     await apply(page);
     await page.waitForTimeout(700);
-    const st = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return pngMod.readSaShChunk(unb64(d.source)).kind;`, id);
-    check('53c キャンバスの大きさを変えて［完了］すると、レイヤーが落ちて、落ちたと知らせる', st === 'none' && /レイヤーの情報は残りませんでした/.test(t3), `${st} ${t3}`);
+    const st = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); const b = unb64(d.source); const r = chunkMod.readLayers(b, d.options.paint.canvas); return { kind: r.kind, count: r.kind === 'layers' ? r.value.layers.length : 0, canvas: d.options.paint.canvas };`, id);
+    check('53c キャンバスの大きさを変えて［完了］すると、全レイヤーが 32 になり、レイヤー 3 枚のチャンクが残る（落ちたとは言わない）', st.kind === 'layers' && st.count === 3 && st.canvas === 32 && !/レイヤーの情報は残りませんでした/.test(t3), `${JSON.stringify(st)} ${t3}`);
     void flatB64;
     await page.context().close();
   }
-  // レイヤー付きの正しい絵を、いまのペイント画面で開こうとすると、扱えないと知らせる（黙って落とさない）
+  // レイヤー付きの正しい絵は、ペイント画面でレイヤーごと開く（0.6.0 第 2 段階。知らせは要らない）。新しい版（2）の情報は、使えないと知らせて 1 枚の絵として開く
   const page = await newPage();
   const { id } = await seedLayered(page);
   await openFromLibrary(page);
   await page.click('.icon-paint-edit');
   await page.waitForSelector('.paint-canvas');
+  await page.locator('#paint-tab-layers').click();
   const t2 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
-  check('53c レイヤー付きの絵を、いまのペイント画面で開くと、［完了］で絵が変わると 1 枚になると知らせる', /いまのペイント画面では扱えません/.test(t2), t2);
+  check('53c レイヤー付きの絵を、ペイント画面で開くと、レイヤー 3 枚のまま開く（扱えないという知らせは出ない）', (await page.locator('.paint-layer-row').count()) === 3 && !/扱えません/.test(t2), t2);
+  const pv2 = await newPage();
+  await seedLayered(pv2, 'v2');
+  await openFromLibrary(pv2);
+  await pv2.click('.icon-paint-edit');
+  await pv2.waitForSelector('.paint-canvas');
+  await pv2.locator('#paint-tab-layers').click();
+  const t2v = (await pv2.locator('.toast, [role=status]').allTextContents()).join('|');
+  check('53c 新しい版（2）のレイヤー情報は、1 枚の絵として開き、使えないと知らせる', (await pv2.locator('.paint-layer-row').count()) === 1 && /新しい版の Sash で作られたため、この版では扱えません/.test(t2v), t2v);
+  await pv2.context().close();
   void id;
   await page.context().close();
 }
@@ -3932,6 +3946,547 @@ console.log('== 53d. 色の一括変更：レイヤー付きの絵は、1 枚に
     }
     await page.context().close();
   }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// 0.6.0 第 2 段階：レイヤーの画面と操作（SPEC §31.12〜）。パネル・キーボード・保存して開き直す・縁取り／影・スタンプ／文字の置き先・レイアウト・英語。
+// ペイント画面の stage の data-flat は、いま見せている絵（合成）の FNV-1a（検査のためだけの属性。保存した元画像の絵と突き合わせる）。
+
+/** マウスを枠の外へ出して、描き直しを待ってから、絵の上の画素の色を読む。 */
+const seenL = async (page, size, x, y) => { await away(page); await page.waitForTimeout(150); return seen(page, size, x, y); };
+const layersTab = (page) => page.locator('#paint-tab-layers').click();
+/** 一覧（上が前面）の行。 */
+const layerRows = (page) => page.locator('.paint-layer-row').evaluateAll((els) => els.map((e) => ({
+  name: e.querySelector('.paint-layer-name')?.textContent ?? e.querySelector('.paint-layer-name-input')?.value ?? '',
+  selected: e.getAttribute('aria-selected') === 'true',
+  visible: e.querySelector('.paint-layer-eye')?.getAttribute('aria-pressed') === 'true',
+  tab: e.tabIndex,
+  meta: e.querySelector('.paint-layer-meta')?.textContent ?? '',
+})));
+const layerNames = async (page) => (await layerRows(page)).map((r) => r.name);
+const flatHash = async (page) => { await page.waitForTimeout(160); return page.locator('.paint-stage').getAttribute('data-flat'); };
+const lact = (page, key) => page.locator(`[data-layer-action=${key}]`).click();
+const undoLabel = async (page) => (await undoTitle(page)) ?? '';
+const rowByName = (page, name) => page.locator('.paint-layer-row', { has: page.locator('.paint-layer-name', { hasText: name }) });
+/** ペイント画面を新しく開いて、レイヤーのタブにする。 */
+async function openNewPaint(page, size = 16) {
+  await openIconEditor(page);
+  await drawNew(page, size);
+}
+/** 3 枚のレイヤー（レイヤー 1 に赤・2 に緑・3 に青の点）の絵をペイント画面の中で作る（16×16）。 */
+async function buildThree(page) {
+  await setPrimary(page, '#ff0000');
+  await click(page, 16, 2, 2);
+  await page.keyboard.press('Control+Shift+N');
+  await setPrimary(page, '#00ff00');
+  await click(page, 16, 5, 2);
+  await page.keyboard.press('Control+Shift+N');
+  await setPrimary(page, '#0000ff');
+  await click(page, 16, 8, 2);
+}
+/** ライブラリの元画像から、レイヤーの状況（チャンクの有無・枚数・名前・表示・不透明度・作業中・絵の FNV・合成の一致・options.paint.canvas）を読む。 */
+const layerInfo = (page, id) => kitEval(page, `
+  const { invoke } = await window.__mod('bridge.ts');
+  const d = await invoke('library.get', { id: arg.id });
+  const bytes = unb64(d.source);
+  const canvas = d.options?.paint?.canvas ?? 16;
+  const dec = pngMod.decodePng(bytes);
+  const flat = dec ? transform.recoverFromSource(dec, canvas) : null;
+  const fnv = (a) => { let h = 0x811c9dc5; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16); };
+  const r = chunkMod.readLayers(bytes, canvas);
+  const chunk = pngMod.readSaShChunk(bytes).kind;
+  const out = { chunk, kind: r.kind, canvas, flat: flat ? fnv(flat.data) : null, outChunk: pngMod.readSaShChunk(unb64(d.png)).kind, options: d.options };
+  if (r.kind === 'layers') {
+    const comp = layersMod.compositeLayers(r.value.layers, canvas, canvas);
+    out.composite = fnv(comp.data) === out.flat;
+    out.count = r.value.layers.length;
+    out.active = r.value.active;
+    out.layers = r.value.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, alpha: Array.from({ length: canvas * canvas }, (_, i) => l.pixels.data[i * 4 + 3]).reduce((n, v) => n + (v ? 1 : 0), 0) }));
+  }
+  return out;
+`, { id });
+
+console.log('== 54a. レイヤーのパネル（マウス）：追加・描く・表示・不透明度・名前・複製・削除・並べ替え・結合。どれも 1 手で、元に戻す・やり直すで戻る');
+{
+  const page = await newPage();
+  await openNewPaint(page);
+  await setPrimary(page, '#ff0000');
+  await click(page, 16, 2, 2);
+  const h0 = await flatHash(page);
+  await layersTab(page);
+  let rows = await layerRows(page);
+  check('54a 右の列に 4 つ目のタブ［レイヤー］。最初は 1 枚（レイヤー 1）で、作業中', (await page.locator('.paint-tab').count()) === 4 && rows.length === 1 && rows[0].name === 'レイヤー 1' && rows[0].selected && rows[0].visible, JSON.stringify(rows));
+  check('54a 1 枚のあいだは、上の帯・下の帯に、レイヤーの切り替えは出ない', !(await page.locator('.paint-layer-switch').isVisible()));
+  check('54a 1 枚のときの削除・上へ・下へ・下と結合・すべて結合は、押せない', await page.locator('[data-layer-action=delete]').isDisabled() && await page.locator('[data-layer-action=up]').isDisabled() && await page.locator('[data-layer-action=down]').isDisabled() && await page.locator('[data-layer-action=merge-down]').isDisabled() && await page.locator('[data-layer-action=merge-all]').isDisabled());
+  await page.screenshot({ path: `${SHOTS}/90-layers-one.png` });
+  await lact(page, 'add');
+  rows = await layerRows(page);
+  check('54a ［追加］：作業中のレイヤーの上に「レイヤー 2」が足され、作業中になる。履歴は 1 手', rows.length === 2 && rows[0].name === 'レイヤー 2' && rows[0].selected && !rows[1].selected && /レイヤーを追加/.test(await undoLabel(page)), JSON.stringify(rows));
+  check('54a レイヤーが 2 枚になると、下の帯に作業中のレイヤーの切り替えが出る', await page.locator('.paint-layer-switch').isVisible() && (await page.locator('.paint-layer-select').inputValue()) === '1');
+  check('54a 追加しても見たままの絵は変わらない（空のレイヤー）', (await flatHash(page)) === h0);
+  await setPrimary(page, '#0000ff');
+  await click(page, 16, 5, 2);
+  await layersTab(page);
+  await away(page);
+  await page.waitForTimeout(150);
+  const blueOn2 = await seenL(page, 16, 5, 2);
+  const redStill = await seenL(page, 16, 2, 2);
+  check('54a 描くのは作業中のレイヤー（2 枚目）だけ：青が見え、下の赤も見える', blueOn2[2] > 200 && blueOn2[0] < 60 && isRed(redStill), JSON.stringify({ blueOn2, redStill }));
+  // 表示・非表示（下のレイヤーの目）
+  await rowByName(page, 'レイヤー 1').locator('.paint-layer-eye').click();
+  await away(page);
+  check('54a 目のボタン：下のレイヤーを非表示にすると、赤が消える（青は残る）。履歴は 1 手', !isRed(await seenL(page, 16, 2, 2)) && (await seenL(page, 16, 5, 2))[2] > 200 && /レイヤーの表示の切り替え/.test(await undoLabel(page)));
+  check('54a 非表示のレイヤーがあると、注意が出る（完了した絵に入らない）', /完了した絵に入りません/.test((await page.locator('.paint-layer-hint').textContent()) ?? '') && await page.locator('.paint-layer-hint').isVisible());
+  await page.keyboard.press('Control+z');
+  await away(page);
+  check('54a 元に戻す：赤が戻る。非表示の注意も消える', isRed(await seenL(page, 16, 2, 2)) && !(await page.locator('.paint-layer-hint').isVisible()));
+  await page.keyboard.press('Control+y');
+  await page.keyboard.press('Control+z');
+  // 不透明度：スライダーを離したとき 1 手
+  const nBefore = await page.locator('.paint-undo').getAttribute('title');
+  await page.locator('.paint-layer-opacity-range').fill('50');
+  await away(page);
+  const half = await seenL(page, 16, 5, 2);
+  check('54a 不透明度 50：青が半透明（下の市松が混ざって、青そのものでなくなる）。履歴は 1 手', half[2] > 100 && (half[0] > 60 || half[1] > 60) && /レイヤーの不透明度/.test(await undoLabel(page)) && (await undoLabel(page)) !== nBefore, JSON.stringify(half));
+  check('54a 一覧に不透明度（50%）が出る', (await layerRows(page))[0].meta === '50%');
+  await page.keyboard.press('Control+z');
+  check('54a 元に戻す：不透明度が 100 に戻る（スライダーの値も）', (await page.locator('.paint-layer-opacity-range').inputValue()) === '100' && (await layerRows(page))[0].meta === '');
+  // 名前の変更（ダブルクリック）
+  await rowByName(page, 'レイヤー 2').locator('.paint-layer-name').dblclick();
+  check('54a 名前をダブルクリックすると、その場で入力欄になり、フォーカスが入る', await page.locator('.paint-layer-name-input').isVisible() && (await page.evaluate(() => document.activeElement?.className)) === 'paint-layer-name-input');
+  await page.keyboard.type('青い点');
+  await page.keyboard.press('Escape');
+  check('54a Esc：名前の入力だけをやめる（名前は変わらず、ペイント画面は閉じない）', (await layerNames(page))[0] === 'レイヤー 2' && await page.locator('.paint-canvas').isVisible() && (await page.locator('.paint-layer-name-input').count()) === 0);
+  await rowByName(page, 'レイヤー 2').locator('.paint-layer-name').dblclick();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('青い点');
+  await page.keyboard.press('Enter');
+  check('54a Enter：名前が「青い点」になる。履歴は 1 手', (await layerNames(page))[0] === '青い点' && /レイヤーの名前を変更/.test(await undoLabel(page)), JSON.stringify(await layerNames(page)));
+  // 複製・並べ替え・結合
+  await lact(page, 'duplicate');
+  rows = await layerRows(page);
+  check('54a ［複製］：「青い点 のコピー」が上にできて、作業中になる', rows.length === 3 && rows[0].name === '青い点 のコピー' && rows[0].selected, JSON.stringify(rows));
+  await lact(page, 'down');
+  check('54a ［下へ］：作業中のレイヤー（コピー）が 1 つ下へ動き、作業中のままついていく', JSON.stringify((await layerRows(page)).map((r) => [r.name, r.selected])) === JSON.stringify([['青い点', false], ['青い点 のコピー', true], ['レイヤー 1', false]]));
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  check('54a 元に戻す 2 回：複製も並べ替えも戻り、2 枚になる', (await layerRows(page)).length === 2, `${JSON.stringify(await layerRows(page))} ${await undoLabel(page)}`);
+  const hMerge = await flatHash(page);
+  await lact(page, 'merge-down');
+  rows = await layerRows(page);
+  check('54a ［下と結合］：1 枚になり、見たままの絵は変わらない（不透明で重なりなし）', rows.length === 1 && rows[0].name === 'レイヤー 1' && (await flatHash(page)) === hMerge, JSON.stringify(rows));
+  await page.keyboard.press('Control+z');
+  check('54a 元に戻す：2 枚に戻る', (await layerRows(page)).length === 2);
+  // 中身のあるレイヤーの削除は確かめる（戻る→そのまま）。空のレイヤーは確かめない
+  await lact(page, 'delete');
+  const ask = topModal(page);
+  check('54a ［削除］：中身があるレイヤーは、確かめる（「戻る」でそのまま）', /削除しますか/.test((await ask.textContent()) ?? ''), (await ask.textContent())?.slice(0, 80));
+  await ask.locator('footer button:has-text("戻る")').click();
+  await page.waitForTimeout(250);
+  check('54a 「戻る」を選んだら、レイヤーは減らない', (await layerRows(page)).length === 2);
+  await lact(page, 'delete');
+  await topModal(page).locator('footer button:has-text("削除")').click();
+  await page.waitForTimeout(250);
+  rows = await layerRows(page);
+  check('54a 確かめて削除：1 枚になり、下のレイヤー（レイヤー 1）が作業中。元に戻すで戻る', rows.length === 1 && rows[0].selected && rows[0].name === 'レイヤー 1');
+  await page.keyboard.press('Control+z');
+  check('54a 元に戻す：削除したレイヤーが戻る（青も戻る）', (await layerRows(page)).length === 2 && (await seenL(page, 16, 5, 2))[2] > 200);
+  await lact(page, 'add');
+  await lact(page, 'delete');
+  check('54a 空のレイヤーは、確かめずに消える', (await layerRows(page)).length === 2 && (await page.locator('.modal-backdrop').count()) === 2);
+  await lact(page, 'merge-all');
+  check('54a ［すべて結合］：1 枚になる。元に戻すで戻る', (await layerRows(page)).length === 1);
+  await page.keyboard.press('Control+z');
+  check('54a 元に戻す：2 枚に戻る', (await layerRows(page)).length === 2);
+  await page.screenshot({ path: `${SHOTS}/91-layers-two.png` });
+  await page.context().close();
+}
+
+console.log('== 54b. レイヤーの上限（8 枚）：9 枚目は断り、理由が見える形で出る（読み上げと二重にしない）。状態が変われば消える');
+{
+  const page = await newPage();
+  await openNewPaint(page);
+  await layersTab(page);
+  for (let i = 0; i < 7; i++) await lact(page, 'add');
+  check('54b 8 枚まで足せる', (await layerRows(page)).length === 8);
+  check('54b 8 枚で、一覧は枠の中でスクロールする（パネルが押し広げられない）', await page.locator('.paint-layer-list').evaluate((e) => e.scrollHeight > e.clientHeight && e.clientHeight <= 130));
+  const undo8 = await undoLabel(page);
+  await lact(page, 'add');
+  const note = page.locator('.paint-layer-note');
+  const text = ((await note.textContent()) ?? '').trim();
+  check('54b 9 枚目：足されず、断りの理由（8 枚までです）が画面に出る', (await layerRows(page)).length === 8 && await note.isVisible() && /8 枚までです/.test(text), text);
+  check('54b 履歴は増えない', (await undoLabel(page)) === undo8);
+  await page.waitForTimeout(120);
+  const live = (await liveText(page)).trim();
+  check('54b 読み上げ（ライブ領域）には同じ理由が 1 回だけ。画面の断りの欄は、読み上げの欄ではない（role も aria-live もない）', live === text && !(await note.getAttribute('role')) && !(await note.getAttribute('aria-live')) && (await note.evaluate((e) => e.closest('[aria-live]') === null)), live);
+  await lact(page, 'duplicate');
+  check('54b 複製も 8 枚で断る', (await layerRows(page)).length === 8 && /8 枚まで/.test((await note.textContent()) ?? ''));
+  await page.screenshot({ path: `${SHOTS}/92-layers-eight.png` });
+  await rowByName(page, 'レイヤー 3').click();
+  check('54b 別のレイヤーを選ぶと、古い断りは消える', !(await note.isVisible()));
+  await lact(page, 'add');
+  check('54b 断りが出る → 元に戻す → 消える', await note.isVisible());
+  await page.keyboard.press('Control+z');
+  check('54b 元に戻したら、断りは消える', !(await note.isVisible()));
+  await lact(page, 'add');
+  await lact(page, 'delete');
+  check('54b 削除して 7 枚になったら、断りは消える', (await layerRows(page)).length === 7 && !(await note.isVisible()));
+  await page.context().close();
+}
+
+console.log('== 54c. レイヤーのパネル（キーボードだけ）：ショートカット・一覧の矢印・Space・F2・Delete・Alt+矢印・Esc。一覧のキーが絵の選択に届かない');
+{
+  const page = await newPage();
+  await openNewPaint(page);
+  await setPrimary(page, '#ff0000');
+  await click(page, 16, 2, 2);
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Control+Shift+N');
+  check('54c Ctrl+Shift+N：レイヤーが足される', (await layerRows(page)).length === 2);
+  await page.keyboard.press('Control+j');
+  check('54c Ctrl+J：複製（3 枚）', (await layerRows(page)).length === 3);
+  await page.keyboard.press('Alt+[');
+  check('54c Alt+[：作業中が 1 つ下へ', JSON.stringify((await layerRows(page)).map((r) => r.selected)) === '[false,true,false]');
+  await page.keyboard.press('Alt+]');
+  await page.keyboard.press('Control+[');
+  check('54c Ctrl+[：作業中のレイヤーが 1 つ下へ動く', JSON.stringify((await layerRows(page)).map((r) => r.selected)) === '[false,true,false]');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+e');
+  check('54c Ctrl+E：下と結合（2 枚）', (await layerRows(page)).length === 2);
+  await page.keyboard.press('Control+z');
+  await layersTab(page);
+  const tabs = (await layerRows(page)).map((r) => r.tab);
+  check('54c 一覧は roving tabindex：Tab で止まる行は、作業中の 1 行だけ', tabs.filter((v) => v === 0).length === 1 && (await layerRows(page))[tabs.indexOf(0)].selected, JSON.stringify(tabs));
+  await page.locator('.paint-layer-row[aria-selected=true]').focus();
+  await page.keyboard.press('ArrowDown');
+  check('54c ↓：作業中のレイヤーが 1 つ下へ替わり、フォーカスもついていく', (await layerRows(page))[1].selected && (await page.evaluate(() => document.activeElement?.getAttribute('aria-selected'))) === 'true');
+  await page.keyboard.press('End');
+  check('54c End：いちばん下へ', (await layerRows(page))[2].selected);
+  await page.keyboard.press('Home');
+  check('54c Home：いちばん上へ', (await layerRows(page))[0].selected);
+  await page.keyboard.press('ArrowUp');
+  check('54c いちばん上で ↑：動かない（循環しない）', (await layerRows(page))[0].selected);
+  await page.keyboard.press(' ');
+  const r1 = await layerRows(page);
+  check('54c Space：表示の切り替え（作業中の行が非表示になる）。作業中は替わらない', !r1[0].visible && r1[0].selected && r1.length === 3);
+  await page.keyboard.press(' ');
+  await page.keyboard.press('F2');
+  check('54c F2：名前の入力が出る。Enter は絵の描画・［完了］にならない', await page.locator('.paint-layer-name-input').isVisible());
+  await page.keyboard.type('x');
+  await page.keyboard.press('Enter');
+  check('54c Enter で名前が確定する（ペイント画面は開いたまま・名前が変わる）', (await page.locator('.paint-canvas').isVisible()) && (await layerNames(page)).some((n) => /x$/.test(n)), JSON.stringify(await layerNames(page)));
+  await page.locator('.paint-layer-row[aria-selected=true]').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  check('54c 名前の入力中の Esc：入力だけをやめる（ペイント画面は閉じず、確認も出ない）', (await page.locator('.paint-layer-name-input').count()) === 0 && await page.locator('.paint-canvas').isVisible() && (await page.locator('.modal-backdrop').count()) === 2);
+  check('54c Esc のあと、フォーカスは一覧の行に戻る', (await page.evaluate(() => document.activeElement?.className ?? '')).includes('paint-layer-row'));
+  await page.keyboard.press('Alt+ArrowDown');
+  check('54c Alt+↓：作業中のレイヤーが 1 つ下へ動く（並べ替え）', JSON.stringify((await layerRows(page)).map((r) => r.selected)) === '[false,true,false]');
+  // 一覧の Delete は、絵の選択の削除にならない：中身のあるレイヤー（レイヤー 1）で Delete → 確認が出る（絵の削除なら確認は出ない）
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('End');
+  await page.locator('.paint-layer-row[aria-selected=true]').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(200);
+  const asked = /削除しますか/.test((await topModal(page).textContent()) ?? '');
+  check('54c 一覧で Delete：レイヤーの削除（中身があるので確認が出る）。選択した絵の削除にはならない', asked);
+  if (asked) await topModal(page).locator('footer button:has-text("戻る")').click();
+  await page.waitForTimeout(200);
+  check('54c 「戻る」で、レイヤーは減らず、絵の赤は残っている', isRed(await seenL(page, 16, 2, 2)) && (await layerRows(page)).length === 3);
+  const sb = await page.locator('.paint-stage').boundingBox();
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.waitForTimeout(150);
+  check('54c 選択範囲（すべて選択）は、一覧の操作で消えない（座標の行に「選択 16 × 16」が出る）', /選択 16 × 16/.test((await page.locator('.paint-coords').textContent()) ?? ''), (await page.locator('.paint-coords').textContent()) ?? '');
+  // 名前の入力中に、キャンバスを押して外れても、フォーカスは押した先（キャンバス）にある（一覧の行へ奪い返さない）
+  await page.locator('.paint-layer-row[aria-selected=true]').focus();
+  await page.keyboard.press('F2');
+  await page.locator('.paint-stage').click({ position: { x: 5, y: 5 }, force: true });
+  await page.waitForTimeout(150);
+  check('54c 名前の入力中にキャンバスを押すと、入力は閉じ、フォーカスはキャンバスにある（一覧の行に奪われない）', (await page.locator('.paint-layer-name-input').count()) === 0 && (await page.evaluate(() => document.activeElement?.className ?? '')).includes('paint-stage'), await page.evaluate(() => document.activeElement?.className ?? ''));
+  await page.context().close();
+}
+
+console.log('== 54d. 操作 × 保存して開き直す：どの操作のあとに保存して開き直しても、見える絵が一致し（FNV）、レイヤーの構成が仕様どおり戻る／戻らない');
+{
+  const cases = [
+    { key: 'draw4', label: '4 枚目を足して描く', expect: { count: 4 }, op: async (page) => { await lact(page, 'add'); await setPrimary(page, '#ffff00'); await click(page, 16, 11, 2); } },
+    { key: 'dup', label: '複製', expect: { count: 4 }, op: async (page) => { await lact(page, 'duplicate'); } },
+    { key: 'del', label: '削除（中身あり）', expect: { count: 2 }, op: async (page) => { await lact(page, 'delete'); await topModal(page).locator('footer button:has-text("削除")').click(); await page.waitForTimeout(200); } },
+    { key: 'move', label: '並べ替え（下へ）', expect: { count: 3, order: ['レイヤー 1', 'レイヤー 3', 'レイヤー 2'] }, op: async (page) => { await lact(page, 'down'); } },
+    { key: 'mergeDown', label: '下と結合', expect: { count: 2 }, op: async (page) => { await lact(page, 'merge-down'); } },
+    { key: 'mergeAll', label: 'すべて結合（チャンクなし）', expect: { count: 0 }, op: async (page) => { await lact(page, 'merge-all'); } },
+    { key: 'hide', label: '2 枚目を非表示', expect: { count: 3, hidden: 'レイヤー 2' }, op: async (page) => { await rowByName(page, 'レイヤー 2').locator('.paint-layer-eye').click(); } },
+    { key: 'opacity', label: '3 枚目の不透明度 50', expect: { count: 3, opacity: ['レイヤー 3', 50] }, op: async (page) => { await page.locator('.paint-layer-opacity-range').fill('50'); } },
+    { key: 'rename', label: '名前の変更', expect: { count: 3, names: ['レイヤー 1', 'レイヤー 2', '青'] }, op: async (page) => { await rowByName(page, 'レイヤー 3').locator('.paint-layer-name').dblclick(); await page.keyboard.press('Control+a'); await page.keyboard.type('青'); await page.keyboard.press('Enter'); } },
+    { key: 'hiddenEdit', label: '非表示のレイヤーだけを描き直す（見える絵は同じ）', expect: { count: 3, hidden: 'レイヤー 2', alphaMore: ['レイヤー 2', 1] }, op: async (page) => { await rowByName(page, 'レイヤー 2').locator('.paint-layer-eye').click(); await rowByName(page, 'レイヤー 2').click(); await setPrimary(page, '#00ff00'); await click(page, 16, 12, 12); } },
+    { key: 'resize', label: 'キャンバスを 32 に（全レイヤー）', expect: { count: 3, canvas: 32 }, op: async (page) => { await page.locator('#paint-tab-image').click(); await page.locator('.paint-image select[aria-label="キャンバスの大きさ"]').selectOption('32'); await page.locator('.paint-image button:has-text("大きさを変える")').click(); await page.waitForTimeout(250); } },
+    { key: 'flip', label: '左右反転（全レイヤー）', expect: { count: 3 }, op: async (page) => { await page.locator('#paint-tab-image').click(); await page.locator('.paint-image button:has-text("左右反転")').click(); } },
+    { key: 'trim', label: '余白をカット（全レイヤーを同じだけ）', expect: { count: 3 }, op: async (page) => { await page.locator('#paint-tab-image').click(); await page.locator('.paint-image button:has-text("余白をカット")').click(); } },
+    { key: 'outline', label: '縁取りを別のレイヤーに', expect: { count: 4, has: '縁取り' }, op: async (page) => { await page.locator('#paint-tab-image').click(); const d = page.locator('.paint-fx'); await d.locator('summary').click(); await d.locator('[data-fx=outline-apply]').click(); await page.waitForTimeout(200); } },
+  ];
+  const results = [];
+  for (const c of cases) {
+    const page = await newPage();
+    await openNewPaint(page);
+    await buildThree(page);
+    await layersTab(page);
+    await c.op(page);
+    await page.locator('.paint-stage').focus();
+    const flatBefore = await flatHash(page);
+    const rowsBefore = await layerRows(page);
+    await finishPaint(page);
+    await page.locator('.icon-options input[type=checkbox]').last().check();
+    await apply(page);
+    await page.waitForTimeout(500);
+    const id = (await lib(page, 'return hook.ids();'))[0];
+    const info = await layerInfo(page, id);
+    const ex = c.expect;
+    const problems = [];
+    if (info.flat !== flatBefore) problems.push(`保存した絵が、画面の絵と違う（${info.flat} / ${flatBefore}）`);
+    if (ex.count === 0) {
+      if (info.chunk !== 'none') problems.push(`チャンクが残っている（${info.chunk}）`);
+    } else {
+      if (info.kind !== 'layers' || info.composite !== true) problems.push(`チャンクが読めない・合成が絵と合わない（${info.kind}）`);
+      if (info.count !== ex.count) problems.push(`枚数が違う（${info.count}）`);
+      if (ex.canvas && info.canvas !== ex.canvas) problems.push(`キャンバスが違う（${info.canvas}）`);
+      if (ex.order && JSON.stringify(info.layers?.map((l) => l.name)) !== JSON.stringify(ex.order)) problems.push(`並びが違う（${JSON.stringify(info.layers?.map((l) => l.name))}）`);
+      if (ex.names && JSON.stringify(info.layers?.map((l) => l.name)) !== JSON.stringify(ex.names)) problems.push(`名前が違う（${JSON.stringify(info.layers?.map((l) => l.name))}）`);
+      if (ex.hidden && info.layers?.find((l) => l.name === ex.hidden)?.visible !== false) problems.push('非表示が保存されていない');
+      if (ex.opacity && info.layers?.find((l) => l.name === ex.opacity[0])?.opacity !== ex.opacity[1]) problems.push('不透明度が保存されていない');
+      if (ex.has && !info.layers?.some((l) => l.name === ex.has)) problems.push(`${ex.has} がない`);
+      if (ex.alphaMore && !(info.layers?.find((l) => l.name === ex.alphaMore[0])?.alpha > ex.alphaMore[1])) problems.push('非表示のレイヤーの描き足しが、チャンクに入っていない');
+    }
+    if (info.outChunk !== 'none' || JSON.stringify(info.options.paint) !== JSON.stringify({ v: 1, canvas: ex.canvas ?? 16 })) problems.push('出力の画像にチャンクがある、または options が変わった');
+    // 開き直す：ライブラリから → ［描いて編集…］。見える絵が同じで、レイヤーの構成が仕様どおり
+    await openFromLibrary(page);
+    await page.click('.icon-paint-edit');
+    await page.waitForSelector('.paint-canvas');
+    await page.waitForTimeout(500);
+    await layersTab(page);
+    const rowsAfter = await layerRows(page);
+    const flatAfter = await flatHash(page);
+    if (flatAfter !== flatBefore) problems.push(`開き直した絵が違う（${flatAfter} / ${flatBefore}）`);
+    if (ex.count === 0) {
+      if (rowsAfter.length !== 1) problems.push(`開き直しで 1 枚にならない（${rowsAfter.length}）`);
+    } else if (JSON.stringify(rowsAfter.map((r) => [r.name, r.visible])) !== JSON.stringify(rowsBefore.map((r) => [r.name, r.visible]))) {
+      problems.push(`開き直したレイヤーの構成が違う（${JSON.stringify(rowsAfter.map((r) => [r.name, r.visible]))} / ${JSON.stringify(rowsBefore.map((r) => [r.name, r.visible]))}）`);
+    }
+    results.push({ key: c.key, label: c.label, problems, count: info.count ?? 0, chunk: info.chunk });
+    check(`54d ${c.label}：保存して開き直すと、見える絵が一致し、構成が仕様どおり（${info.count ? info.count + ' 枚のチャンク' : 'チャンクなし・1 枚'}）`, problems.length === 0, problems.join(' / '));
+    await page.context().close();
+  }
+  console.log('      操作 × 保存して開き直す：' + results.map((r) => `${r.key}=${r.problems.length === 0 ? 'OK' : 'NG'}(${r.count})`).join(' '));
+}
+
+console.log('== 54e. 縁取り・影を別のレイヤーに作る：既定は入。1 枚のときも使える。プレビューは合成で見せる。切れば、これまでどおり中に書く');
+{
+  const page = await newPage();
+  await openNewPaint(page);
+  await setPrimary(page, '#ff0000');
+  await page.keyboard.press('r');
+  await page.locator('.paint-tool-settings select').last().selectOption('fill').catch(() => undefined);
+  await drag(page, 16, [[5, 5], [9, 9]]);
+  await page.locator('#paint-tab-image').click();
+  const fx = page.locator('.paint-fx');
+  await fx.locator('summary').click();
+  const box = fx.locator('[data-fx=new-layer]');
+  check('54e ［新しいレイヤーに作る（下に）］のチェックがあり、既定は入', await box.isChecked() && /下に/.test((await fx.locator('.paint-fx-newlayer').textContent()) ?? ''));
+  const h0 = await flatHash(page);
+  await fx.locator('[data-fx=outline-preview]').click();
+  const hPrev = await flatHash(page);
+  check('54e プレビューは合成の段階で出る（絵が変わる）。まだレイヤーは作らない（1 枚のまま）', hPrev !== h0 && (await layerRows(page)).length === 1);
+  await fx.locator('[data-fx=outline-apply]').click();
+  await page.waitForTimeout(250);
+  await layersTab(page);
+  const rows = await layerRows(page);
+  check('54e ［適用］：作業中のレイヤーの下に「縁取り」ができ、作業中は元のレイヤーのまま。履歴は 1 手', rows.length === 2 && rows[1].name === '縁取り' && rows[0].name === 'レイヤー 1' && rows[0].selected && /縁取り/.test(await undoLabel(page)), JSON.stringify(rows));
+  check('54e 適用後の絵は、プレビューと同じ', (await flatHash(page)) === hPrev);
+  await page.keyboard.press('Control+z');
+  check('54e 元に戻す：1 枚に戻り、絵も元に戻る', (await layerRows(page)).length === 1 && (await flatHash(page)) === h0);
+  // 影も
+  await page.locator('#paint-tab-image').click();
+  await fx.locator('[data-fx=shadow-apply]').click();
+  await page.waitForTimeout(250);
+  check('54e 影：「影」レイヤーができる', (await layerNames(page)).includes('影'));
+  await page.keyboard.press('Control+z');
+  // チェックを切ると、これまでどおり作業中のレイヤーの中に書く（レイヤーは増えない）
+  await page.locator('#paint-tab-image').click();
+  await box.uncheck();
+  await fx.locator('[data-fx=outline-apply]').click();
+  await page.waitForTimeout(250);
+  check('54e チェックを切ると、レイヤーは増えない（1 枚のまま）', (await layerRows(page)).length === 1 && (await flatHash(page)) === hPrev);
+  await page.keyboard.press('Control+z');
+  // 中身がないレイヤーでは断る（空のレイヤーを作らない）
+  await box.check();
+  await page.locator('#paint-tab-layers').click();
+  await lact(page, 'add');
+  await page.locator('#paint-tab-image').click();
+  await fx.locator('[data-fx=outline-apply]').click();
+  await page.waitForTimeout(200);
+  check('54e 中身のないレイヤーでは断り、理由が［画像］タブの縁取り・影の欄に出る（空のレイヤーは作らない）', (await layerRows(page)).length === 2 && await fx.locator('.paint-fx-layer-refused').isVisible() && /中身がありません/.test((await fx.locator('.paint-fx-layer-refused').textContent()) ?? ''), (await fx.locator('.paint-fx-layer-refused').textContent()) ?? '');
+  await page.screenshot({ path: `${SHOTS}/93-fx-new-layer.png` });
+  await page.locator('#paint-tab-layers').click();
+  await page.locator('#paint-tab-image').click();
+  check('54e タブを行き来しても、断りは、状態が変わるまで（まだ中身がないあいだ）出ている', await fx.locator('.paint-fx-layer-refused').isVisible());
+  await page.keyboard.press('Control+z');
+  check('54e 元に戻すで、断りは消える', !(await fx.locator('.paint-fx-layer-refused').isVisible()));
+  await page.context().close();
+}
+
+console.log('== 54f. スタンプ・文字の確定の置き先：既定は新しいレイヤー（「スタンプ」「文字」）。切れば作業中のレイヤーに焼き込む。置いている間の見た目と確定後は同じ');
+{
+  const page = await newPage();
+  await openNewPaint(page, 32);
+  await setPrimary(page, '#ff0000');
+  await click(page, 32, 2, 2);
+  await page.keyboard.press('s');
+  await pickIconStamp(page);
+  await page.waitForTimeout(250);
+  const hPlacing = await flatHash(page);
+  await layersTab(page);
+  check('54f ［スタンプ・文字は新しいレイヤーに置く］は既定で入', await page.locator('[data-layer=place-new]').isChecked());
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(250);
+  let rows = await layerRows(page);
+  check('54f 確定：作業中のレイヤーの上に「スタンプ」ができて、作業中になる。置いていた間の見た目と同じ', rows.length === 2 && rows[0].name === 'スタンプ' && rows[0].selected && (await flatHash(page)) === hPlacing, JSON.stringify(rows));
+  check('54f 確定は履歴の 1 手で、元に戻すで置く前（1 枚）に戻る', /スタンプの確定/.test(await undoLabel(page)));
+  await page.keyboard.press('Control+z');
+  check('54f 元に戻す：1 枚に戻り、置いていたものも残らない', (await layerRows(page)).length === 1 && (await page.locator('.paint-stage').getAttribute('data-placed')) === '');
+  // 文字
+  await page.keyboard.press('t');
+  const p = await cell(page, 20, 10, 32);
+  await page.mouse.click(p.x, p.y);
+  await page.locator('.paint-text-input').fill('あ');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(250);
+  check('54f 文字：「文字」レイヤーができる', (await layerNames(page)).includes('文字'));
+  // 切ると、作業中のレイヤーに焼き込む
+  await page.keyboard.press('Control+z');
+  await page.locator('[data-layer=place-new]').uncheck();
+  await page.keyboard.press('s');
+  await page.mouse.click((await cell(page, 20, 20, 32)).x, (await cell(page, 20, 20, 32)).y);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(250);
+  check('54f チェックを切ると、レイヤーは増えない（作業中のレイヤーに焼き込む）', (await layerRows(page)).length === 1);
+  await page.screenshot({ path: `${SHOTS}/94-stamp-new-layer.png` });
+  await page.context().close();
+}
+
+console.log('== 54g. 切り替え・削除・結合のとき：浮いた選択・置いているもの・プレビュー・キーボードのカーソルは、先に確定／捨てる');
+{
+  const page = await newPage();
+  await openNewPaint(page);
+  await setPrimary(page, '#ff0000');
+  await click(page, 16, 2, 2);
+  await page.keyboard.press('Control+Shift+N');
+  await layersTab(page);
+  // 下のレイヤーへ移って、赤の点を選択して動かす（浮いた選択）
+  await rowByName(page, 'レイヤー 1').click();
+  await page.keyboard.press('m');
+  await drag(page, 16, [[1, 1], [3, 3]]);
+  await drag(page, 16, [[2, 2], [6, 6]]);
+  const hFloat = await flatHash(page);
+  // 上のレイヤーへ切り替える：浮いた選択は、元（下）のレイヤーに確定する
+  await rowByName(page, 'レイヤー 2').click();
+  await page.waitForTimeout(250);
+  check('54g 切り替え：見た目は変わらない（浮いた選択が下のレイヤーに確定した）。選択範囲は残る', (await flatHash(page)) === hFloat);
+  check('54g 切り替えのとき、キーボードのカーソルは消える', (await page.locator('.paint-stage').getAttribute('data-cursor')) === '');
+  await rowByName(page, 'レイヤー 1').locator('.paint-layer-eye').click();
+  await away(page);
+  check('54g 動かした赤は、下のレイヤー（レイヤー 1）の中身：そのレイヤーを隠すと消える', !isRed(await seenL(page, 16, 6, 6)));
+  await page.keyboard.press('Control+z');
+  // キーボードのカーソルは、レイヤー操作で消える
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('Control+ArrowRight');
+  check('54g 前提：キーボードのカーソルが出る', (await page.locator('.paint-stage').getAttribute('data-cursor')) !== '');
+  await page.keyboard.press('Control+Shift+N');
+  check('54g レイヤーを足すと、キーボードのカーソルは消える', (await page.locator('.paint-stage').getAttribute('data-cursor')) === '');
+  // 色の変更のプレビューは、レイヤーの操作で捨てる
+  await page.locator('#paint-tab-adjust').click();
+  await page.locator('.paint-adjust input[type=range]').first().fill('120');
+  await page.waitForTimeout(150);
+  await page.locator('#paint-tab-layers').click();
+  await lact(page, 'add');
+  await page.locator('#paint-tab-adjust').click();
+  check('54g プレビューが出たままでも、レイヤーの操作が済むとプレビューは捨てられ、スライダーは 0 に戻る', (await page.locator('.paint-adjust input[type=range]').first().inputValue()) === '0');
+  await page.context().close();
+}
+
+console.log('== 54h. 1366×700 のレイアウト（日本語・English・暗い色）：レイヤーのパネルを足しても、上の帯・下の帯・キャンバスの高さ・既存の操作が押し出されない');
+{
+  for (const v of [{ name: 'ja', o: {} }, { name: 'en', o: { en: true } }, { name: 'en-dark', o: { en: true, dark: true } }]) {
+    const page = await newPage(v.o);
+    await openNewPaint(page);
+    const m = () => page.evaluate(() => ({
+      top: document.querySelector('.paint-top').getBoundingClientRect().height,
+      main: document.querySelector('.paint-main').getBoundingClientRect().height,
+      foot: document.querySelector('.paint-status').getBoundingClientRect().height,
+      stage: document.querySelector('.paint-stage').getBoundingClientRect().height,
+      info: document.querySelector('.paint-info').getBoundingClientRect().top,
+      tools: [...document.querySelectorAll('.paint-tool')].every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; }),
+    }));
+    const one = await m();
+    await layersTab(page);
+    for (let i = 0; i < 3; i++) await lact(page, 'add');
+    await rowByName(page, v.o.en ? 'Layer 2' : 'レイヤー 2').locator('.paint-layer-name').dblclick();
+    await page.keyboard.type(v.o.en ? 'A very long layer name for the layout check' : 'とても長いレイヤーの名前をつけた場合の確認');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(250);
+    const four = await m();
+    check(`54h(${v.name}) レイヤーが 4 枚・長い名前でも、上の帯・下の帯・メインの高さが変わらない`, one.top === four.top && one.foot === four.foot && one.main === four.main && one.stage === four.stage && one.info === four.info, JSON.stringify({ one, four }));
+    const lay = await page.evaluate(() => {
+      const body = document.querySelector('.paint-tabbody').getBoundingClientRect();
+      const inside = (el) => { const r = el.getBoundingClientRect(); return r.top >= body.top - 1 && r.bottom <= body.bottom + 1 && r.right <= body.right + 1; };
+      const tabs = [...document.querySelectorAll('.paint-tab')].map((b) => b.scrollWidth <= b.clientWidth);
+      return { buttons: [...document.querySelectorAll('.paint-layer-btn')].every(inside), place: inside(document.querySelector('.paint-layer-place')), opacity: inside(document.querySelector('.paint-layer-opacity')), list: inside(document.querySelector('.paint-layer-list')), tabsFit: tabs.every(Boolean), hOverflow: document.querySelector('.paint-tabbody').scrollWidth > document.querySelector('.paint-tabbody').clientWidth + 1 };
+    });
+    check(`54h(${v.name}) レイヤーのタブ：4 つのタブの文字が切れず、一覧・不透明度・ボタン・置き先が、スクロールなしで表示領域の中に収まり、横にあふれない`, lay.buttons && lay.place && lay.opacity && lay.list && lay.tabsFit && !lay.hOverflow, JSON.stringify(lay));
+    const others = await page.evaluate(() => {
+      // 既存の区画（色・選択範囲の色・画像）の操作は、表示領域の外へ押し出されていない：プレビューの区画が見える
+      const pv = document.querySelector('.paint-preview-section').getBoundingClientRect();
+      const done = document.querySelector('footer button.primary').getBoundingClientRect();
+      return { preview: pv.bottom <= innerHeight, done: done.bottom <= innerHeight };
+    });
+    check(`54h(${v.name}) プレビュー・［完了］は、表示領域の中`, others.preview && others.done, JSON.stringify(others));
+    // 縁取り・影の区画を開いても、［選択］などが押し出されない（チェックが 1 行増えた分）
+    await page.locator('#paint-tab-image').click();
+    await page.locator('.paint-fx summary').click();
+    const fxm = await page.evaluate(() => { const b = document.querySelector('.paint-tabbody'); return { w: b.scrollWidth <= b.clientWidth + 1, selectBtn: document.querySelector('.paint-image .paint-actions button').getBoundingClientRect().bottom <= b.getBoundingClientRect().bottom }; });
+    check(`54h(${v.name}) ［画像］タブ：縁取り・影の区画を開いても、横にあふれず、［すべて選択］などが見える`, fxm.w && fxm.selectBtn, JSON.stringify(fxm));
+    await layersTab(page);
+    await page.screenshot({ path: `${SHOTS}/95-layers-${v.name}.png` });
+    await page.context().close();
+  }
+}
+
+console.log('== 54i. English：レイヤーのタブ・ボタン・断り・ショートカットの一覧・縁取り／影のチェック');
+{
+  const page = await newPage({ en: true });
+  await openNewPaint(page);
+  await layersTab(page);
+  check('54i タブは Layers。ボタンは Add / Duplicate / Delete / Up / Down / Merge down / Merge all', (await page.locator('#paint-tab-layers').textContent()) === 'Layers' && JSON.stringify(await page.locator('.paint-layer-btn').allTextContents()) === JSON.stringify(['Add', 'Duplicate', 'Delete', 'Up', 'Down', 'Merge down', 'Merge all']), JSON.stringify(await page.locator('.paint-layer-btn').allTextContents()));
+  check('54i 一覧の名前は Layer 1。不透明度は Opacity', (await layerNames(page))[0] === 'Layer 1' && /Opacity/.test((await page.locator('.paint-layer-opacity').textContent()) ?? ''));
+  for (let i = 0; i < 7; i++) await lact(page, 'add');
+  await lact(page, 'add');
+  check('54i 8 枚で足すと、英語で断る', /at most 8 layers/.test((await page.locator('.paint-layer-note').textContent()) ?? ''), (await page.locator('.paint-layer-note').textContent()) ?? '');
+  await page.keyboard.press('Control+Shift+N');
+  await page.waitForTimeout(150);
+  check('54i ショートカットでも、同じ英語の断り', /at most 8 layers/.test(await liveText(page)), await liveText(page));
+  await page.locator('[aria-label="Keyboard shortcuts"], button[title="Keyboard shortcuts"], .paint-status .icon-button').first().click().catch(() => undefined);
+  await page.waitForTimeout(250);
+  const help = (await topModal(page).textContent()) ?? '';
+  check('54i ショートカットの一覧に、レイヤーのキー（Ctrl+Shift+N / Ctrl+J / Ctrl+E・Ctrl+[ ]・Alt+[ ]・Ctrl+Shift+C）が英語で載る', /Ctrl\+Shift\+N/.test(help) && /Ctrl\+J/.test(help) && /Alt\+\[/.test(help) && /Ctrl\+Shift\+C/.test(help) && /layer/i.test(help) && /rename/i.test(help), help.slice(0, 200));
+  check('54i 一覧の Esc の説明に、レイヤーの名前を直しているときのことが載る', /renaming a layer/.test(help));
+  await page.locator('footer button.primary').last().click();
+  await page.locator('#paint-tab-image').click();
+  await page.locator('.paint-fx summary').click();
+  check('54i 縁取り・影のチェックは Create on a new layer (below)', /Create on a new layer \(below\)/.test((await page.locator('.paint-fx-newlayer').textContent()) ?? ''));
+  await page.screenshot({ path: `${SHOTS}/96-layers-en.png` });
+  await page.context().close();
 }
 
 await browser.close();

@@ -309,6 +309,27 @@ describe('履歴は、全レイヤーの状態を戻す。pixels は作業中の
   });
 });
 
+describe('履歴の量（SPEC §31.12。実測）', () => {
+  it('64px・8 枚で 300 回描く：履歴は上限（32MB）の中に収まり、古い手から捨てられる。残る手数は約 128 手（1 手が 1 枚の 8 倍）', () => {
+    const s = fresh(64);
+    for (let i = 1; i < MAX_LAYERS; i++) s.addLayer();
+    for (let i = 0; i < 300; i++) {
+      s.selectLayer(i % MAX_LAYERS);
+      s.setColor('primary', { r: i % 256, g: 80, b: 120, a: 255 });
+      dot(s, i % 64, (i * 7) % 64);
+    }
+    expect(s.history.bytes).toBeLessThanOrEqual(32 * 1024 * 1024);
+    expect(s.history.count).toBe(128); // 1 手 = 前後 2 つ × 8 枚 × 16KB = 256KB。32MB ÷ 256KB = 128
+    // 1 枚の絵は、これまでどおり 300 手が入る
+    const one = fresh(64);
+    for (let i = 0; i < 300; i++) {
+      one.setColor('primary', { r: i % 256, g: 80, b: 120, a: 255 });
+      dot(one, i % 64, (i * 7) % 64);
+    }
+    expect(one.history.count).toBe(300);
+  });
+});
+
 describe('見たままの絵（合成）', () => {
   it('flatten はレイヤーの整数の合成と 1 バイトも違わない。浮いた選択は作業中のレイヤーに重なる', () => {
     const s = fresh();
@@ -789,6 +810,22 @@ describe('［完了］で返すもの（チャンクと絵が同じ状態から�
     expect(s.doneResult().untouched).toBe(true);
     s.renameLayer(1, '別名');
     expect(s.doneResult().untouched).toBe(false);
+  });
+  it('レシピ：画素を描き換えたレイヤーは、書き出すときレシピが null になる。描き換えていないレイヤーは残る（画素と合わないレシピを書かない）', () => {
+    const recipe = { kind: 'text', text: 'あ', font: '', px: 12, bold: false, color: '#000000', outline: { width: 0, color: '#ffffff' }, smooth: 0, gap: 0, x: 0, y: 0 } as const;
+    const mk = () => new PaintSession(16, undefined, { layers: { active: 1, layers: [
+      { name: '文字', visible: true, opacity: 100, pixels: randomPixels(16, rng(1)), recipe },
+      { name: '上', visible: true, opacity: 100, pixels: randomPixels(16, rng(2)), recipe },
+    ] } });
+    const s = mk();
+    expect(s.doneResult().layers!.layers.map((l) => l.recipe !== null)).toEqual([true, true]);
+    dot(s, 3, 3); // 作業中（2 枚目）を描き換える
+    expect(s.doneResult().layers!.layers.map((l) => l.recipe !== null)).toEqual([true, false]);
+    s.undo();
+    expect(s.doneResult().layers!.layers.map((l) => l.recipe !== null)).toEqual([true, true]);
+    // 全レイヤーに効く操作（反転）では、両方
+    s.transform('flipH');
+    expect(s.doneResult().layers!.layers.map((l) => l.recipe !== null)).toEqual([false, false]);
   });
   it('開くとき：レイヤーの画素は複製して持つ（読んだ値を書き換えない）。作業中のレイヤーが選ばれている', () => {
     const lo = randomPixels(16, rng(1));

@@ -126,7 +126,7 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
     input.focus();
     input.select();
     let done = false;
-    const finish = (commit: boolean) => {
+    const finish = (commit: boolean, refocus = true) => {
       if (done) return;
       done = true;
       renaming = null;
@@ -139,7 +139,8 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
         if (at >= 0) session.renameLayer(at, value);
       }
       sync();
-      rows.get(id)?.focus();
+      // Enter・Esc で終えたときだけ、一覧の行へフォーカスを戻す（キャンバスなどを押して外れたときは、押した先のフォーカスを奪わない）
+      if (refocus) rows.get(id)?.focus();
     };
     input.addEventListener('keydown', (e) => {
       // 日本語の変換中の Enter・Esc は、変換のもの
@@ -154,7 +155,7 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
         finish(false);
       }
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => finish(true, false));
     cancel = () => finish(false);
   }
   let cancel: (() => void) | null = null;

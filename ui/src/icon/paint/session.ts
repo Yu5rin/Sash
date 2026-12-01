@@ -220,7 +220,7 @@ export class PaintSession {
   /** 開いたときの絵（見たままの絵）。 */
   private readonly initial: Pixels;
   /** 開いたときのレイヤー（画素・名前・表示・不透明度・レシピ。1 枚の絵は、その絵 1 枚）。「変わったか」の判定に使う。 */
-  private readonly initialLayers: Pick<Layer, 'name' | 'visible' | 'opacity' | 'recipe' | 'pixels'>[];
+  private readonly initialLayers: Pick<Layer, 'id' | 'name' | 'visible' | 'opacity' | 'recipe' | 'pixels'>[];
   private nextLayerId = 1;
   /**
    * 置いているもの（スタンプ・文字）を確定するときの置き先：true なら新しいレイヤー（作業中のレイヤーの上）、false なら作業中のレイヤー。
@@ -243,7 +243,7 @@ export class PaintSession {
     this.mirrorAxis = centerAxis(size);
     this.axisFor = size;
     this.initial = flatten(this.doc);
-    this.initialLayers = layerList(this.doc, this.implicitName()).map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, recipe: l.recipe, pixels: clonePixels(l.pixels) }));
+    this.initialLayers = layerList(this.doc, this.implicitName()).map((l) => ({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, recipe: l.recipe, pixels: clonePixels(l.pixels) }));
     this.textStyle = { font: '', px: defaultTextPx(size), bold: false, outlineWidth: 0, outlineColor: { ...WHITE }, gap: 0 };
     this.now = opts.now ?? (() => Date.now());
   }
@@ -1640,9 +1640,19 @@ export class PaintSession {
     dropFloating(copy);
     const pixels = flatten(copy);
     const layers = copy.layers && copy.layers.length >= 2
-      ? { active: copy.active ?? 0, layers: copy.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, pixels: l.pixels, recipe: l.recipe })) }
+      ? { active: copy.active ?? 0, layers: copy.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, pixels: l.pixels, recipe: this.recipeFor(l) })) }
       : null;
     return { pixels, layers, untouched: !this.changed };
+  }
+
+  /**
+   * 書き出すレシピ：開いたときから画素が変わっていないレイヤーだけ、レシピを残す（layers.ts の決まり：画素を直接描き換えたら null に戻す）。
+   * 画素と合わないレシピを書くと、レシピから描き直す将来の版が、描き足した分を黙って捨ててしまう。開いたあとに作ったレイヤーは、もともと null。
+   */
+  private recipeFor(l: Layer): Layer['recipe'] {
+    if (!l.recipe) return null;
+    const first = this.initialLayers.find((x) => x.id === l.id);
+    return first && equalPixels(first.pixels, l.pixels) ? l.recipe : null;
   }
 
   /** 見たままの絵（合成。選択があればその範囲の中）をコピーする（Ctrl+Shift+C）。浮いた選択があれば、その中身。 */
