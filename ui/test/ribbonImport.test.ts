@@ -124,12 +124,15 @@ describe('applyImport', () => {
     expect(store.images.size).toBe(0);
   });
 
-  it('右クリックメニューを取り込んでも、取り込み先に空の contextMenus は残らない', () => {
+  it('取り込んだ右クリックメニューを削除すると、取り込み先に空の contextMenus が残らない', () => {
     const store = target(`<customUI xmlns="${NS10}"><ribbon><tabs><tab id="tabMine" label="自分" /></tabs></ribbon></customUI>`);
     const doc = src();
-    applyImport(store, { doc, images: new Map() }, [pick(store, doc, 'ContextMenuCell')], opts);
+    const out = applyImport(store, { doc, images: new Map() }, [pick(store, doc, 'ContextMenuCell')], opts)!;
     expect(store.doc.querySelectorAll('contextMenu')).toHaveLength(1);
-    store.undo();
+    store.edit('other', (d) => {
+      d.querySelector('contextMenu')!.remove();
+      return out.added[0] ? [] : undefined;
+    });
     expect(store.text).not.toContain('contextMenus');
   });
 

@@ -2,7 +2,7 @@
 // 矢印キーで候補を移り、Enter で決める。名前のコピーと、組み込みコントロールとしての挿入もここからできる。
 
 import { app } from '../app';
-import { catalog, CONTEXT_MENU_JA, contextMenuCoverage, contextMenusOf, ensureLabels, favorites, inContextMenu, labelOf, labelStatus, recent, search, type CatalogEntry, type LabelState } from '../catalog/catalog';
+import { catalog, CONTEXT_MENU_JA, ensureLabels, favorites, labelOf, labelStatus, recent, search, type CatalogEntry, type LabelState } from '../catalog/catalog';
 import { copyText, findInsertSpot, notify, runEdit } from '../clipboard';
 import { debounce, h, svg } from '../dom';
 import { uiIcons } from '../icons';
@@ -11,6 +11,12 @@ import { describePrefetch, msoIcon, msoIconsEnabled, onMsoIconsLoaded, onPrefetc
 import type { IconPrefetchStatus } from '../bridge';
 import { openModal, openOnce, type ModalHandle } from './modal';
 import { t } from '../i18n';
+
+/** 右クリックメニューの中身の対応表（開くときに読み込む。起動時の読み込みを増やさないため）。 */
+type ContextIndex = typeof import('../catalog/contextMenuIndex');
+let contextIndex: ContextIndex | null = null;
+const inContextMenu = (id: string): boolean => contextIndex?.inContextMenu(id) ?? false;
+const contextMenusOf = (id: string): readonly string[] => contextIndex?.contextMenusOf(id) ?? [];
 
 export type CatalogMode = 'idMso' | 'imageMso';
 
@@ -71,7 +77,7 @@ export function labelNotice(state: LabelState, missing: number, listed: number):
   if (state === 'loading') return t('日本語名：Excel から取得しています…');
   if (state === 'failed') return t('日本語名：Excel から取得できませんでした（次に開いたときにもう一度試します）');
   if (state === 'idle') return t('日本語名：まだ取得していません');
-  if (listed > 0 && missing > 0) return t('日本語名がありません（Excel から取得できません）：{missing} 件 / {listed} 件', { missing, listed });
+  if (listed > 0 && missing > 0) return t('Excel から名前が届いていません：{missing} 件 / {listed} 件', { missing, listed });
   return null;
 }
 
@@ -206,7 +212,10 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
       const head = [...new Set(pinned)].map((id) => byId.get(id)).filter((c): c is CatalogEntry => c !== undefined && filter(c));
       list = [...head, ...list.filter((c) => !head.includes(c))];
     }
-    results.replaceChildren(...(list.length ? list.map(item) : [h('div', { class: 'panel-empty' }, t('見つかりませんでした。別の言葉で検索してください'))]));
+    // 絞り込みの中に見つからないときは、「すべて」なら何件あるかを添える（右クリックの中の項目に Paste がない、など）
+    const inAll = list.length === 0 && type && q ? search(q, () => true, 300).length : 0;
+    const empty = t('見つかりませんでした。別の言葉で検索してください') + (inAll > 0 ? ' ' + t('「すべて」の絞り込みなら {n} 件あります', { n: inAll }) : '');
+    results.replaceChildren(...(list.length ? list.map(item) : [h('div', { class: 'panel-empty' }, empty)]));
     const first = results.querySelector<HTMLElement>('.catalog-item');
     if (first) first.tabIndex = 0;
     showFull(focusedId ?? (current && list.some((c) => c.id === current) ? current : undefined));
@@ -216,10 +225,10 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
     status.textContent = t('{n} 件', { n: list.length }) + (list.length >= 240 ? t('（上位のみ表示）') : '') + (notice ? ` ・ ${notice}` : '');
     // 右クリックメニューは、一覧に中身がないものがある（セル・行・列など）ことを、見える場所に出す
     if (mode === 'idMso' && (type === 'contextMenu' || type === CONTEXT_ITEMS)) {
-      const cov = contextMenuCoverage();
+      const cov = contextIndex?.contextMenuCoverage() ?? { listed: 0, total: 0 };
       menuNote.textContent = type === 'contextMenu'
         ? t('右クリックメニューそのものの一覧です。セルなどの中に置く Cut・Copy などのコマンドは「右クリックの中の項目」から選べます。')
-        : t('Microsoft の一覧で、右クリックメニューの中にあるコントロールです。セル・行・列など従来型のメニューの中身は一覧になく（{listed} / {total} 個のメニューだけ載っています）、ここには出ません。', { listed: cov.listed, total: cov.total });
+        : t('Microsoft の一覧で、右クリックメニューの中にあるコントロールです。セル・行・列など従来型のメニューの中身は一覧になく（{listed} / {total} 個のメニューだけ載っています）、ここには出ません。見つからないときは「すべて」で探せます。', { listed: cov.listed, total: cov.total });
       menuNote.hidden = false;
     } else menuNote.hidden = true;
   };
@@ -337,6 +346,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   input.select();
   // 取得を始めてから最初の描画をする（「まだ取得していません」を一瞬出さないため）
   const fetching = ensureLabels(app.info.excelInstalled);
+  if (!contextIndex) void import('../catalog/contextMenuIndex').then((m) => { contextIndex = m; if (rerenderOpen === render) render(); });
   render();
   rerenderOpen = render;
   if (!iconListenerAdded) {

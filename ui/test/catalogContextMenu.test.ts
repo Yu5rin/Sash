@@ -1,8 +1,9 @@
 // idMso を選ぶ画面の、右クリックメニュー（0.5.4）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
+import { contextMenuCoverage, contextMenusOf, inContextMenu } from '../src/catalog/contextMenuIndex';
 import * as bridge from '../src/bridge';
-import { CONTEXT_MENU_JA, catalog, contextMenuCoverage, contextMenusOf, FALLBACK_LABELS, inContextMenu, knownIdMso, labelOf, labels, search } from '../src/catalog/catalog';
+import { CONTEXT_MENU_JA, catalog, FALLBACK_LABELS, knownIdMso, labelOf, labels, search } from '../src/catalog/catalog';
 import { ensureLabels } from '../src/catalog/catalog';
 import { CONTEXT_ITEMS, labelNotice, openCatalog } from '../src/dialogs/catalogDialog';
 
@@ -56,7 +57,7 @@ describe('日本語名', () => {
     expect(labelNotice('noExcel', 5, 5)).toContain('Excel が見つからない');
     expect(labelNotice('loading', 5, 5)).toContain('取得しています');
     expect(labelNotice('failed', 5, 5)).toContain('取得できませんでした');
-    expect(labelNotice('ok', 3, 10)).toContain('日本語名がありません（Excel から取得できません）');
+    expect(labelNotice('ok', 3, 10)).toContain('Excel から名前が届いていません');
     expect(labelNotice('ok', 3, 10)).toContain('3 件 / 10 件');
     expect(labelNotice('ok', 0, 10)).toBeNull();
   });
@@ -75,7 +76,8 @@ describe('画面', () => {
 
   const open = async (prefer: string) => {
     openCatalog('idMso', '', () => undefined, prefer);
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(document.body.querySelector('.catalog-item')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
     return document.body;
   };
 
@@ -126,5 +128,19 @@ describe('日本語名の取得（空の結果・失敗）', () => {
     await ensureLabels(true);
     await ensureLabels(true);
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('絞り込みで見つからないとき', () => {
+  afterEach(() => {
+    for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.replaceChildren();
+  });
+
+  it('「右クリックの中の項目」で PasteSpecialDialog が見つからないとき、「すべて」なら何件あるかを出す', async () => {
+    app.info = { ...app.info, excelInstalled: false };
+    openCatalog('idMso', 'PasteSpecialDialog', () => undefined, CONTEXT_ITEMS);
+    await vi.waitFor(() => expect(document.querySelector('.panel-empty')?.textContent ?? '').toContain('「すべて」の絞り込みなら'));
+    expect(document.body.textContent).toContain('見つからないときは「すべて」で探せます');
   });
 });

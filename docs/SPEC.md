@@ -2128,7 +2128,7 @@ Photoshop の「透明ピクセルをロック」に相当。上の道具の行�
 
 **報告：** 右クリックメニューを作って全部削除すると、Excel が起動時に「カスタム UI XML でエラーが見つかりました … 要素 '{http://schemas.microsoft.com/office/2009/07/customui}contextMenus' を空のまま残せません」と出す。
 
-**原因（特定できた）：** 最後の `contextMenu` を消しても親の `<contextMenus />` が残り、そのまま書き出していた。Excel は XSD で検証して読み込むので、子が必須の入れ物が空だと拒否する。ほかの編集経路（切り取り・まとめての削除・取り消された右クリックメニューのドロップで作りかけた入れ物）も、同じ形で空が残りうることを確かめた。
+**原因（特定できた）：** 最後の `contextMenu` を消しても親の `<contextMenus />` が残り、そのまま書き出していた。Excel は XSD で検証して読み込むので、子が必須の入れ物が空だと拒否する。ほかの編集経路（切り取り・まとめての削除）も、最後の `contextMenu` が消えれば同じ形で空が残る。取り消されたドロップは、取り消しのときに文書が作り直されるので、空は残らない（念のための試験だけある）。
 
 **確かめた規則（公式の XSD）：** `customUI.xsd`（2006/01）と `customui14.xsd`（2009/07）を入手して、子要素の `minOccurs` を機械的に調べた（出典：Microsoft の公式スキーマ。GitHub の Excel-DNA リポジトリに同梱されている写しを使った）。**子が 1 つ以上必要な入れ物**は次のとおり。
 
@@ -2164,10 +2164,13 @@ Photoshop の「透明ピクセルをロック」に相当。上の道具の行�
 
 **直し：**
 1. **右クリックの中の項目**：絞り込みに「右クリックの中の項目」を足した。Microsoft の一覧（Office 2019 の `excelcontrols.xlsx`。MIT License。`Tab Set` が `None (Context Menu)` の行）から、「右クリックメニュー → 中のコントロール」を `ui/src/catalog/contextMenuControls.json` にまとめた（51 のメニュー・877 組。推測では足していない）。出した項目には、入っているメニューの名前（先頭 1 つと「ほか n 件」）が出る。右クリックメニューの中のコントロールで［選ぶ］を押すと、この絞り込みで開く。右クリックメニューそのものを選ぶときは、これまでどおり「右クリックメニュー」の絞り込みで開く。
-2. **一覧が完全でないこと（確認できた限界）**：この一覧には、89 の右クリックメニューのうち 38 個（`ContextMenuCell`・`Row`・`Column`・`WorkbookPly`・`FormulaBar`・`PivotTable` など従来型のもの）の中身が載っていない。Excel の組み込みの `Paste` も、右クリックの中の項目としては載っておらず（載っているのは `PasteGalleryMini`）、Cut・Copy は図形・グラフなどのメニューの中身として載っている。**セルの右クリックメニューの中身は、この一覧からは分からない**。画面にその旨を出す（「セル・行・列など従来型のメニューの中身は一覧になく（51 / 89 個のメニューだけ載っています）」）。推測で足していない。出典は一覧の版が Office 2019 で、カタログ本体（より新しい版）と少し差がある（`Launch3DEditor` は、カタログにないので除いた）。Microsoft 365 の最新版のファイルは、入手できなかった。
+2. **一覧が完全でないこと（確認できた限界）**：この一覧には、89 の右クリックメニューのうち 38 個の中身が載っていない（`ContextMenu` を省いて書く：Workbook, FormulaBar, FormulaDropdown, Desktop, TitleBar, Previewer, CellLayout, Cell, RowLayout, Row, ColumnLayout, Column, DialogPly, MacroCell, XmlRangeLayout, XmlRange, ListRangeLayout, ListRange, PivotTable, DrawnObject, ActiveXControl, FormControl, OleObject, Curve, CurveNode, CurveSegment, ConnectorClassic, QueryLayout, Query, AutoFill, RightDragDrop, PhoneticEdit, PictureClassic, RowTouch, ColumnTouch, PivotTableTouch, PivotTableSimpleTouch, TimeSlicerLevel）。シート見出し（`ContextMenuWorkbookPly`）は載っていて、12 件の中身がある（`SheetInsertPage`・`SheetDelete`・`SheetRename` など）。Excel の組み込みの `Paste` も、右クリックの中の項目としては載っておらず（載っているのは `PasteGalleryMini`）、Cut・Copy は図形・グラフなどのメニューの中身として載っている。**セルの右クリックメニューの中身は、この一覧からは分からない**。画面にその旨を出す（「セル・行・列など従来型のメニューの中身は一覧になく（51 / 89 個のメニューだけ載っています）」）。推測で足していない。出典は一覧の版が Office 2019 で、カタログ本体（より新しい版）と少し差がある（`Launch3DEditor` は、カタログにないので除いた）。Microsoft 365 の最新版のファイルは、入手できなかった。
 3. **日本語名**：
    - Excel から取れた名前が最優先。取れないときの代わりに、確実な日本語名だけを持つ（`FALLBACK_LABELS`：Cut＝切り取り、Copy＝コピー、Paste＝貼り付け、Undo＝元に戻す、Redo＝やり直し、Bold＝太字、Italic＝斜体）。実機の `GetLabelMso` が同じ名前を返すかは確認できていない。
-   - 右クリックメニューそのものには、名前から意味が明らかなものにだけ（キャンバスの見出しと同じ表 `CONTEXT_MENU_JA` を使う。21 個）、**Excel の表示名ではない** Sash の説明を括弧つきで添える（`CONTEXT_MENU_JA`。例：`ContextMenuCell` →「（セル）」）。検索にも使える。意味がはっきりしないもの（`CellLayout`・`MacroCell`・`Previewer` など）は入れない。
-   - 日本語名がない項目には「日本語名なし」と出し、画面の下に理由を出す：Excel が見つからない／Excel から取得している／取得できなかった（次に開いたときにもう一度試す）／まだ取得していない／「日本語名がありません（Excel から取得できません）：n 件 / m 件」。
+   - 右クリックメニューそのものには、名前から意味が明らかなものにだけ（キャンバスの見出しと同じ表 `CONTEXT_MENU_JA` を使う。21 項目のうち、カタログにある右クリックメニューに付く説明は 20 個で、`ContextMenuPly` はキャンバスの見出し用の別名でカタログにない）、**Excel の表示名ではない** Sash の説明を括弧つきで添える（`CONTEXT_MENU_JA`。例：`ContextMenuCell` →「（セル）」）。検索にも使える。意味がはっきりしないもの（`CellLayout`・`MacroCell`・`Previewer` など）は入れない。
+   - 日本語名がない項目には「日本語名なし」と出し、画面の下に理由を出す：Excel が見つからない／Excel から取得している／取得できなかった（次に開いたときにもう一度試す）／まだ取得していない／「Excel から名前が届いていません：n 件 / m 件」（取れなかった理由までは断定しない）。
    - 取得の失敗後に、次回開いたときに取り直せるようにした。
 4. 試験：`catalogContextMenu.test.ts`（絞り込み・検索・日本語名の優先順位と代わりの名前・理由の文・画面の表示）。
+5. **起動時の読み込みの大きさ**：右クリックメニューの対応表（`contextMenuControls.json`、約 20 KB。コードを入れて約 28 KB）は、idMso を選ぶ画面を開くときに `import()` で読む（`catalog/contextMenuIndex.ts`。別のチャンク）。起動時に読む js+css（`index.html` から静的につながるファイルの合計）は、0.5.3 の 979,198 バイトに対して 0.5.4 は 987,345 バイト（+8,147 バイト）。増えた分は画面の文言・英語の辞書・空の入れ物の処理などのコードで、対応表は含まない（静的に読み込んでいた間は 1,006,882 バイトだった）。
+6. **2007 形式の文書**：`contextMenus` と Backstage は2010以降の形式にしかないので、貼り付け（入れ物を作り直す経路）とドロップは、2007 形式の文書には入れ物を作らず断る。取り込み（`ribbonImport`）は、これまでどおり選べなくしてある。`contextualTabs` は2007 形式にもあるので作ってよい。
+

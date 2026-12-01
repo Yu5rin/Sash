@@ -1,7 +1,7 @@
 // 空だと Excel が読み込めない入れ物（contextMenus・tabs・contextualTabs・commands）が、出力に残らないことのテスト（0.5.4）。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
-import { cut, paste, removeSelected } from '../src/clipboard';
+import { copy, cut, paste, removeSelected } from '../src/clipboard';
 import { drop, endDrag, startDrag } from '../src/dnd';
 import { lint, type LintContext } from '../src/lint';
 import { elementAt, emptyContainers, parseXml, pathOf, pruneEmptyContainers, type Path } from '../src/model';
@@ -115,7 +115,7 @@ describe('空の入れ物を残さない', () => {
     expect(store().selectedElement?.getAttribute('id')).toBe('b2');
   });
 
-  it('ドロップが断られて取り消されたときも、作りかけの contextMenus を残さない', () => {
+  it('ドロップが断られたときは、文書も contextMenus も変わらない', () => {
     // contextMenus を消してから、置けないもの（タブ）を右クリックメニューの一覧へ落とす
     store().edit('other', (doc) => {
       doc.querySelector('contextMenus')!.remove();
@@ -135,6 +135,32 @@ describe('空の入れ物を残さない', () => {
     });
     expect(has('contextMenus')).toBe(true);
     expect(emptyContainers(store().doc).size).toBe(1);
+  });
+});
+
+describe('2007 形式の文書には、2010 以降だけの入れ物を作らない', () => {
+  const NS07 = 'http://schemas.microsoft.com/office/2006/01/customui';
+  const open07 = () => app.open({ path: 'old.xlam', parts: [{ version: 'office2007', xml: `<customUI xmlns="${NS07}"><ribbon><tabs><tab id="t1" label="T1" /></tabs></ribbon></customUI>`, images: [] }] });
+
+  it('2010 形式でコピーした右クリックメニューは、貼り付けを断る（文書は変わらない）', () => {
+    store().select(at('[idMso="ContextMenuCell"]'), 'tree');
+    expect(copy()).toBe(true);
+    open07();
+    const before = store().text;
+    store().select([], 'tree');
+    expect(paste()).toBe(false);
+    expect(store().text).toBe(before);
+    expect(store().text).not.toContain('contextMenus');
+  });
+
+  it('右クリックメニューの一覧へのドロップも、Backstage へのドロップも、文書を変えない', () => {
+    open07();
+    const before = store().text;
+    startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'new', tag: 'contextMenu' });
+    drop('contextMenus', 0, 'palette' as never);
+    startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'new', tag: 'backstage' });
+    drop('backstage', 0, 'canvas');
+    expect(store().text).toBe(before);
   });
 });
 

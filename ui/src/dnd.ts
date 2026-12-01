@@ -3,7 +3,7 @@
 
 import { app } from './app';
 import { allowedInsertIndex, createElement, elementAt, ensureBackstage, ensureContextMenus, ensureTabs, insertAt, moveElement, pathOf, samePath, type Path } from './model';
-import { canContainEl, titleOf } from './schema';
+import { canContainEl, NAMESPACES, titleOf } from './schema';
 import { ABORT, reportRefusal, selectMany } from './store';
 import { elementsAt, moveManyReason, moveManyTo } from './multiEdit';
 import { t } from './i18n';
@@ -98,6 +98,8 @@ export function drop(parentPath: Path | null | 'contextMenus' | 'backstage', ind
   const tag = payload.kind === 'new' ? payload.tag : elementAt(store.doc, payload.path)?.localName ?? '';
   const label = payload.kind === 'new' ? t('{name}を追加', { name: titleOf(tag) }) : t('{name}を移動', { name: titleOf(tag) });
   store.edit(source, (doc) => {
+    // contextMenus・backstage は2010以降の形式にしかない。2007形式の文書には作らない
+    if ((parentPath === 'contextMenus' || parentPath === 'backstage') && doc.documentElement.namespaceURI === NAMESPACES.office2007) return ABORT;
     const parent =
       parentPath === null ? ensureTabs(doc)
       : parentPath === 'contextMenus' ? ensureContextMenus(doc)
@@ -130,6 +132,7 @@ function dropMany(paths: Path[], grabbed: Path, parentPath: Path | null | 'conte
   let failure: string | null = null;
   const grabbedIndex = paths.findIndex((p) => samePath(p, grabbed));
   store.edit(source, (doc) => {
+    if ((parentPath === 'contextMenus' || parentPath === 'backstage') && doc.documentElement.namespaceURI === NAMESPACES.office2007) return ABORT;
     const parent =
       parentPath === null ? ensureTabs(doc)
       : parentPath === 'contextMenus' ? ensureContextMenus(doc)

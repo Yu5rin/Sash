@@ -4,7 +4,7 @@
 
 import { app } from './app';
 import { allowedInsertIndex, canDuplicate, childElements, createElement, duplicateElement, elementAt, ensureContextMenus, ensureContextualTabs, importElement, parseXml, pathOf, renameDuplicateIds, samePath, serialize, usedIds, type Path } from './model';
-import { canContainEl, defFor, titleOf } from './schema';
+import { canContainEl, defFor, NAMESPACES, titleOf } from './schema';
 import { ABORT, selectMany, type Change, type EditResult, type Source } from './store';
 import { applyBulkAttr, bulkLabel, supporting } from './bulkEdit';
 import { deleteMany, duplicateMany, moveBlock, moveBlockReason, moveToNewGroup, newGroupReason } from './multiEdit';
@@ -194,6 +194,8 @@ function insertClip(clips: Clip[], source: Source): boolean {
   // 右クリックメニュー・タブセットは、最後の1つを消すと入れ物（contextMenus・contextualTabs）ごと外れる（空だと Excel が読めないため）。
   // 入れ物がなくなっていても貼り付けられるよう、置き場所がなければ入れ物を作ってそこへ置く（作るのは編集の中。置けなければ一緒に取り消す）
   const makeHolder = !spot && (first.tag === 'contextMenu' || first.tag === 'tabSet');
+  // contextMenus は2010以降の形式にしかない（contextualTabs は2007形式にもある）。2007形式の文書には作らず、断る（insertSmart と同じ文言）
+  if (makeHolder && first.tag === 'contextMenu' && store.doc.documentElement.namespaceURI === NAMESPACES.office2007) return refuse(t('{name} は2010以降の形式（customUI14）でのみ使えます', { name: titleOf(first.tag) }));
   if (makeHolder) spot = { parent: store.doc.documentElement, index: 0 };
   if (!spot) {
     const sel = store.selectedElement;
