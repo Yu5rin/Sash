@@ -3,7 +3,7 @@
 // 要素の位置は「ルートからの子要素の番号の並び」（パス）で表し、XML を読み直しても選択を保てるようにする。
 
 import {
-  backstageElements, canContain, canContainEl, defFor, elements, ID_PREFIX, inBackstage, isEmptyForbidden, isXmlId, NAMESPACES, slotIndex, titleOf,
+  backstageElements, canContain, canContainEl, defFor, elements, ID_PREFIX, inBackstage, isEmptyForbidden, isXmlId, NAMESPACES, only2010InDoc, slotIndex, titleOf,
 } from './schema';
 import { t as tr } from './i18n';
 
@@ -394,6 +394,8 @@ export function insertAt(parent: Element, child: Element, index: number): void {
  * ignore には移動中の要素を渡す（同じ親の中での並べ替えで、自分を数えないため）。
  */
 export function allowedInsertIndex(parent: Element, tag: string, desired: number, ignore?: Element): number | null {
+  // 2007 形式の文書には、2010 以降にしかない要素（contextMenus・backstage）を置かない
+  if (only2010InDoc(parent, tag)) return null;
   const kids = Array.from(parent.children);
   const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
   const def = defFor(parent);

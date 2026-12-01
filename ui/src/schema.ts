@@ -343,8 +343,32 @@ export function defForChild(parent: Element | null, tag: string): ElementDef | u
   return (tag !== 'backstage' && inBackstage(parent)) ? backstageElements.get(tag) : ribbonDefIn(parent?.localName, tag);
 }
 
+/**
+ * 2007 形式の文書（名前空間が 2006/01）に、2010 以降の形式にしかない要素（backstage・contextMenus・contextMenu）を置こうとしているか。
+ * 置き場所の判定・貼り付け・ドロップ・移動のすべてが、この 1 つの判定を通る（形式を問わず customUI の子に並んでいる定義のため、別に止める）。
+ */
+export function only2010InDoc(parent: Element, childTag: string): boolean {
+  return parent.namespaceURI === NAMESPACES.office2007 && !inBackstage(parent) && elements.get(childTag)?.since2010 === true;
+}
+
+/**
+ * el とその子孫に、2010 以降の形式にしかない要素・属性があれば、その説明（{ 要素名 | 属性名 }）を返す。2007 形式の文書へ貼り付けるときに使う。
+ * Backstage の中は backstage 要素そのものを見る（中の要素は Backstage の定義なので、見ない）。
+ */
+export function find2010Only(el: Element): { tag?: string; attr?: string } | null {
+  if (el.localName === 'backstage') return { tag: 'backstage' };
+  if (elements.get(el.localName)?.since2010) return { tag: el.localName };
+  for (const at of Array.from(el.attributes)) if (attributes.get(at.name)?.since2010) return { attr: at.name };
+  for (const c of Array.from(el.children)) {
+    const r = find2010Only(c);
+    if (r) return r;
+  }
+  return null;
+}
+
 /** 親要素の中に、その要素を置けるか。 */
 export function canContainEl(parent: Element, childTag: string): boolean {
+  if (only2010InDoc(parent, childTag)) return false;
   return defFor(parent)?.children.includes(childTag) ?? false;
 }
 

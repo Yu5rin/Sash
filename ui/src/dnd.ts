@@ -98,7 +98,7 @@ export function drop(parentPath: Path | null | 'contextMenus' | 'backstage', ind
   const tag = payload.kind === 'new' ? payload.tag : elementAt(store.doc, payload.path)?.localName ?? '';
   const label = payload.kind === 'new' ? t('{name}を追加', { name: titleOf(tag) }) : t('{name}を移動', { name: titleOf(tag) });
   store.edit(source, (doc) => {
-    // contextMenus・backstage は2010以降の形式にしかない。2007形式の文書には作らない
+    // contextMenus・backstage は2010以降の形式にしかない。2007形式の文書には作らない（親が customUI のときの置き先も、下の canContainEl・moveElement が止める）
     if ((parentPath === 'contextMenus' || parentPath === 'backstage') && doc.documentElement.namespaceURI === NAMESPACES.office2007) return ABORT;
     const parent =
       parentPath === null ? ensureTabs(doc)

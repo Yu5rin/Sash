@@ -15,6 +15,8 @@ import { t } from '../i18n';
 /** 右クリックメニューの中身の対応表（開くときに読み込む。起動時の読み込みを増やさないため）。 */
 type ContextIndex = typeof import('../catalog/contextMenuIndex');
 let contextIndex: ContextIndex | null = null;
+/** 対応表の読み込みに失敗したか（次に開いたときにやり直す）。 */
+let contextIndexFailed = false;
 const inContextMenu = (id: string): boolean => contextIndex?.inContextMenu(id) ?? false;
 const contextMenusOf = (id: string): readonly string[] => contextIndex?.contextMenusOf(id) ?? [];
 
@@ -213,8 +215,12 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
       list = [...head, ...list.filter((c) => !head.includes(c))];
     }
     // 絞り込みの中に見つからないときは、「すべて」なら何件あるかを添える（右クリックの中の項目に Paste がない、など）
-    const inAll = list.length === 0 && type && q ? search(q, () => true, 300).length : 0;
-    const empty = t('見つかりませんでした。別の言葉で検索してください') + (inAll > 0 ? ' ' + t('「すべて」の絞り込みなら {n} 件あります', { n: inAll }) : '');
+    // 右クリックの中の項目は、対応表の読み込みが終わるまで「見つかりませんでした」とは言わない（読み込み中・読み込めなかったを出す）
+    const indexPending = type === CONTEXT_ITEMS && !contextIndex;
+    const inAll = list.length === 0 && type && q && !indexPending ? search(q, () => true, 300).length : 0;
+    const empty = indexPending
+      ? (contextIndexFailed ? t('右クリックメニューの対応表を読み込めませんでした。画面を開き直すと、もう一度読み込みます') : t('読み込み中…'))
+      : t('見つかりませんでした。別の言葉で検索してください') + (inAll > 0 ? ' ' + t('「すべて」の絞り込みなら {n} 件あります', { n: inAll }) : '');
     results.replaceChildren(...(list.length ? list.map(item) : [h('div', { class: 'panel-empty' }, empty)]));
     const first = results.querySelector<HTMLElement>('.catalog-item');
     if (first) first.tabIndex = 0;
@@ -225,9 +231,10 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
     status.textContent = t('{n} 件', { n: list.length }) + (list.length >= 240 ? t('（上位のみ表示）') : '') + (notice ? ` ・ ${notice}` : '');
     // 右クリックメニューは、一覧に中身がないものがある（セル・行・列など）ことを、見える場所に出す
     if (mode === 'idMso' && (type === 'contextMenu' || type === CONTEXT_ITEMS)) {
-      const cov = contextIndex?.contextMenuCoverage() ?? { listed: 0, total: 0 };
+      const cov = contextIndex?.contextMenuCoverage() ?? null;
       menuNote.textContent = type === 'contextMenu'
         ? t('右クリックメニューそのものの一覧です。セルなどの中に置く Cut・Copy などのコマンドは「右クリックの中の項目」から選べます。')
+        : !cov ? (contextIndexFailed ? t('右クリックメニューの対応表を読み込めませんでした。画面を開き直すと、もう一度読み込みます') : t('読み込み中…'))
         : t('Microsoft の一覧で、右クリックメニューの中にあるコントロールです。セル・行・列など従来型のメニューの中身は一覧になく（{listed} / {total} 個のメニューだけ載っています）、ここには出ません。見つからないときは「すべて」で探せます。', { listed: cov.listed, total: cov.total });
       menuNote.hidden = false;
     } else menuNote.hidden = true;
@@ -346,7 +353,11 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   input.select();
   // 取得を始めてから最初の描画をする（「まだ取得していません」を一瞬出さないため）
   const fetching = ensureLabels(app.info.excelInstalled);
-  if (!contextIndex) void import('../catalog/contextMenuIndex').then((m) => { contextIndex = m; if (rerenderOpen === render) render(); });
+  if (!contextIndex) {
+    contextIndexFailed = false;
+    void import('../catalog/contextMenuIndex').then((m) => { contextIndex = m; }, () => { contextIndexFailed = true; })
+      .then(() => { if (rerenderOpen === render) render(); });
+  }
   render();
   rerenderOpen = render;
   if (!iconListenerAdded) {

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { copy, cut, paste, removeSelected } from '../src/clipboard';
-import { drop, endDrag, startDrag } from '../src/dnd';
+import { canDropInto, drop, endDrag, startDrag } from '../src/dnd';
 import { lint, type LintContext } from '../src/lint';
 import { elementAt, emptyContainers, parseXml, pathOf, pruneEmptyContainers, type Path } from '../src/model';
 import { clearToasts } from '../src/shell/toast';
@@ -138,28 +138,98 @@ describe('空の入れ物を残さない', () => {
   });
 });
 
-describe('2007 形式の文書には、2010 以降だけの入れ物を作らない', () => {
+describe('2007 形式の文書には、2010 以降だけの要素・属性を置かない', () => {
   const NS07 = 'http://schemas.microsoft.com/office/2006/01/customui';
-  const open07 = () => app.open({ path: 'old.xlam', parts: [{ version: 'office2007', xml: `<customUI xmlns="${NS07}"><ribbon><tabs><tab id="t1" label="T1" /></tabs></ribbon></customUI>`, images: [] }] });
+  const open07 = (inner = '<ribbon><tabs><tab id="t1" label="T1" /></tabs></ribbon>') =>
+    app.open({ path: 'old.xlam', parts: [{ version: 'office2007', xml: `<customUI xmlns="${NS07}">${inner}</customUI>`, images: [] }] });
+  const open10 = (inner: string) =>
+    app.open({ path: 'new.xlam', parts: [{ version: 'office2010', xml: `<customUI xmlns="${NS}">${inner}</customUI>`, images: [] }] });
+  const SRC10 = '<ribbon><tabs><tab id="t1" label="T1"><group id="g1" label="G" autoScale="false"><button id="b1" label="B" /></group></tab></tabs></ribbon>'
+    + '<backstage><tab id="bs1" label="情報" /></backstage>'
+    + '<contextMenus><contextMenu idMso="ContextMenuCell"><button id="c1" label="C" /></contextMenu></contextMenus>';
 
-  it('2010 形式でコピーした右クリックメニューは、貼り付けを断る（文書は変わらない）', () => {
-    store().select(at('[idMso="ContextMenuCell"]'), 'tree');
+  /** 2010 形式の文書で sel を選んでコピーし、2007 形式の文書を開いて、where を選んで貼り付ける。貼り付けの結果と、文書が変わらなかったか。 */
+  const pasteInto07 = (sel: string, where: 'none' | 'root' | 'tab') => {
+    open10(SRC10);
+    store().select(at(sel), 'tree');
     expect(copy()).toBe(true);
     open07();
     const before = store().text;
-    store().select([], 'tree');
-    expect(paste()).toBe(false);
-    expect(store().text).toBe(before);
-    expect(store().text).not.toContain('contextMenus');
+    if (where === 'none') store().select(null, 'tree');
+    else store().select(where === 'root' ? [] : at('[id="t1"]'), 'tree');
+    const ok = paste();
+    return { ok, same: store().text === before, text: store().text };
+  };
+
+  it.each([
+    ['contextMenus 全体', 'contextMenus'],
+    ['backstage', 'backstage'],
+    ['contextMenu', 'contextMenu'],
+  ])('2010 形式でコピーした %s は、選択なし・customUI・タブのどれを選んでも、2007 形式への貼り付けを断る（文書は変わらない）', (_n, sel) => {
+    for (const where of ['none', 'root', 'tab'] as const) {
+      const r = pasteInto07(sel, where);
+      expect(r.ok, `${sel} / ${where}`).toBe(false);
+      expect(r.same, `${sel} / ${where}`).toBe(true);
+    }
   });
 
-  it('右クリックメニューの一覧へのドロップも、Backstage へのドロップも、文書を変えない', () => {
+  it('2010 以降にしかない属性（group の autoScale）を持つグループも、2007 形式への貼り付けを断る', () => {
+    const r = pasteInto07('[id="g1"]', 'tab');
+    expect(r.ok).toBe(false);
+    expect(r.same).toBe(true);
+  });
+
+  it('2007 形式にもあるもの（contextualTabs の tabSet）は、2007 形式でも貼り付けられる', () => {
+    open07('<ribbon><contextualTabs><tabSet idMso="TabSetChartTools"><tab id="tc" label="C" /></tabSet></contextualTabs></ribbon>');
+    store().select(at('tabSet'), 'tree');
+    expect(copy()).toBe(true);
+    expect(paste()).toBe(true);
+    expect(store().doc.querySelectorAll('tabSet')).toHaveLength(2);
+  });
+
+  it('2010 形式の文書では、今までどおり貼り付けられる', () => {
+    open10(SRC10);
+    store().select(at('contextMenu'), 'tree');
+    expect(copy()).toBe(true);
+    expect(paste()).toBe(true);
+    expect(store().doc.querySelectorAll('contextMenu')).toHaveLength(2);
+    store().select(at('[id="g1"]'), 'tree');
+    expect(copy()).toBe(true);
+    expect(paste()).toBe(true);
+    expect(store().doc.querySelectorAll('group[autoScale]')).toHaveLength(2);
+  });
+
+  it('ドロップ：customUI の行へ Backstage・contextMenus を落とせず（canDropInto も false）、文書は変わらない。2010 形式では落とせる', () => {
     open07();
     const before = store().text;
-    startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'new', tag: 'contextMenu' });
-    drop('contextMenus', 0, 'palette' as never);
+    const root = store().doc.documentElement;
+    for (const tag of ['backstage', 'contextMenus', 'contextMenu']) {
+      startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'new', tag });
+      expect(canDropInto(store().doc, root), tag).toBe(false);
+      drop([], 0, 'tree');
+    }
+    drop('contextMenus', 0, 'tree');
+    drop('backstage', 0, 'tree');
+    expect(store().text).toBe(before);
+    open10('<ribbon><tabs><tab id="t1" label="T1" /></tabs></ribbon>');
     startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'new', tag: 'backstage' });
-    drop('backstage', 0, 'canvas');
+    expect(canDropInto(store().doc, store().doc.documentElement)).toBe(true);
+    drop([], 1, 'tree');
+    expect(has('backstage')).toBe(true);
+  });
+
+  it('ドロップ（移動・まとめて移動）：2007 形式の文書で backstage・contextMenus を customUI の先頭へ動かそうとしても、動かない', () => {
+    open07('<ribbon><tabs><tab id="t1" label="T1" /></tabs></ribbon><backstage /><contextMenus />');
+    const before = store().text;
+    startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'move', path: at('backstage') });
+    drop([], 0, 'tree');
+    expect(store().text).toBe(before);
+    const paths = [at('backstage'), at('contextMenus')];
+    store().select(paths[0]!, 'tree');
+    store().toggleSelect(paths[1]!, 'tree');
+    startDrag({ dataTransfer: null } as unknown as DragEvent, { kind: 'move', path: paths[0]!, paths });
+    expect(canDropInto(store().doc, store().doc.documentElement)).toBe(false);
+    drop([], 0, 'tree');
     expect(store().text).toBe(before);
   });
 });

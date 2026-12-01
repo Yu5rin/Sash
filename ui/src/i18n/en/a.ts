@@ -152,6 +152,7 @@ export const en: Readonly<Record<string, string>> = {
   '{attr} は2010以降の形式でのみ使えます': '{attr} is only available in the 2010 and later format',
   '{title}が空です。Excel が読み込めません': '{title} is empty. Excel cannot load it',
   '取り除く': 'Remove',
+  '右クリックメニューの対応表を読み込めませんでした。画面を開き直すと、もう一度読み込みます': 'Could not load the context menu table. Reopen this window to try again',
   '「すべて」の絞り込みなら {n} 件あります': '{n} found under "All"',
   '右クリックの中の項目': 'Items in context menus',
   '日本語名：Excel が見つからないため取得できません': 'Japanese names: cannot be retrieved because Excel was not found',
