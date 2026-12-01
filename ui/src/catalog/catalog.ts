@@ -1,9 +1,16 @@
 // idMso / imageMso のカタログ（仕様書 §9.1）。
 // コマンドの一覧は Microsoft の office-fluent-ui-command-identifiers（MIT）の Excel 分から作った。
 // 日本語の表示名は、Excel がある環境で GetLabelMso から取得してキャッシュする。
+//
+// 右クリックメニューの中身（contextMenuControls.json）は、同じ Microsoft の一覧（Office 2019 の excelcontrols.xlsx。MIT）のうち、
+// 「Tab Set」が "None (Context Menu)" の行を「右クリックメニュー名 → コントロールの idMso」にまとめたもの（51 のメニュー・877 組）。
+// 推測では足していない。この一覧には、セル（ContextMenuCell）・行・列・シート見出しなど従来型の右クリックメニュー（89 のうち 38 個）の
+// 中身が載っていない。そのため、それらの中に何があるかはここでは分からない（Cut などは別のメニュー（図形・グラフなど）の中身として載っている）。
+// 一覧は Office 2019 の版で、Microsoft 365 の最新版とは差がありうる（実機の Excel では確かめていない）。
 
 import data from './excelControls.json';
 import { invoke } from '../bridge';
+import membersData from './contextMenuControls.json';
 
 export interface CatalogEntry {
   id: string;
@@ -16,6 +23,32 @@ export interface CatalogEntry {
 }
 
 export const catalog: readonly CatalogEntry[] = (data as [string, string, string, string][]).map(([id, type, tab, group]) => ({ id, type, tab, group }));
+
+/** 右クリックメニューの名前（idMso）→ その中にある組み込みコントロールの idMso。Microsoft の一覧にあるものだけ。 */
+const contextMembers = membersData as Record<string, string[]>;
+
+/** コントロールが入っている右クリックメニュー（Microsoft の一覧にあるものだけ）。 */
+const menusByControl: ReadonlyMap<string, string[]> = (() => {
+  const map = new Map<string, string[]>();
+  for (const [menu, ids] of Object.entries(contextMembers)) for (const id of ids) map.set(id, [...(map.get(id) ?? []), menu]);
+  return map;
+})();
+
+/** Microsoft の一覧で、いずれかの右クリックメニューの中に置かれているコントロールか。 */
+export function inContextMenu(id: string): boolean {
+  return menusByControl.has(id);
+}
+
+/** コントロールが入っている右クリックメニューの idMso（一覧にあるもの）。 */
+export function contextMenusOf(id: string): readonly string[] {
+  return menusByControl.get(id) ?? [];
+}
+
+/** 中身が一覧にある右クリックメニューの数と、ない数（画面の説明に使う）。 */
+export function contextMenuCoverage(): { listed: number; total: number } {
+  const total = catalog.filter((c) => c.type === 'contextMenu').length;
+  return { listed: Object.keys(contextMembers).length, total };
+}
 
 export const knownIdMso: ReadonlySet<string> = new Set(catalog.map((c) => c.id));
 
@@ -35,6 +68,61 @@ const LABEL_CACHE_KEY = 'sash.catalog.labels';
 
 /** idMso → Excel での表示名。 */
 export const labels = new Map<string, string>(loadLabels());
+
+/**
+ * Excel から取れないときの代わりの日本語名。日本語版の Excel の画面での呼び名として確実なものだけ（曖昧なものは入れない）。
+ * Excel から取れた名前が常に優先される。実機の GetLabelMso が同じ名前を返すかは、確認できていない。
+ */
+export const FALLBACK_LABELS: Readonly<Record<string, string>> = {
+  Cut: '切り取り',
+  Copy: 'コピー',
+  Paste: '貼り付け',
+  Undo: '元に戻す',
+  Redo: 'やり直し',
+  Bold: '太字',
+  Italic: '斜体',
+};
+
+/** 表示する日本語名。Excel から取れた名前、なければ代わりの名前。 */
+export function labelOf(id: string): string | undefined {
+  return labels.get(id) ?? FALLBACK_LABELS[id];
+}
+
+/**
+ * 右クリックメニューそのもの（ContextMenuCell など）の説明。Excel の表示名ではなく、Sash が英語の名前から付けた目印。
+ * 名前から意味が明らかなものだけ。意味がはっきりしないもの（CellLayout・MacroCell・Previewer など）は入れない。
+ */
+export const CONTEXT_MENU_NOTES: Readonly<Record<string, string>> = {
+  ContextMenuCell: 'セル',
+  ContextMenuRow: '行（行番号）',
+  ContextMenuColumn: '列（列番号）',
+  ContextMenuWorkbookPly: 'シート見出し',
+  ContextMenuFormulaBar: '数式バー',
+  ContextMenuPivotTable: 'ピボットテーブル',
+  ContextMenuPicture: '図',
+  ContextMenuShape: '図形',
+  ContextMenuTextEdit: '図形などの文字の編集中',
+  ContextMenuInk: 'インク',
+  ContextMenuChartArea: 'グラフ（グラフエリア）',
+  ContextMenuChartAxis: 'グラフの軸',
+  ContextMenuChartTitle: 'グラフのタイトル',
+  ContextMenuChartLegend: 'グラフの凡例',
+  ContextMenuChartPlotArea: 'グラフのプロットエリア',
+  ContextMenuChartDataSeries: 'グラフのデータ系列',
+  ContextMenuChartDataLabel: 'グラフのデータラベル',
+  ContextMenuChartGridlines: 'グラフの目盛線',
+  ContextMenuSlicer: 'スライサー',
+  ContextMenuTimeSlicer: 'タイムライン',
+};
+
+export type LabelState = 'idle' | 'noExcel' | 'loading' | 'ok' | 'failed';
+let labelState: LabelState = labels.size > 0 ? 'ok' : 'idle';
+
+/** 日本語名の取得の状態（画面で、日本語が出ない理由を示すため）。 */
+export function labelStatus(excelInstalled: boolean): LabelState {
+  if (labelState === 'ok' || labelState === 'loading' || labelState === 'failed') return labelState;
+  return excelInstalled ? labelState : 'noExcel';
+}
 
 function loadLabels(): [string, string][] {
   try {
@@ -59,8 +147,10 @@ export function onLabelsLoaded(fn: () => void): void {
 /** Excel から表示名を取得する。取得済みなら何もしない。 */
 export function ensureLabels(excelInstalled: boolean): Promise<void> {
   if (!excelInstalled || labels.size > 0) return Promise.resolve();
+  labelState = 'loading';
   labelsLoading ??= invoke('excel.labels', { ids: catalog.map((c) => c.id) })
     .then((res) => {
+      labelState = 'ok';
       let changed = false;
       for (const [k, v] of Object.entries(res)) {
         if (v && labels.get(k) !== v) {
@@ -75,7 +165,11 @@ export function ensureLabels(excelInstalled: boolean): Promise<void> {
         // 保存できなくても次回また取得するだけ
       }
     })
-    .catch(() => undefined);
+    .catch(() => {
+      // 失敗したことを画面に出し、次に開いたときにもう一度試せるようにする（失敗のまま二度と取りに行かなくならないように）
+      labelState = 'failed';
+      labelsLoading = null;
+    });
   return labelsLoading;
 }
 
@@ -110,7 +204,7 @@ export function search(query: string, filter: (c: CatalogEntry) => boolean, limi
   const scored: { c: CatalogEntry; s: number }[] = [];
   for (const c of catalog) {
     if (!filter(c)) continue;
-    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labels.get(c.id) ?? '') * 0.95);
+    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labelOf(c.id) ?? '') * 0.95, fuzzyScore(q, CONTEXT_MENU_NOTES[c.id] ?? '') * 0.9);
     if (s > 0) scored.push({ c, s });
   }
   scored.sort((a, b) => b.s - a.s || a.c.id.localeCompare(b.c.id));

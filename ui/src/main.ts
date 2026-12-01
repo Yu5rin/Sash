@@ -9,7 +9,7 @@ import { app } from './app';
 import { invoke, isHosted, onHostEvent, sendDroppedFiles } from './bridge';
 import { assignableAttr, insertStubs, setupRibbonHolder, vba } from './callbacks';
 import { checkForUpdates, checkOnStartup, initUpdates, notifyUpdated } from './updates';
-import { openCatalog } from './dialogs/catalogDialog';
+import { CONTEXT_ITEMS, openCatalog } from './dialogs/catalogDialog';
 import { openDiff } from './dialogs/diffDialog';
 import { openCommandPalette, type Command } from './dialogs/commandPalette';
 import { applyRecipe, openRecipes, saveAsRecipe } from './dialogs/recipeDialog';
@@ -941,8 +941,12 @@ setEditorThemeHandler((dark) => xmlHandle.setTheme(dark));
 setPendingEditFlusher(flushPendingEdits);
 mountInspector($('inspector'), {
   pickIdMso: (cur, apply) => {
-    const tag = app.store?.selectedElement?.localName ?? '';
-    openCatalog('idMso', cur, apply, tag === 'tab' || tag === 'group' || tag === 'contextMenu' ? tag : '');
+    const el = app.store?.selectedElement ?? null;
+    const tag = el?.localName ?? '';
+    // 右クリックメニューの中のコントロールには、右クリックメニューの中に置けるコマンド（Cut など）から選ばせる
+    let inContext = false;
+    for (let cur = el?.parentElement ?? null; cur; cur = cur.parentElement) if (cur.localName === 'contextMenu') inContext = true;
+    openCatalog('idMso', cur, apply, tag === 'tab' || tag === 'group' || tag === 'contextMenu' ? tag : inContext ? CONTEXT_ITEMS : '');
   },
   pickImageMso: (cur, apply) => openCatalog('imageMso', cur, apply),
   editImage: (existing) => openImageEditor(undefined, existing),
