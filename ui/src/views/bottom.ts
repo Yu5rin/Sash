@@ -4,7 +4,7 @@ import '../styles-views.css';
 import { app } from '../app';
 import { editImageById } from '../icon/editIcon';
 import { copyText } from '../clipboard';
-import type { Severity } from '../lint';
+import type { Problem, Severity } from '../lint';
 import { revealLine } from './xmlEditor';
 import type { ToastKind } from '../shell/toast';
 import { h, svg } from '../dom';
@@ -13,7 +13,7 @@ import { allElements, displayName, elementAt, pathOf, suggestId, type Path } fro
 import { titleOf } from '../schema';
 import { focusField } from './inspector';
 import { fixableMacroOf, fixWithWrapper, insertStubs, setupRibbonHolder, vba } from '../callbacks';
-import type { ImageEntry, PartStore } from '../store';
+import { ABORT, type ImageEntry, type PartStore } from '../store';
 import { t } from '../i18n';
 import { generateStub, type CallbackState, type CallbackStatus } from '../vba';
 import { fitProblems, type FitProblem } from './ribbonFit';
@@ -248,7 +248,7 @@ function renderBottom(tabsHost: HTMLElement, body: HTMLElement, toast: (msg: str
           role: 'button',
           onclick: go,
           onkeydown: (e: KeyboardEvent) => e.target === e.currentTarget && e.key === 'Enter' && go(),
-        }, svg(uiIcons[p.severity]), h('span', { class: 'msg' }, text), isFit || !('attr' in p) ? null : fixAction(store, p.path, p.attr)),
+        }, svg(uiIcons[p.severity]), h('span', { class: 'msg' }, text), isFit || !('attr' in p) ? null : fixAction(store, p.path, p.attr, 'fix' in p ? p.fix : undefined)),
       );
     }
     const total = errorCount + warnCount + infoCount;
@@ -328,9 +328,27 @@ function renderBottom(tabsHost: HTMLElement, body: HTMLElement, toast: (msg: str
  * 問題の行の右端に出す操作。直し方が決まるものだけ（長いラベル → ラベルを編集、id の重複 → 振り直す）。
  * 規則の名前は Problem にないので、問題のある属性と文書の中身から判断する（文言には頼らない）。
  */
-function fixAction(store: PartStore, path: Path, attr: string | undefined): HTMLElement | null {
+function fixAction(store: PartStore, path: Path, attr: string | undefined, fix?: Problem['fix']): HTMLElement | null {
   const el = elementAt(store.doc, path);
   if (!el) return null;
+  if (fix === 'removeEmpty') {
+    return h('button', {
+      type: 'button',
+      class: 'small problem-fix',
+      onclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        // 空の入れ物は、最後の子が消えたときに自動で外れる入れ物と同じもの。ここでは今ある空のものを取り除く（1手で元に戻せる）
+        store.edit('other', (doc) => {
+          const target = elementAt(doc, path);
+          if (!target || target.children.length > 0) return ABORT;
+          const parent = target.parentElement;
+          if (!parent) return ABORT;
+          target.remove();
+          return pathOf(parent);
+        }, t('空の {name} を取り除く', { name: titleOf(el.localName) }));
+      },
+    }, t('取り除く'));
+  }
   if (attr === 'label') {
     return h('button', {
       type: 'button',

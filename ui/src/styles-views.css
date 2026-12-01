@@ -641,3 +641,6 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 /* 何も選んでいないときのインスペクタ（総点検 I-4）。案内の下に、よく使う操作を縦に並べる */
 .insp-empty-card { margin: var(--sp-3); }
 .insp-quick { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); width: 100%; max-width: 260px; margin-top: var(--sp-1); }
+
+/* idMso を選ぶ画面：その項目が入っている右クリックメニュー（Microsoft の一覧にあるもの）の名前 */
+.catalog-menus { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

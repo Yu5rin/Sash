@@ -173,10 +173,10 @@ describe('スキーマの細かな規則', () => {
     expect(r).toContain('error:maxLength は 1〜1024 の整数で指定してください');
   });
 
-  it('invalidateContentOnDrop は2010以降', () => {
+  it('invalidateContentOnDrop は2007形式にもある属性（2006/01 の XSD の AG_DynamicContentAttributes）で、エラーにしない', () => {
     const p = parseXml('<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui"><ribbon><tabs><tab id="t"><group id="g"><dynamicMenu id="d" getContent="f" invalidateContentOnDrop="true"/></group></tab></tabs></ribbon></customUI>');
     if (!p.ok) throw new Error(p.message);
-    expect(lint(p.doc, { ...ctx, version: 'office2007' }).map((x) => x.message)).toContain('invalidateContentOnDrop は2010以降の形式でのみ使えます');
+    expect(lint(p.doc, { ...ctx, version: 'office2007' }).map((x) => x.message).filter((m) => m.includes('invalidateContentOnDrop'))).toEqual([]);
   });
 
   it('loadImage があれば、image の値はファイル内の画像でなくてよい', () => {

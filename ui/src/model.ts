@@ -3,7 +3,7 @@
 // 要素の位置は「ルートからの子要素の番号の並び」（パス）で表し、XML を読み直しても選択を保てるようにする。
 
 import {
-  backstageElements, canContain, canContainEl, defFor, elements, ID_PREFIX, inBackstage, isXmlId, NAMESPACES, slotIndex, titleOf,
+  backstageElements, canContain, canContainEl, defFor, elements, ID_PREFIX, inBackstage, isEmptyForbidden, isXmlId, NAMESPACES, only2010InDoc, slotIndex, titleOf,
 } from './schema';
 import { t as tr } from './i18n';
 
@@ -394,6 +394,8 @@ export function insertAt(parent: Element, child: Element, index: number): void {
  * ignore には移動中の要素を渡す（同じ親の中での並べ替えで、自分を数えないため）。
  */
 export function allowedInsertIndex(parent: Element, tag: string, desired: number, ignore?: Element): number | null {
+  // 2007 形式の文書には、2010 以降にしかない要素（contextMenus・backstage）を置かない
+  if (only2010InDoc(parent, tag)) return null;
   const kids = Array.from(parent.children);
   const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
   const def = defFor(parent);
@@ -416,6 +418,26 @@ export function allowedInsertIndex(parent: Element, tag: string, desired: number
   // 前の枠の要素が後ろの枠の要素より後ろにある（すでに順序が崩れている）ときは、後ろ寄りの方を優先する
   if (hi < lo) hi = lo;
   return clamp(desired, lo, hi);
+}
+
+/**
+ * 子要素が1つもないと Excel が読み込めない入れ物（contextMenus・tabs・contextualTabs・commands。schema.isEmptyForbidden）を、
+ * 空になっていれば customUI から外す。keep は「編集の前から空だった入れ物」（利用者が自分で書いたものは、関係のない編集で勝手に消さない。
+ * Lint が知らせて、利用者が直す）。外した入れ物 → その親の組を返す（選択を親に移すため）。
+ */
+export function pruneEmptyContainers(doc: Document, keep: ReadonlySet<Element> = new Set()): Map<Element, Element> {
+  const removed = new Map<Element, Element>();
+  for (const el of allElements(doc).reverse()) {
+    if (!isEmptyForbidden(el) || el.children.length > 0 || keep.has(el) || !el.parentElement) continue;
+    removed.set(el, el.parentElement);
+    el.remove();
+  }
+  return removed;
+}
+
+/** いま空のまま残っている、空を許さない入れ物。pruneEmptyContainers の keep に渡す。 */
+export function emptyContainers(doc: Document): Set<Element> {
+  return new Set(allElements(doc).filter((el) => isEmptyForbidden(el) && el.children.length === 0));
 }
 
 /** ファイルに1つしか置けない、または親の中で個数の上限に達しているものは複製できない。 */

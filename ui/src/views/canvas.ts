@@ -4,7 +4,7 @@
 
 import '../styles-views.css';
 import { app } from '../app';
-import { catalog, labels, onLabelsLoaded } from '../catalog/catalog';
+import { catalog, CONTEXT_MENU_JA, labels, onLabelsLoaded } from '../catalog/catalog';
 import { allowedIndex, handleEditKey, moveSelected, runEdit } from '../clipboard';
 import { canDropInto, canDropManyAt, drop, draggedTag, endDrag, startDrag, dragPayload } from '../dnd';
 import { h, VISIBILITY_OPTIONS } from '../dom';
@@ -64,14 +64,6 @@ const BUILTIN_GROUP_JA: Readonly<Record<string, string>> = {
   GroupNamedSheetView: 'シート ビュー', GroupWorkbookViews: 'ブックの表示', GroupViewShowHide: '表示', GroupZoom: 'ズーム', GroupWindow: 'ウィンドウ', GroupMacros: 'マクロ',
   GroupCode: 'コード', GroupAddins: 'アドイン', GroupControls: 'コントロール', GroupXml: 'XML',
   GroupHelpAndSupport: 'ヘルプ', GroupExcelCommunity: 'コミュニティ', GroupOfficeExtensionsAddinFlyout: 'アドイン',
-};
-
-/**
- * よく使う右クリックメニューの日本語名（Excel の呼び名）。Excel から表示名が届かない環境で、見出しが ContextMenuCell のままになるのを避ける（総点検 C-3）。
- * 見出しは「セル（ContextMenuCell）」の形にして、idMso も読めるようにする。
- */
-const CONTEXT_MENU_JA: Readonly<Record<string, string>> = {
-  ContextMenuCell: 'セル', ContextMenuRow: '行', ContextMenuColumn: '列', ContextMenuPly: 'シート見出し', ContextMenuListRange: 'テーブル',
 };
 
 /** 右クリックメニューのカードの見出し。Excel から届いた名前、日本語の対応表（「セル（ContextMenuCell）」）、idMso の順。 */
