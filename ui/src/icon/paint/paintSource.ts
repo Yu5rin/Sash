@@ -1,4 +1,4 @@
-// 描いた絵の元画像（PNG のバイト列）を作る。アイコンエディタ（iconDialog.ts の paintedSource）が、これを通して書く（SPEC §30.4）。
+// 描いた絵の元画像（PNG のバイト列）を作る。アイコンエディタ（iconDialog.ts の paintedSource）が、これを通して書く（SPEC §31.4）。
 // DOM に触らない。レイヤーの照合（書く側の備え）は、ここに 1 か所だけ置く：レイヤーの合成が絵と 1 バイトも違わないときだけ、チャンクを書く。
 
 import { addDictionary, t } from '../../i18n';

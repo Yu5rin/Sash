@@ -31,7 +31,7 @@ const FILES = [
   // 0.5.3：ライブラリの色の一括変更（SPEC §29。動的 import の塊。訳は選ぶモードの塊の中で足される）
   '../src/dialogs/libraryRecolor.ts',
   '../src/dialogs/recolorDialog.ts',
-  // 0.5.4：レイヤーの保存形式の知らせ（SPEC §30。元画像を読み書きする塊。訳はその塊の中で足される）
+  // 0.6.0：レイヤーの保存形式の知らせ（SPEC §31。元画像を読み書きする塊。訳はその塊の中で足される）
   '../src/icon/paint/paintSource.ts',
 ];
 

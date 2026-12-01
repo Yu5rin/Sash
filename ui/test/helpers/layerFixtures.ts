@@ -1,4 +1,4 @@
-// レイヤー（SPEC §30）の試験で使う部品。乱数は種を固定して、同じ入力を何度でも作れるようにする。
+// レイヤー（SPEC §31）の試験で使う部品。乱数は種を固定して、同じ入力を何度でも作れるようにする。
 
 import { buildChunkPayload, type ChunkLayer, type ChunkLayers } from '../../src/icon/paint/layerChunk';
 import { compositeLayers } from '../../src/icon/paint/layers';

@@ -82,6 +82,27 @@ describe('問題の一覧', () => {
   });
 });
 
+describe('問題の一覧：空の入れ物の［取り除く］', () => {
+  it('commands と contextMenus を順に取り除け、1 手ずつ元に戻る', async () => {
+    const NS2 = 'http://schemas.microsoft.com/office/2009/07/customui';
+    app.open({ path: 'e.xlam', parts: [{ version: 'office2010', xml: `<customUI xmlns="${NS2}"><commands /><ribbon><tabs><tab id="t" label="T" /></tabs></ribbon><contextMenus /></customUI>`, images: [] }] });
+    const btns = () => Array.from(body.querySelectorAll<HTMLElement>('.problem-fix')).filter((b) => b.textContent === '取り除く');
+    expect(btns()).toHaveLength(2);
+    btns()[0]!.click();
+    expect(app.store!.text).not.toContain('<commands');
+    await new Promise((r) => setTimeout(r, 400)); // 問題の一覧は、編集のあと少し待って作り直される
+    expect(btns()).toHaveLength(1);
+    btns()[0]!.click();
+    expect(app.store!.text).not.toContain('contextMenus');
+    expect(btns()).toHaveLength(0);
+    app.store!.undo();
+    expect(app.store!.text).toContain('contextMenus');
+    expect(app.store!.text).not.toContain('<commands');
+    app.store!.undo();
+    expect(app.store!.text).toContain('<commands');
+  });
+});
+
 describe('B-2 絞り込みは切り替えボタン', () => {
   it('件数のある種類は押せて aria-pressed を持ち、0 件の種類は押せない', () => {
     const filters = Array.from(body.querySelectorAll<HTMLButtonElement>('.filters button'));

@@ -32,7 +32,7 @@ interface Source extends RenderSource {
   /** 描いた絵（ペイント画面で作った元画像）。canvas は描いた絵の大きさで、元画像はその整数倍の最近傍の拡大（SPEC §25）。 */
   paint?: { canvas: CanvasSize };
   /**
-   * 元画像の saSH チャンクから読んだレイヤー（版 1 は検査に通ったものだけ。合成が元画像の絵と 1 バイトも違わない。新しい版のものも、使わずに持つ。SPEC §30）。
+   * 元画像の saSH チャンクから読んだレイヤー（版 1 は検査に通ったものだけ。合成が元画像の絵と 1 バイトも違わない。新しい版のものも、使わずに持つ。SPEC §31）。
    * **絵が変わらない書き直し（出力の大きさの変更・倍率の作り直し・変更なしの［完了］）で、チャンクのバイト列をそのまま書き写す**ために持つ
    * （ペイント画面はまだレイヤーを扱わない）。
    */
@@ -611,7 +611,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     // 余白などをかけると描いた点がずれるので、加工は中立に戻す（描いたあとに、もう一度かけられる）
     const keepFinish = source?.paint !== undefined;
     // 絵が 1 バイトも変わらなければ、レイヤーのチャンクをそのまま残す（paintSourceBytes が、絵が違えば落とす）。違えば、落ちたことを知らせる
-    const prevLayers = source?.paint?.canvas === canvas ? source.layers : undefined;
+    const prevLayers = source?.layers; // キャンバスの大きさを変えたときも渡す（絵が違うので落ちる）
     source = await paintedSource(pixels, canvas, `${name}.png`, prevLayers);
     if (prevLayers && !source.layers) notify({ kind: 'info', message: (await import('./paint/paintSource')).layersDroppedNotice() });
     opts.paint = { v: 1, canvas };

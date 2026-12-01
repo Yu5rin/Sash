@@ -134,8 +134,8 @@ const attrList: AttrDef[] = [
   a({ name: 'rows', kind: 'int', category: '表示', desc: 'ギャラリーの行数' }),
   a({ name: 'itemWidth', kind: 'int', category: '表示', desc: 'ギャラリー項目の幅（px）' }),
   a({ name: 'itemHeight', kind: 'int', category: '表示', desc: 'ギャラリー項目の高さ（px）' }),
-  // invalidateContentOnDrop は customUI14（2009/07）で加わった属性（2006/01 の XSD にはない）
-  a({ name: 'invalidateContentOnDrop', kind: 'bool', category: '詳細', desc: '開くたびに中身を作り直す', since2010: true }),
+  // invalidateContentOnDrop は 2006/01 の XSD にもある（AG_DynamicContentAttributes。comboBox・gallery・dynamicMenu が持つ）ので since2010 ではない
+  a({ name: 'invalidateContentOnDrop', kind: 'bool', category: '詳細', desc: '開くたびに中身を作り直す' }),
   // ギャラリーをリボン上に直接並べるか。customUI14 で加わった属性（実機の Excel では未確認）
   a({ name: 'showInRibbon', kind: 'bool', category: '表示', desc: 'ギャラリーの項目をリボン上に直接並べる', since2010: true }),
   a({ name: 'alignLabel', kind: 'enum', category: '表示', desc: 'ラベルの位置', values: ['topLeft', 'top', 'topRight', 'left', 'center', 'right', 'bottomLeft', 'bottom', 'bottomRight'], since2010: true }),
@@ -203,15 +203,15 @@ const elementList: ElementDef[] = [
   e({ tag: 'customUI', title: 'customUI', attrs: ['onLoad', 'loadImage'], children: ['commands', 'ribbon', 'backstage', 'contextMenus'], childOrder: [one('commands'), one('ribbon'), one('backstage'), one('contextMenus')] }),
   // backstage の中身は backstageElements で定義する（ここは customUI 直下に置けることを示すため）
   e({ tag: 'backstage', title: 'Backstage', attrs: ['onShow', 'onHide'], children: ['tab', 'button'], since2010: true }),
-  e({ tag: 'commands', title: 'コマンドの上書き', attrs: [], children: ['command'] }),
+  e({ tag: 'commands', title: 'コマンドの上書き', attrs: [], children: ['command'], childOrder: [{ tags: ['command'], min: 1, max: 5000 }] }),
   e({ tag: 'command', title: 'コマンド', attrs: ['idMso', ...EN, 'onAction'], children: [], idRequired: true }),
   e({ tag: 'ribbon', title: 'リボン', attrs: ['startFromScratch'], children: ['officeMenu', 'qat', 'tabs', 'contextualTabs'], childOrder: [one('officeMenu'), one('qat'), one('tabs'), one('contextualTabs')] }),
   e({ tag: 'officeMenu', title: 'Officeメニュー（2007）', attrs: [], children: MENU_CONTROLS, opaque: true, only2007: true }),
   e({ tag: 'qat', title: 'クイックアクセスツールバー', attrs: [], children: ['sharedControls', 'documentControls'], childOrder: [one('sharedControls'), one('documentControls')] }),
   e({ tag: 'sharedControls', title: '共有コントロール', attrs: [], children: QAT_CONTROLS }),
   e({ tag: 'documentControls', title: 'ブック固有のコントロール', attrs: [], children: QAT_CONTROLS }),
-  e({ tag: 'tabs', title: 'タブの一覧', attrs: [], children: ['tab'] }),
-  e({ tag: 'contextualTabs', title: 'コンテキストタブ', attrs: [], children: ['tabSet'] }),
+  e({ tag: 'tabs', title: 'タブの一覧', attrs: [], children: ['tab'], childOrder: [{ tags: ['tab'], min: 1, max: 100 }] }),
+  e({ tag: 'contextualTabs', title: 'コンテキストタブ', attrs: [], children: ['tabSet'], childOrder: [{ tags: ['tabSet'], min: 1, max: 100 }] }),
   e({ tag: 'tabSet', title: 'タブセット', attrs: ['idMso', ...VIS], children: ['tab'], idRequired: true }),
   e({ tag: 'tab', title: 'タブ', attrs: [...ID, ...INSERT, ...LABEL, ...VIS, ...KEYTIP], children: ['group'], idRequired: true }),
   e({ tag: 'group', title: 'グループ', attrs: [...ID, ...INSERT, ...LABEL, ...IMG, ...VIS, ...TIPS, ...KEYTIP, 'autoScale', 'centerVertically'], children: GROUP_CONTROLS, idRequired: true,
@@ -240,9 +240,25 @@ const elementList: ElementDef[] = [
   e({ tag: 'dialogBoxLauncher', title: 'ダイアログ起動ツール', attrs: [], children: ['button'], isControl: true, childOrder: [{ tags: ['button'], min: 1, max: 1 }] }),
   // item の id は XSD では省略できる（項目の識別は getItemID や番号でもできるため）
   e({ tag: 'item', title: '項目', attrs: ['id', 'label', 'image', 'imageMso', 'screentip', 'supertip'], children: [] }),
-  e({ tag: 'contextMenus', title: '右クリックメニューの一覧', attrs: [], children: ['contextMenu'], since2010: true }),
+  e({ tag: 'contextMenus', title: '右クリックメニューの一覧', attrs: [], children: ['contextMenu'], since2010: true, childOrder: [{ tags: ['contextMenu'], min: 1, max: 1000 }] }),
   e({ tag: 'contextMenu', title: '右クリックメニュー', attrs: ['idMso'], children: MENU_CONTROLS, idRequired: true, since2010: true }),
 ];
+
+/**
+ * 中身が空だと Excel が読み込めない要素（リボンの要素）。公式の XSD（customUI.xsd / customui14.xsd）で、
+ * 子要素が minOccurs="1" の入れ物：contextMenus（contextMenu 1〜1000）、tabs（tab 1〜100）、
+ * contextualTabs（tabSet 1〜100）、commands（command 1〜5000）。contextMenus は利用者の Excel のエラー
+ * （「要素 contextMenus を空のまま残せません」）でも確かめている。ほかは XSD の記述による（実機の Excel では確認していない）。
+ * これらは最後の子が消えたら入れ物ごと取り除く（model.pruneEmptyContainers）。
+ * 空でも読める入れ物（ribbon・qat・contextMenu・tab・group・menu など）は、ここに入れない（取り除くと挙動が変わるため）。
+ * Backstage の primaryItem・リボンの dialogBoxLauncher・splitButton は、必須の子を childOrder の min で持ち、Lint が知らせる。
+ */
+const EMPTY_FORBIDDEN: ReadonlySet<string> = new Set(['contextMenus', 'tabs', 'contextualTabs', 'commands']);
+
+/** 子要素が1つもないと Excel が読み込めない入れ物か（Backstage の中の要素は対象外）。 */
+export function isEmptyForbidden(el: Element): boolean {
+  return EMPTY_FORBIDDEN.has(el.localName) && !inBackstage(el);
+}
 
 export const elements: ReadonlyMap<string, ElementDef> = new Map(elementList.map((d) => [d.tag, d]));
 
@@ -327,8 +343,32 @@ export function defForChild(parent: Element | null, tag: string): ElementDef | u
   return (tag !== 'backstage' && inBackstage(parent)) ? backstageElements.get(tag) : ribbonDefIn(parent?.localName, tag);
 }
 
+/**
+ * 2007 形式の文書（名前空間が 2006/01）に、2010 以降の形式にしかない要素（backstage・contextMenus・contextMenu）を置こうとしているか。
+ * 置き場所の判定・貼り付け・ドロップ・移動のすべてが、この 1 つの判定を通る（形式を問わず customUI の子に並んでいる定義のため、別に止める）。
+ */
+export function only2010InDoc(parent: Element, childTag: string): boolean {
+  return parent.namespaceURI === NAMESPACES.office2007 && !inBackstage(parent) && elements.get(childTag)?.since2010 === true;
+}
+
+/**
+ * el とその子孫に、2010 以降の形式にしかない要素・属性があれば、その説明（{ 要素名 | 属性名 }）を返す。2007 形式の文書へ貼り付けるときに使う。
+ * Backstage の中は backstage 要素そのものを見る（中の要素は Backstage の定義なので、見ない）。
+ */
+export function find2010Only(el: Element): { tag?: string; attr?: string } | null {
+  if (el.localName === 'backstage') return { tag: 'backstage' };
+  if (elements.get(el.localName)?.since2010) return { tag: el.localName };
+  for (const at of Array.from(el.attributes)) if (attributes.get(at.name)?.since2010) return { attr: at.name };
+  for (const c of Array.from(el.children)) {
+    const r = find2010Only(c);
+    if (r) return r;
+  }
+  return null;
+}
+
 /** 親要素の中に、その要素を置けるか。 */
 export function canContainEl(parent: Element, childTag: string): boolean {
+  if (only2010InDoc(parent, childTag)) return false;
   return defFor(parent)?.children.includes(childTag) ?? false;
 }
 

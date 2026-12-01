@@ -1,6 +1,8 @@
 // idMso / imageMso のカタログ（仕様書 §9.1）。
 // コマンドの一覧は Microsoft の office-fluent-ui-command-identifiers（MIT）の Excel 分から作った。
 // 日本語の表示名は、Excel がある環境で GetLabelMso から取得してキャッシュする。
+//
+// 右クリックメニューの中身の対応表は、起動時に読み込まないよう contextMenuIndex.ts に分けてある（idMso を選ぶ画面を開くときに読む）。
 
 import data from './excelControls.json';
 import { invoke } from '../bridge';
@@ -36,6 +38,64 @@ const LABEL_CACHE_KEY = 'sash.catalog.labels';
 /** idMso → Excel での表示名。 */
 export const labels = new Map<string, string>(loadLabels());
 
+/**
+ * Excel から取れないときの代わりの日本語名。日本語版の Excel の画面での呼び名として確実なものだけ（曖昧なものは入れない）。
+ * Excel から取れた名前が常に優先される。実機の GetLabelMso が同じ名前を返すかは、確認できていない。
+ */
+export const FALLBACK_LABELS: Readonly<Record<string, string>> = {
+  Cut: '切り取り',
+  Copy: 'コピー',
+  Paste: '貼り付け',
+  Undo: '元に戻す',
+  Redo: 'やり直し',
+  Bold: '太字',
+  Italic: '斜体',
+};
+
+/** 表示する日本語名。Excel から取れた名前、なければ代わりの名前。 */
+export function labelOf(id: string): string | undefined {
+  return labels.get(id) ?? FALLBACK_LABELS[id];
+}
+
+/**
+ * 右クリックメニューそのもの（ContextMenuCell など）の日本語の呼び名。キャンバスの見出し（canvas.ts の contextMenuTitle）と、
+ * idMso を選ぶ画面が、この 1 つの表を使う（食い違わないように）。Excel の GetLabelMso が返す表示名ではなく、Sash が名前から付けた目印。
+ * 名前から意味が明らかなものだけ。意味がはっきりしないもの（CellLayout・MacroCell・Previewer など）は入れない。
+ * ContextMenuPly は、キャンバスの表にもともとあった名前（カタログにあるのは ContextMenuWorkbookPly）。
+ */
+export const CONTEXT_MENU_JA: Readonly<Record<string, string>> = {
+  ContextMenuCell: 'セル',
+  ContextMenuRow: '行',
+  ContextMenuColumn: '列',
+  ContextMenuWorkbookPly: 'シート見出し',
+  ContextMenuPly: 'シート見出し',
+  ContextMenuListRange: 'テーブル',
+  ContextMenuFormulaBar: '数式バー',
+  ContextMenuPivotTable: 'ピボットテーブル',
+  ContextMenuPicture: '図',
+  ContextMenuShape: '図形',
+  ContextMenuInk: 'インク',
+  ContextMenuChartArea: 'グラフ（グラフエリア）',
+  ContextMenuChartAxis: 'グラフの軸',
+  ContextMenuChartTitle: 'グラフのタイトル',
+  ContextMenuChartLegend: 'グラフの凡例',
+  ContextMenuChartPlotArea: 'グラフのプロットエリア',
+  ContextMenuChartDataSeries: 'グラフのデータ系列',
+  ContextMenuChartDataLabel: 'グラフのデータラベル',
+  ContextMenuChartGridlines: 'グラフの目盛線',
+  ContextMenuSlicer: 'スライサー',
+  ContextMenuTimeSlicer: 'タイムライン',
+};
+
+export type LabelState = 'idle' | 'noExcel' | 'loading' | 'ok' | 'failed';
+let labelState: LabelState = labels.size > 0 ? 'ok' : 'idle';
+
+/** 日本語名の取得の状態（画面で、日本語が出ない理由を示すため）。 */
+export function labelStatus(excelInstalled: boolean): LabelState {
+  if (labelState === 'ok' || labelState === 'loading' || labelState === 'failed') return labelState;
+  return excelInstalled ? labelState : 'noExcel';
+}
+
 function loadLabels(): [string, string][] {
   try {
     const raw = localStorage.getItem(LABEL_CACHE_KEY);
@@ -59,7 +119,10 @@ export function onLabelsLoaded(fn: () => void): void {
 /** Excel から表示名を取得する。取得済みなら何もしない。 */
 export function ensureLabels(excelInstalled: boolean): Promise<void> {
   if (!excelInstalled || labels.size > 0) return Promise.resolve();
-  labelsLoading ??= invoke('excel.labels', { ids: catalog.map((c) => c.id) })
+  // 取得中ならその続きを待つ。終わっているなら（結果が空・失敗でも）取り直す
+  if (labelsLoading) return labelsLoading;
+  labelState = 'loading';
+  const load = invoke('excel.labels', { ids: catalog.map((c) => c.id) })
     .then((res) => {
       let changed = false;
       for (const [k, v] of Object.entries(res)) {
@@ -68,6 +131,8 @@ export function ensureLabels(excelInstalled: boolean): Promise<void> {
           changed = true;
         }
       }
+      // 1 件も取れなかったときは、取得できなかったものとして扱う（「取得しています」のまま止まらない。次に開いたときに取り直す）
+      labelState = labels.size > 0 ? 'ok' : 'failed';
       if (changed) for (const fn of labelsListeners) fn();
       try {
         localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(Object.fromEntries(labels)));
@@ -75,8 +140,14 @@ export function ensureLabels(excelInstalled: boolean): Promise<void> {
         // 保存できなくても次回また取得するだけ
       }
     })
-    .catch(() => undefined);
-  return labelsLoading;
+    .catch(() => {
+      labelState = 'failed';
+    })
+    .finally(() => {
+      labelsLoading = null;
+    });
+  labelsLoading = load;
+  return load;
 }
 
 /**
@@ -110,7 +181,7 @@ export function search(query: string, filter: (c: CatalogEntry) => boolean, limi
   const scored: { c: CatalogEntry; s: number }[] = [];
   for (const c of catalog) {
     if (!filter(c)) continue;
-    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labels.get(c.id) ?? '') * 0.95);
+    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labelOf(c.id) ?? '') * 0.95, fuzzyScore(q, CONTEXT_MENU_JA[c.id] ?? '') * 0.9);
     if (s > 0) scored.push({ c, s });
   }
   scored.sort((a, b) => b.s - a.s || a.c.id.localeCompare(b.c.id));

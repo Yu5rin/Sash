@@ -14,7 +14,7 @@ import { decodePng as oldDecodePng } from './fixtures/old-v041/png';
 import { recoverFromSource as oldRecover } from './fixtures/old-v041/transform';
 import { chunkTypes, flatOf, payloadOf, rewriteJson, sampleLayers, withPayload, withVersion } from './helpers/layerFixtures';
 
-// 書く経路 × 読む経路の表（SPEC §30.4）。
+// 書く経路 × 読む経路の表（SPEC §31.4）。
 //   書く経路：元画像（source）を作る・書き直す・運ぶ処理を、すべて挙げる。レイヤーを「保つ／書き直す／落とす」のどれかを、経路ごとに決めてある。
 //   読む経路：新版（readLayers）・旧版の実物（decodePng → recoverFromSource）。createImageBitmap と <img> は、ブラウザが要る（verify-paint.mjs の節 53）。
 // どの組でも、不変条件 1（見える絵は元画像から戻した絵と同じ）・2（古いチャンクが有効に読まれない）・3（出力の PNG と options にチャンクの跡がない）を assert する。
@@ -112,7 +112,7 @@ async function writes(): Promise<Written[]> {
     const { flat, bytes } = layered(32, 5, 9, 32);
     out.push({ path: 'ライブラリの保存・上書き・開き直し（バイト列をそのまま運ぶ）', source: base64ToBytes(bytesToBase64(bytes)), canvas: 32, flat, read: 'layers' });
   }
-  // ②' 拡張の規則（SPEC §30.2）：知らない鍵・知らない種類のレシピ・新しい版のチャンクは、絵が変わらない書き直しで、バイト列のまま残る
+  // ②' 拡張の規則（SPEC §31.2）：知らない鍵・知らない種類のレシピ・新しい版のチャンクは、絵が変わらない書き直しで、バイト列のまま残る
   for (const canvas of [16, 32] as CanvasSize[]) {
     const { flat, bytes } = layered(canvas, 3, canvas + 300, 32);
     const future = withPayload(bytes, rewriteJson(payloadOf(bytes), (m) => {

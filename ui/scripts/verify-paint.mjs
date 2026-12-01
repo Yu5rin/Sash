@@ -14,7 +14,7 @@ const BASE = process.argv[2] ?? 'http://localhost:5411';
 const SHOTS = process.env.SHOTS ?? 'paint-shots';
 mkdirSync(SHOTS, { recursive: true });
 
-// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節、42〜51 は 0.5.3 の節。42〜51 は ONLY=new でも動く。53 は 0.5.4 のレイヤーの保存形式）
+// ONLY=new で、0.5.0 で足した節（24〜）だけを動かす（手元での繰り返し用。最終の確認は、ONLY なしで全体を通す。35〜41 は 0.5.2 の節、42〜51 は 0.5.3 の節。42〜51 は ONLY=new でも動く。53 は 0.6.0 のレイヤーの保存形式）
 const ONLY_NEW = process.env.ONLY === 'new';
 
 let failures = 0;
@@ -3659,7 +3659,7 @@ console.log('== 52. 見直し対応：透過する色が効いている絵を単
 }
 
 // ---------------------------------------------------------------------------------------------
-// 0.5.4：レイヤーの保存形式（元画像の補助チャンク saSH。SPEC §30）。ブラウザ（createImageBitmap・<img>）が、チャンク入りの PNG を、
+// 0.6.0：レイヤーの保存形式（元画像の補助チャンク saSH。SPEC §31）。ブラウザ（createImageBitmap・<img>）が、チャンク入りの PNG を、
 // チャンクなしの同じ絵と同じ画素で読むこと／ダミーのホストのライブラリで、読み込み・出力の大きさの変更・保存・一括変更でチャンクがどうなるか。
 // 旧版の decodePng・recoverFromSource の読み方は、Vitest（paintLegacyRead.test.ts・paintLayerPaths.test.ts）が旧版の実物で確かめる。
 
@@ -3864,6 +3864,27 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     const rawAfter = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data ?? []);`, id);
     if (changeIt) check(`53c(${label}) 絵を変えると、チャンクが落ちて、落ちたと知らせる`, post.chunk === 'none' && /レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
     else check(`53c(${label}) 何も変えずに［完了］して保存し直すと、チャンクがバイト列のまま残る（絵は変わらない）`, pre.chunk === 'ok' && post.chunk === 'ok' && post.kind === (kind === 'v2' ? 'newer' : 'layers') && rawBefore.length > 0 && rawBefore.length === rawAfter.length && rawBefore.every((v, i) => v === rawAfter[i]) && post.sameAsSeed === true, JSON.stringify({ pre, post }));
+    await page.context().close();
+  }
+  // ペイント画面でキャンバスの大きさを変えて［完了］すると、レイヤーは落ち、落ちたと知らせる（キャンバスが違えば、絵が違う）
+  {
+    const page = await newPage();
+    const { id, flatB64 } = await seedLayered(page);
+    await openFromLibrary(page);
+    await page.click('.icon-paint-edit');
+    await page.waitForSelector('.paint-canvas');
+    await page.locator('#paint-tab-image').click();
+    await page.locator('.paint-image select[aria-label="キャンバスの大きさ"]').selectOption('32');
+    await page.locator('.paint-image button:has-text("大きさを変える"), .paint-image button:has-text("Resize")').click();
+    await page.waitForTimeout(300);
+    await finishPaint(page);
+    const t3 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
+    await page.locator('.icon-options input[type=checkbox]').last().check();
+    await apply(page);
+    await page.waitForTimeout(700);
+    const st = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return pngMod.readSaShChunk(unb64(d.source)).kind;`, id);
+    check('53c キャンバスの大きさを変えて［完了］すると、レイヤーが落ちて、落ちたと知らせる', st === 'none' && /レイヤーの情報は残りませんでした/.test(t3), `${st} ${t3}`);
+    void flatB64;
     await page.context().close();
   }
   // レイヤー付きの正しい絵を、いまのペイント画面で開こうとすると、扱えないと知らせる（黙って落とさない）

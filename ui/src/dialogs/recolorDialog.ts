@@ -238,7 +238,7 @@ export function openRecolorDialog(opts: RecolorDialogOptions): void {
     if (!o) return { text: '', warn: false };
     if (!o.ok) return { text: o.reason === 'newer' ? t('もっと新しい版の Sash で描いた絵のため、変えません') : o.reason === 'size' ? t('出力が 32 × 32・64 × 64 の正方形でないため、変えません') : o.reason === 'vanish' ? t('色を変えると絵が消えてしまうため、変えません') : t('画像を読めないため、変えません'), warn: true };
     if (o.unchanged) return { text: readOp().kind === 'colorize' ? t('変わりません（黒と白には色が付きません）') : t('変わりません'), warn: false };
-    // レイヤー付きの絵は、1 枚にまとめた絵に色をかけて保存する（レイヤーの情報は失われる。SPEC §30.4）。黙って落とさない
+    // レイヤー付きの絵は、1 枚にまとめた絵に色をかけて保存する（レイヤーの情報は失われる。SPEC §31.4）。黙って落とさない
     const lost = o.layersNewer ? t('⚠ 新しい版のレイヤー情報は、1 枚にまとめて保存するため、失われます') : (o.layers ?? 0) > 0 ? t('⚠ レイヤー {n} 枚を 1 枚にまとめて保存します（レイヤーの情報は失われます）', { n: o.layers ?? 0 }) : '';
     const join = (text: string) => (lost ? `${text} ${lost}` : text);
     if (o.route === 'flatten') return { text: join(o.why === 'replace' ? t('⚠ 色の置き換えの設定があるため、今の見た目に色をかけて、描いた絵として保存し直します') : t('⚠ 描いた絵として保存し直します')), warn: true };

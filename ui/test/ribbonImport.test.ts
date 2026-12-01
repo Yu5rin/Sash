@@ -124,6 +124,18 @@ describe('applyImport', () => {
     expect(store.images.size).toBe(0);
   });
 
+  it('取り込んだ右クリックメニューを削除すると、取り込み先に空の contextMenus が残らない', () => {
+    const store = target(`<customUI xmlns="${NS10}"><ribbon><tabs><tab id="tabMine" label="自分" /></tabs></ribbon></customUI>`);
+    const doc = src();
+    const out = applyImport(store, { doc, images: new Map() }, [pick(store, doc, 'ContextMenuCell')], opts)!;
+    expect(store.doc.querySelectorAll('contextMenu')).toHaveLength(1);
+    store.edit('other', (d) => {
+      d.querySelector('contextMenu')!.remove();
+      return out.added[0] ? [] : undefined;
+    });
+    expect(store.text).not.toContain('contextMenus');
+  });
+
   it('同じ id で違う中身の画像があれば、番号を付けて運び、ボタンの image も付け替える', () => {
     const store = target(TARGET, [{ id: 'logo', dataUrl: 'data:image/png;base64,ZZZZ' }]);
     const doc = src();

@@ -1,4 +1,4 @@
-// 英語の辞書（0.5.4：レイヤーの保存形式の知らせ。SPEC §30）。元画像を読み書きする塊（paintSource.ts）を読み込むときに足す（起動時の辞書を増やさないため）。
+// 英語の辞書（0.6.0：レイヤーの保存形式の知らせ。SPEC §31）。元画像を読み書きする塊（paintSource.ts）を読み込むときに足す（起動時の辞書を増やさないため）。
 
 export const en: Readonly<Record<string, string>> = {
   'レイヤーの情報が絵と合わないため、1 枚の絵として開きます': 'The layer information does not match the picture, so it is opened as a single picture.',

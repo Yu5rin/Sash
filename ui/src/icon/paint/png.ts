@@ -44,7 +44,7 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** レイヤーの補助チャンクの種類（SPEC §30.1）。1 文字目が小文字＝補助（知らない読み手は無視してよい）、2 文字目が小文字＝独自。 */
+/** レイヤーの補助チャンクの種類（SPEC §31.1）。1 文字目が小文字＝補助（知らない読み手は無視してよい）、2 文字目が小文字＝独自。 */
 export const SASH_CHUNK = 'saSH';
 /** チャンクのデータの大きさの上限（書くときも読むときも）。 */
 export const SASH_CHUNK_MAX = 1024 * 1024;

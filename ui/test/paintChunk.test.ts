@@ -600,7 +600,7 @@ describe('ファジング：ランダムに壊した入力で、例外が出な�
   });
 });
 
-describe('拡張の規則（SPEC §30.2）：旧名・新しい版・知らない鍵・知らない種類のレシピ', () => {
+describe('拡張の規則（SPEC §31.2）：旧名・新しい版・知らない鍵・知らない種類のレシピ', () => {
   const canvas: CanvasSize = 16;
   const src = () => sourceWithLayers(sampleLayers(canvas, 3, 21), canvas, 2).bytes;
 
@@ -676,5 +676,72 @@ describe('拡張の規則（SPEC §30.2）：旧名・新しい版・知らな�
     // carried.flat と絵は同じだが、layers の合成が違う（壊れた carried）ものは、書かない
     const broken = { ...carried, layers: { ...carried.layers!, layers: carried.layers!.layers.map((l) => ({ ...l, visible: false })) } };
     expect(paintSourceBytes(px, canvas, 32, broken).carried).toBeNull();
+  });
+});
+
+describe('ファジング（書き写しの経路・新しい版）：壊した入力でも、例外が出ず、新旧どちらで読んでも絵が合う', () => {
+  const canvas: CanvasSize = 16;
+  const v1 = sourceWithLayers(sampleLayers(canvas, 4, 41), canvas, 2).bytes;
+  const v2 = withPayload(v1, withVersion(payloadOf(v1), 2));
+
+  /** 壊した入力 b に、読む→持ち運ぶ→書き写す→読み直す、を通して、不変条件を確かめる。 */
+  async function through(b: Uint8Array): Promise<'layers' | 'newer' | 'other'> {
+    const old = await import('./fixtures/old-v041/png');
+    const oldT = await import('./fixtures/old-v041/transform');
+    const r = readLayers(b, canvas);
+    const px = decodePng(b);
+    const flat = px ? recoverFromSource(px, canvas) : null;
+    if (r.kind === 'layers') {
+      expect(flat && samePixelBytes(compositeLayers(r.value.layers, canvas, canvas), flat)).toBe(true);
+    }
+    const carried = carriedFromRead(r);
+    if (!carried || !flat) return 'other';
+    // 同じ絵の書き直し（出力の大きさを変えても）：バイト列がそのまま残る。旧版で読んでも、絵が同じ
+    for (const out of [16, 32, 64]) {
+      const same = paintSourceBytes(flat, canvas, out, carried);
+      expect([...payloadOf(same.bytes)]).toEqual([...carried.raw]);
+      const back = readLayers(same.bytes, canvas);
+      expect(back.kind).toBe(r.kind);
+      const oldPx = old.decodePng(same.bytes);
+      expect(oldPx && samePixelBytes(oldT.recoverFromSource(oldPx, canvas)!, flat)).toBe(true);
+    }
+    // 1 画素違う絵には、書き写さない
+    const diff = clonePixels(flat);
+    diff.data[3] = diff.data[3] === 255 ? 254 : 255;
+    const dropped = paintSourceBytes(diff, canvas, 32, carried);
+    expect(dropped.carried).toBeNull();
+    expect(chunkTypes(dropped.bytes)).not.toContain('saSH');
+    return r.kind === 'layers' ? 'layers' : 'newer';
+  }
+
+  it('種 版 1・版 2 × 壊し方（ファイルのビット反転・CRC を付け直したチャンクの中身・IDAT の画素の変更）400 通り', async () => {
+    const rnd = rng(2024);
+    let passed = 0;
+    for (let i = 0; i < 400; i++) {
+      const seed = i % 2 === 0 ? v1 : v2;
+      let b: Uint8Array = new Uint8Array(seed);
+      const kind = i % 4;
+      if (kind === 0) b[Math.floor(rnd() * b.length)] ^= 1 << Math.floor(rnd() * 8);
+      else if (kind === 1) {
+        const p = new Uint8Array(payloadOf(seed));
+        for (let k = 0; k < 1 + Math.floor(rnd() * 4); k++) p[Math.floor(rnd() * Math.min(p.length, 300))] = Math.floor(rnd() * 256);
+        b = withPayload(seed, p);
+      } else if (kind === 2) {
+        // IDAT の画素を変える（ブロックの中で一様に変えて、絵として読める形を保つ）。チャンクは古いまま
+        const px = decodePng(seed)!;
+        const changed = clonePixels(px);
+        const at = Math.floor(rnd() * (changed.width * changed.height)) * 4;
+        changed.data[at + 3] = changed.data[at + 3] === 255 ? 200 : 255;
+        b = encodePng(changed, { saSH: payloadOf(seed) });
+      } else b = withPayload(seed, rewriteJson(payloadOf(seed), (m) => { m['future'] = i; }));
+      expect(() => readLayers(b, canvas)).not.toThrow();
+      const res = await through(b);
+      if (res !== 'other') passed++;
+    }
+    expect(passed).toBeGreaterThan(50); // 壊し方の一部は、通る形のまま（IEND のあとのごみ・未知の鍵など）。全部が弾かれる検査になっていないこと
+  });
+  it('キャンバスの大きさが違う絵には、書き写さない（レイヤーは落ちる）', () => {
+    const carried = carriedFromRead(readLayers(v1, canvas))!;
+    expect(paintSourceBytes(createPixels(32, 32), 32, 32, carried).carried).toBeNull();
   });
 });

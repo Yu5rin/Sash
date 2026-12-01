@@ -2,7 +2,7 @@
 // 矢印キーで候補を移り、Enter で決める。名前のコピーと、組み込みコントロールとしての挿入もここからできる。
 
 import { app } from '../app';
-import { catalog, ensureLabels, favorites, labels, recent, search, type CatalogEntry } from '../catalog/catalog';
+import { catalog, CONTEXT_MENU_JA, ensureLabels, favorites, labelOf, labelStatus, recent, search, type CatalogEntry, type LabelState } from '../catalog/catalog';
 import { copyText, findInsertSpot, notify, runEdit } from '../clipboard';
 import { debounce, h, svg } from '../dom';
 import { uiIcons } from '../icons';
@@ -12,7 +12,18 @@ import type { IconPrefetchStatus } from '../bridge';
 import { openModal, openOnce, type ModalHandle } from './modal';
 import { t } from '../i18n';
 
+/** 右クリックメニューの中身の対応表（開くときに読み込む。起動時の読み込みを増やさないため）。 */
+type ContextIndex = typeof import('../catalog/contextMenuIndex');
+let contextIndex: ContextIndex | null = null;
+/** 対応表の読み込みに失敗したか（次に開いたときにやり直す）。 */
+let contextIndexFailed = false;
+const inContextMenu = (id: string): boolean => contextIndex?.inContextMenu(id) ?? false;
+const contextMenusOf = (id: string): readonly string[] => contextIndex?.contextMenusOf(id) ?? [];
+
 export type CatalogMode = 'idMso' | 'imageMso';
+
+/** 種類の絞り込みの値：右クリックメニューの中に置けるコントロール。 */
+export const CONTEXT_ITEMS = 'contextItems';
 
 const TYPE_FILTERS: readonly [string, string][] = [
   ['', 'すべて'],
@@ -24,6 +35,8 @@ const TYPE_FILTERS: readonly [string, string][] = [
   ['splitButton', '分割ボタン'],
   ['gallery', 'ギャラリー'],
   ['contextMenu', '右クリックメニュー'],
+  // 右クリックメニューの中に置くコントロール（Cut・Copy・Paste など）。Microsoft の一覧で、どれかの右クリックメニューの中にあるもの
+  [CONTEXT_ITEMS, '右クリックの中の項目'],
 ];
 
 export interface CatalogOptions {
@@ -55,6 +68,19 @@ export function iconBanner(st: IconPrefetchStatus | null, enabled: boolean, exce
   if (st.state === 'failed') return { text: describePrefetch(st), canStart: true };
   if (st.cached > 0) return { text: `${describePrefetch(st)} ${t('残りも取り込むと、すべてのアイコンが表示されます。')}`, canStart: true };
   return { text: t('アイコンはまだ取り込まれていません。この PC の Excel から一度だけ取り込むと、ここに表示されます（Excel を起動しなくても表示できるようになります）。'), canStart: true };
+}
+
+/**
+ * 日本語名が出ない理由（画面の下に出す文）。取得できていて、ここに出ている項目がすべて日本語名を持つなら null。
+ * missing は、いま出ている項目のうち日本語名がないものの数。
+ */
+export function labelNotice(state: LabelState, missing: number, listed: number): string | null {
+  if (state === 'noExcel') return t('日本語名：Excel が見つからないため取得できません');
+  if (state === 'loading') return t('日本語名：Excel から取得しています…');
+  if (state === 'failed') return t('日本語名：Excel から取得できませんでした（次に開いたときにもう一度試します）');
+  if (state === 'idle') return t('日本語名：まだ取得していません');
+  if (listed > 0 && missing > 0) return t('Excel から名前が届いていません：{missing} 件 / {listed} 件', { missing, listed });
+  return null;
 }
 
 /** 組み込みのコントロールを、選択中の場所に idMso の参照として置く。 */
@@ -90,11 +116,12 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   const input = h('input', { type: 'search', placeholder: mode === 'idMso' ? t('idMso を検索（例：TabHome、sum、貼り付け）') : t('imageMso を検索（例：AutoSum、save）'), value: current, spellcheck: false, 'aria-label': t('検索') });
   const filters = h('div', { class: 'segmented wrap', role: 'group', 'aria-label': t('種類で絞り込む') });
   const results = h('div', { class: mode === 'imageMso' ? 'catalog-grid' : 'catalog-list', role: 'listbox', 'aria-label': t('候補') });
+  const menuNote = h('div', { class: 'catalog-hint muted', hidden: true });
   const status = h('div', { class: 'catalog-status', 'aria-live': 'polite' });
   // 長い名前は 2 行までの表示で切れることがあるので、注目している項目（フォーカス・マウス・選択中）の名前の全文をここに出す（D-3）
   const fullName = h('div', { class: 'catalog-fullname', 'aria-hidden': 'true' });
   const showFull = (id: string | undefined) => {
-    const label = id ? labels.get(id) : undefined;
+    const label = id ? labelOf(id) ?? CONTEXT_MENU_JA[id] : undefined;
     fullName.textContent = id ? (label ? `${id}（${label}）` : id) : '';
   };
 
@@ -106,7 +133,10 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   };
 
   const item = (c: CatalogEntry) => {
-    const label = labels.get(c.id);
+    const label = labelOf(c.id);
+    // 右クリックメニューそのものには、Excel の表示名がないことが多い。名前から意味が明らかなものだけ、Sash の説明を添える
+    const note = label ? undefined : CONTEXT_MENU_JA[c.id];
+    const menus = type === CONTEXT_ITEMS ? contextMenusOf(c.id) : [];
     const icon = msoIcon(c.id);
     const fav = favorites.has(c.id);
     const insertable = mode === 'idMso' && c.type !== 'contextMenu' && c.type !== 'tabSet';
@@ -118,11 +148,14 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
         tabIndex: -1,
         'aria-selected': String(c.id === current),
         dataset: { id: c.id },
-        title: [c.id, label, c.tab && t('タブ：{tab}', { tab: c.tab }), c.group && t('グループ：{group}', { group: c.group })].filter(Boolean).join('\n'),
+        title: [c.id, label, c.tab && t('タブ：{tab}', { tab: c.tab }), c.group && t('グループ：{group}', { group: c.group }), note && t('説明（Excel の表示名ではありません）：{note}', { note }), menus.length > 0 && t('右クリックメニュー：{menus}', { menus: menus.join(', ') })].filter(Boolean).join('\n'),
         onclick: () => choose(c.id),
       },
       mode === 'imageMso' || icon ? (icon ? h('img', { src: icon, width: 32, height: 32, alt: '' }) : h('span', { class: 'rb-icon placeholder', style: 'width:32px;height:32px' }, c.id.slice(0, 1))) : null,
-      h('span', { class: 'catalog-text' }, h('span', { class: 'catalog-id' }, c.id), label ? h('span', { class: 'catalog-label' }, label) : null),
+      h('span', { class: 'catalog-text' }, h('span', { class: 'catalog-id' }, c.id), label ? h('span', { class: 'catalog-label' }, label)
+        : note ? h('span', { class: 'catalog-label', title: t('Excel の表示名ではなく、Sash が名前から付けた説明です') }, `（${note}）`)
+        : mode === 'idMso' && labelStatus(app.info.excelInstalled) !== 'loading' ? h('span', { class: 'catalog-label muted' }, t('日本語名なし')) : null,
+      menus.length > 0 ? h('span', { class: 'catalog-menus muted' }, menus.length === 1 ? menus[0]! : t('{first} ほか {n} 件', { first: menus[0]!, n: menus.length - 1 })) : null),
       mode === 'idMso' ? h('span', { class: 'catalog-type' }, c.type) : null,
       h(
         'span',
@@ -172,7 +205,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   const render = () => {
     const q = input.value.trim();
     const focusedId = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.catalog-item')?.dataset['id'];
-    const filter = (c: CatalogEntry) => (mode === 'imageMso' ? c.type !== 'tab' && c.type !== 'group' && c.type !== 'tabSet' && c.type !== 'contextMenu' : !type || c.type === type);
+    const filter = (c: CatalogEntry) => (mode === 'imageMso' ? c.type !== 'tab' && c.type !== 'group' && c.type !== 'tabSet' && c.type !== 'contextMenu' : !type || (type === CONTEXT_ITEMS ? inContextMenu(c.id) : c.type === type));
     let list = search(q, filter, mode === 'imageMso' ? 240 : 300);
     if (!q) {
       // 検索語がなければ、お気に入りと最近使ったものを先頭に出す
@@ -181,12 +214,30 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
       const head = [...new Set(pinned)].map((id) => byId.get(id)).filter((c): c is CatalogEntry => c !== undefined && filter(c));
       list = [...head, ...list.filter((c) => !head.includes(c))];
     }
-    results.replaceChildren(...(list.length ? list.map(item) : [h('div', { class: 'panel-empty' }, t('見つかりませんでした。別の言葉で検索してください'))]));
+    // 絞り込みの中に見つからないときは、「すべて」なら何件あるかを添える（右クリックの中の項目に Paste がない、など）
+    // 右クリックの中の項目は、対応表の読み込みが終わるまで「見つかりませんでした」とは言わない（読み込み中・読み込めなかったを出す）
+    const indexPending = type === CONTEXT_ITEMS && !contextIndex;
+    const inAll = list.length === 0 && type && q && !indexPending ? search(q, () => true, 300).length : 0;
+    const empty = indexPending
+      ? (contextIndexFailed ? t('右クリックメニューの対応表を読み込めませんでした。画面を開き直すと、もう一度読み込みます') : t('読み込み中…'))
+      : t('見つかりませんでした。別の言葉で検索してください') + (inAll > 0 ? ' ' + t('「すべて」の絞り込みなら {n} 件あります', { n: inAll }) : '');
+    results.replaceChildren(...(list.length ? list.map(item) : [h('div', { class: 'panel-empty' }, empty)]));
     const first = results.querySelector<HTMLElement>('.catalog-item');
     if (first) first.tabIndex = 0;
     showFull(focusedId ?? (current && list.some((c) => c.id === current) ? current : undefined));
     if (focusedId) results.querySelector<HTMLElement>(`.catalog-item[data-id="${CSS.escape(focusedId)}"]`)?.focus();
-    status.textContent = t('{n} 件', { n: list.length }) + (list.length >= 240 ? t('（上位のみ表示）') : '') + (labels.size === 0 ? t(' ・ 日本語名は Excel がある環境で取得します') : '');
+    const missing = mode === 'idMso' ? list.filter((c) => !labelOf(c.id) && !CONTEXT_MENU_JA[c.id]).length : 0;
+    const notice = mode === 'idMso' ? labelNotice(labelStatus(app.info.excelInstalled), missing, list.length) : null;
+    status.textContent = t('{n} 件', { n: list.length }) + (list.length >= 240 ? t('（上位のみ表示）') : '') + (notice ? ` ・ ${notice}` : '');
+    // 右クリックメニューは、一覧に中身がないものがある（セル・行・列など）ことを、見える場所に出す
+    if (mode === 'idMso' && (type === 'contextMenu' || type === CONTEXT_ITEMS)) {
+      const cov = contextIndex?.contextMenuCoverage() ?? null;
+      menuNote.textContent = type === 'contextMenu'
+        ? t('右クリックメニューそのものの一覧です。セルなどの中に置く Cut・Copy などのコマンドは「右クリックの中の項目」から選べます。')
+        : !cov ? (contextIndexFailed ? t('右クリックメニューの対応表を読み込めませんでした。画面を開き直すと、もう一度読み込みます') : t('読み込み中…'))
+        : t('Microsoft の一覧で、右クリックメニューの中にあるコントロールです。セル・行・列など従来型のメニューの中身は一覧になく（{listed} / {total} 個のメニューだけ載っています）、ここには出ません。見つからないときは「すべて」で探せます。', { listed: cov.listed, total: cov.total });
+      menuNote.hidden = false;
+    } else menuNote.hidden = true;
   };
 
   if (mode === 'idMso') {
@@ -289,7 +340,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   const idOf = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('.catalog-item')?.dataset['id'];
   results.addEventListener('focusin', (e) => showFull(idOf(e)));
   results.addEventListener('mouseover', (e) => showFull(idOf(e)));
-  const content = h('div', { class: 'catalog' }, input, banner, mode === 'idMso' ? filters : null, results, fullName, h('div', { class: 'catalog-foot' }, status, hint));
+  const content = h('div', { class: 'catalog' }, input, banner, mode === 'idMso' ? filters : null, menuNote, results, fullName, h('div', { class: 'catalog-foot' }, status, hint));
   const dialog = openModal(mode === 'idMso' ? t('idMso を選ぶ') : t('imageMso を選ぶ'), content, {
     wide: true,
     onClose: () => {
@@ -300,13 +351,20 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   });
   input.focus();
   input.select();
+  // 取得を始めてから最初の描画をする（「まだ取得していません」を一瞬出さないため）
+  const fetching = ensureLabels(app.info.excelInstalled);
+  if (!contextIndex) {
+    contextIndexFailed = false;
+    void import('../catalog/contextMenuIndex').then((m) => { contextIndex = m; }, () => { contextIndexFailed = true; })
+      .then(() => { if (rerenderOpen === render) render(); });
+  }
   render();
   rerenderOpen = render;
   if (!iconListenerAdded) {
     iconListenerAdded = true;
     onMsoIconsLoaded(() => rerenderOpen?.());
   }
-  void ensureLabels(app.info.excelInstalled).then(() => {
+  void fetching.then(() => {
     if (document.body.contains(results)) render();
   });
   return dialog;
