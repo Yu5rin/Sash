@@ -4,13 +4,17 @@
 import { t } from '../../i18n';
 import type { ColorOp, PixelOp } from './adjust';
 import { TRANSPARENT, rgbaToHex, sameRgba, type Rgba } from './color';
-import { createDoc, flatten, restoreDoc, sameSnapshot, setTarget, snapshotBytes, snapshotDoc, target, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
+import { createDoc, flatten, layerList, link, mapAllPixels, restoreDoc, sameSnapshot, snapshotBytes, snapshotDoc, target, type CanvasSize, type DocSnapshot, type PaintDoc } from './doc';
 import { floodFillSeeds, regionMask } from './fill';
 import { gradientCoverage, renderGradient, type GradientEnd, type GradientKind } from './gradient';
 import { History, type HistoryEntry } from './history';
+import { blankLayer, duplicateLayer, ensureLayers, freeLayerName, insertLayer, isBlank, layerCount, mergeAll, mergeDown, moveLayer, removeLayer, type LayerRefusal } from './layerOps';
+import { cleanLayerName, type ChunkLayers } from './layerChunk';
+import { compositeLayers, MAX_LAYERS, type Layer } from './layers';
+import type { EffectLayerMaker } from './effects';
 import { centerAxis, clampAxis, mirrorCoverage, mirrorPoints, nextMirrorMode, type MirrorAxis, type MirrorMode } from './mirror';
 import { normStabilizer, Stabilizer, type StabilizerLevel } from './stabilizer';
-import { clonePixels, equalPixels, type Pixels } from './pixels';
+import { blendOver, clonePixels, createPixels, equalPixels, getPixel, setPixel, type Pixels } from './pixels';
 import { brushOffsets, type Brush } from './raster';
 import {
   applyColorOp, applyEffectOp, combineMask, copySelection, deleteSelection, deselect, dropFloating, inSelection, invertSelection, liftSelection, maskEllipse, maskPolygon, maskRect,
@@ -20,11 +24,11 @@ import {
   brushFootprint, constrainLine, normSmooth, type SmoothLevel, constrainSquare, ellipseCoverage, lineCoverage, newCoverage, rectCoverage, renderCoverage, strokeBrushLine, strokePencilLine, type Coverage, type ShapeFill,
 } from './stroke';
 import {
-  applyPlaced, clampStampSize, clampTextPx, defaultStampParams, defaultTextPx, hasInk, hitPlaced, angleFromPointer, normAngle, placedIsEmpty, placedOutside, resizeKeepCenter,
+  applyPlaced, applyPlacedSplit, clampStampSize, clampTextPx, defaultStampParams, defaultTextPx, hasInk, hitPlaced, angleFromPointer, normAngle, placedIsEmpty, placedOutside, resizeKeepCenter,
   sizeFromPointer, TEXT_MAX_LENGTH, WHITE, type GlyphMaker, type Placed, type StampParams,
 } from './placed';
 import { maxSize, stepPreset, type SizeKind } from './sizes';
-import { resizeSquare, trimToCenter, type ResizeMode } from './transform';
+import { moveBox, resizeSquare, trimPlan, type ResizeMode } from './transform';
 
 export type ToolId = 'pencil' | 'brush' | 'eraser' | 'fill' | 'gradient' | 'picker' | 'line' | 'rect' | 'ellipse' | 'select' | 'ellipseSelect' | 'lasso' | 'wand' | 'stamp' | 'text';
 /** ツールの並び（描く・図形・選択の順）。 */
@@ -130,6 +134,16 @@ export interface TextPatch {
 export interface SessionOptions {
   /** 時刻（矢印キーの連続した移動を 1 手にまとめる判定に使う。テストで差し替える）。 */
   now?: () => number;
+  /** 開くときのレイヤー（元画像のチャンクを読んだもの。pixels は使わず、これを下から重ねた絵から始める）。 */
+  layers?: ChunkLayers;
+}
+
+/** レイヤーの構造（画素・名前・表示・不透明度・レシピ。作業中の番号は含まない）が同じか。「変わったか」の判定に使う。 */
+function sameStructure(a: readonly Pick<Layer, 'name' | 'visible' | 'opacity' | 'recipe' | 'pixels'>[], b: readonly Pick<Layer, 'name' | 'visible' | 'opacity' | 'recipe' | 'pixels'>[]): boolean {
+  return a.length === b.length && a.every((l, i) => {
+    const m = b[i]!;
+    return l.name === m.name && l.visible === m.visible && l.opacity === m.opacity && JSON.stringify(l.recipe) === JSON.stringify(m.recipe) && equalPixels(l.pixels, m.pixels);
+  });
 }
 
 /** 矢印キーの連続した移動を 1 手にまとめる間隔（ミリ秒）。 */
@@ -172,6 +186,8 @@ export class PaintSession {
 
   /** 色の変更・縁取り・影のプレビュー（適用するまで、見た目だけに出す）。 */
   preview: PixelOp | null = null;
+  /** 縁取り・影を「新しいレイヤーに作る」プレビュー（preview と同時に持つ。表示は、作業中のレイヤーの下に入れた合成で見せる）。 */
+  previewNew: { make: EffectLayerMaker; name: string } | null = null;
   /** preview が縁取り・影のとき true（選択の外にもはみ出して書くので、適用の仕方が違う。SPEC §27.3）。 */
   previewEffect = false;
   /** 状態が変わったとき（画面の描き直しと、ボタンの表示の更新）。 */
@@ -201,14 +217,33 @@ export class PaintSession {
   /** キーボードで描いている間に、最後に渡した Shift（離すときも同じ Shift で終えて、プレビューと確定がずれないようにする）。 */
   private kbdShift = false;
   private readonly now: () => number;
-  /** 開いたときの絵。 */
+  /** 開いたときの絵（見たままの絵）。 */
   private readonly initial: Pixels;
+  /** 開いたときのレイヤー（画素・名前・表示・不透明度・レシピ。1 枚の絵は、その絵 1 枚）。「変わったか」の判定に使う。 */
+  private readonly initialLayers: Pick<Layer, 'name' | 'visible' | 'opacity' | 'recipe' | 'pixels'>[];
+  private nextLayerId = 1;
+  /**
+   * 置いているもの（スタンプ・文字）を確定するときの置き先：true なら新しいレイヤー（作業中のレイヤーの上）、false なら作業中のレイヤー。
+   * セッションの既定は false（レイヤーを使わない呼び出しと、これまでの試験は、そのまま）。画面（paintDialog）が、利用者の既定（新しいレイヤー）にする。SPEC §31.14。
+   */
+  placeToNewLayer = false;
+  /** 不透明度を動かしている間（離したら 1 手にする）の、手の名前。 */
+  private opacityLabel: string | null = null;
+  /** 直前に断ったレイヤーの操作（理由と、そのときの状態の印。状態が変わったら、断りの表示は消える）。 */
+  private refusal: { text: string; stamp: string } | null = null;
 
   constructor(size: CanvasSize, pixels?: Pixels, opts: SessionOptions = {}) {
     this.doc = createDoc(size, pixels);
+    if (opts.layers && opts.layers.layers.length > 0) {
+      // 元画像から読んだレイヤー（検査済み）。画素は複製して持つ（読んだ値を書き換えない）
+      this.doc.layers = opts.layers.layers.map((l) => ({ id: this.nextLayerId++, name: l.name, pixels: clonePixels(l.pixels), visible: l.visible, opacity: l.opacity, recipe: l.recipe ? (JSON.parse(JSON.stringify(l.recipe)) as Layer['recipe']) : null }));
+      this.doc.active = Math.min(Math.max(opts.layers.active, 0), this.doc.layers.length - 1);
+      link(this.doc);
+    }
     this.mirrorAxis = centerAxis(size);
     this.axisFor = size;
-    this.initial = clonePixels(target(this.doc));
+    this.initial = flatten(this.doc);
+    this.initialLayers = layerList(this.doc, this.implicitName()).map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, recipe: l.recipe, pixels: clonePixels(l.pixels) }));
     this.textStyle = { font: '', px: defaultTextPx(size), bold: false, outlineWidth: 0, outlineColor: { ...WHITE }, gap: 0 };
     this.now = opts.now ?? (() => Date.now());
   }
@@ -217,6 +252,8 @@ export class PaintSession {
   get changed(): boolean {
     // 置いているもの（中身のあるもの）は、見た目が開いたときと同じでも、捨てると失うので「変わった」とする
     if (this.doc.placed && !placedIsEmpty(this.doc.placed)) return true;
+    // 見たままの絵が同じでも、レイヤーの構成（非表示のレイヤーの中身・名前・不透明度・枚数）が違えば、変わったとする（SPEC §31.12）
+    if (!sameStructure(layerList(this.doc, this.implicitName()), this.initialLayers)) return true;
     return !equalPixels(this.displayPixels(), this.initial);
   }
 
@@ -226,13 +263,40 @@ export class PaintSession {
 
   /** 画面に出す絵（浮いた選択と、色の変更のプレビューを含む）。 */
   displayPixels(): Pixels {
-    if (!this.preview) return flatten(this.doc);
+    if (this.previewNew) return flatten(this.docWithEffectLayer(this.previewNew.make, this.previewNew.name));
+    if (!this.preview) return this.flatWithPlaced();
     return this.previewEffect ? previewEffectOp(this.doc, this.preview) : previewColorOp(this.doc, this.preview);
+  }
+
+  /** 置いているものを、確定先（新しいレイヤーか、作業中のレイヤーか）と同じ見え方で重ねた絵。確定して見た目が変わらないようにする。 */
+  private flatWithPlaced(): Pixels {
+    const pl = this.doc.placed;
+    if (!pl || !this.placedGoesToNewLayer(pl)) return flatten(this.doc);
+    const under = layerList(this.doc, this.implicitName()).map((l) => ({ ...l }));
+    const at = this.doc.active ?? 0;
+    const layerPx = createPixels(this.doc.size, this.doc.size);
+    const act = under[at]!;
+    act.pixels = clonePixels(act.pixels);
+    applyPlacedSplit(act.pixels, layerPx, pl);
+    // 浮いた選択は、置くときに確定済み（placeStamp・startText が dropFloating する）。念のため作業中のレイヤーに重ねる
+    if (this.doc.floating) blendOver(act.pixels, this.doc.floating.pixels, this.doc.floating.x, this.doc.floating.y);
+    under.splice(at + 1, 0, { id: -1, name: '', pixels: layerPx, visible: true, opacity: 100, recipe: null });
+    return compositeLayers(under, this.doc.size, this.doc.size);
+  }
+
+  /** 縁取り・影を作業中のレイヤーの下の新しいレイヤーに作ったあとの doc（プレビュー用。this.doc は変えない）。 */
+  private docWithEffectLayer(make: EffectLayerMaker, name: string): PaintDoc {
+    const list = layerList(this.doc, this.implicitName()).map((l) => ({ ...l }));
+    const at = this.doc.active ?? 0;
+    const layerPx = make(clonePixels(list[at]!.pixels), this.doc.selection);
+    list.splice(at, 0, { id: -1, name, pixels: layerPx, visible: true, opacity: 100, recipe: null });
+    return { ...this.doc, layers: list, active: at + 1, pixels: list[at + 1]!.pixels };
   }
 
   // ---- 履歴 ----
 
   private begin(): void {
+    this.endOpacity();
     if (!this.kbdStarting) this.setCursor(null);
     this.dropPreview();
     this.before = snapshotDoc(this.doc);
@@ -257,12 +321,14 @@ export class PaintSession {
   private dropPreview(): void {
     if (!this.preview) return;
     this.preview = null;
+    this.previewNew = null;
     this.previewEffect = false;
     this.onPreviewDropped();
   }
 
   undo(): boolean {
     if (this.drag) return false;
+    this.endOpacity();
     this.setCursor(null);
     this.dropPreview();
     const e = this.history.undo();
@@ -293,6 +359,7 @@ export class PaintSession {
 
   redo(): boolean {
     if (this.drag) return false;
+    this.endOpacity();
     this.setCursor(null);
     this.dropPreview();
     const e = this.history.redo();
@@ -932,7 +999,14 @@ export class PaintSession {
     const before = start ? start.before : snapshotDoc(this.doc);
     const outside = placedOutside(pl, this.doc.size);
     const empty = placedIsEmpty(pl);
-    applyPlaced(target(this.doc), pl);
+    const maxed = this.placedGoesToNewLayerIgnoringMax(pl) && layerCount(this.doc) >= MAX_LAYERS;
+    if (this.placedGoesToNewLayer(pl)) {
+      // 新しいレイヤー（作業中のレイヤーの上）に確定する。すき間は、下になる作業中のレイヤーに効かせる
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layer = blankLayer(this.nextLayerId++, this.uniqueName(layers, pl.kind === 'stamp' ? t('スタンプ') : t('文字')), this.doc.size);
+      applyPlacedSplit(target(this.doc), layer.pixels, pl);
+      insertLayer(this.doc, (this.doc.active ?? 0) + 1, layer, true);
+    } else applyPlaced(target(this.doc), pl);
     this.doc.placed = null;
     const after = snapshotDoc(this.doc);
     const entry = sameSnapshot(before, after) ? null : { label: pl.kind === 'stamp' ? t('スタンプの確定') : t('文字の確定'), before, after };
@@ -941,9 +1015,26 @@ export class PaintSession {
     this.placedMerge = null;
     if (empty) this.onAnnounce(t('文字が入っていないので、何も付けませんでした'));
     else if (outside === 'all') this.onAnnounce(pl.kind === 'stamp' ? t('スタンプが絵の外にあるので、何も付きませんでした') : t('文字が絵の外にあるので、何も付きませんでした'));
+    else if (maxed) this.onAnnounce(t('レイヤーが 8 枚あるので、作業中のレイヤーに確定しました'));
     else this.onAnnounce(pl.kind === 'stamp' ? t('スタンプを確定しました') : t('文字を確定しました'));
     this.onChange();
     return true;
+  }
+
+  /** この置いているものは、確定すると新しいレイヤーになるか（設定がオンで、何かが付き、8 枚に達していないとき）。 */
+  private placedGoesToNewLayer(pl: Placed): boolean {
+    return this.placedGoesToNewLayerIgnoringMax(pl) && layerCount(this.doc) < MAX_LAYERS;
+  }
+
+  private placedGoesToNewLayerIgnoringMax(pl: Placed): boolean {
+    return this.placeToNewLayer && !placedIsEmpty(pl) && placedOutside(pl, this.doc.size) !== 'all';
+  }
+
+  /** 置いているものについての、レイヤーの注意（8 枚に達していて、新しいレイヤーにできないとき）。そのときの状態から決める。 */
+  get placedLayerNote(): string | null {
+    const pl = this.doc.placed;
+    if (!pl || !this.placedGoesToNewLayerIgnoringMax(pl) || layerCount(this.doc) < MAX_LAYERS) return null;
+    return t('レイヤーが 8 枚あるので、作業中のレイヤーに確定します');
   }
 
   /** 置いているものについての注意（そのときの状態から決める。なければ null）。 */
@@ -1140,11 +1231,33 @@ export class PaintSession {
     return true;
   }
 
+  /**
+   * 縁取り・影を、作業中のレイヤーの**下の新しいレイヤー**に作る（1 手。SPEC §31.15）。レイヤーの名前は name（重なれば番号を付ける）。レシピは持たない。
+   * 断ったとき（浮いた選択が全部絵の外・8 枚ある・付ける中身がない）は false（理由は、見える形でも知らせる）。選択があれば、その範囲の中身から作る。
+   */
+  applyEffectToNewLayer(label: string, make: EffectLayerMaker, name: string): boolean {
+    if (this.floatingOutside) {
+      this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
+      return false;
+    }
+    return this.layerStep(label, () => {
+      if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
+      const px = make(clonePixels(target(this.doc)), this.doc.selection);
+      if (isBlank(px)) return 'empty';
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layer: Layer = { id: this.nextLayerId++, name: this.uniqueName(layers, name), pixels: px, visible: true, opacity: 100, recipe: null };
+      // 作業中のレイヤーの下（作業中のレイヤーはそのまま）
+      return insertLayer(this.doc, this.doc.active ?? 0, layer, false);
+    }, { done: () => t('レイヤー「{name}」を作りました', { name }) });
+  }
+
   /** プレビュー中の色の変更・縁取り・影を、そのまま適用する（［完了］のときに使う）。プレビューがなければ何もしない。 */
   commitPreview(label: string): void {
     const op = this.preview;
     if (!op) return;
-    if (this.previewEffect) this.applyEffect(label, op);
+    const toNew = this.previewNew;
+    if (toNew) this.applyEffectToNewLayer(label, toNew.make, toNew.name);
+    else if (this.previewEffect) this.applyEffect(label, op);
     else this.applyColor(label, op);
   }
 
@@ -1153,6 +1266,7 @@ export class PaintSession {
     // 先に確定する（確定が begin() を通ってプレビューを捨てるので、プレビューを置く前に行う）
     if (op) this.commitPlaced();
     this.preview = op;
+    this.previewNew = null;
     this.previewEffect = false;
     this.onChange();
   }
@@ -1162,12 +1276,22 @@ export class PaintSession {
    * 浮いた選択があるときは、持ち上げた囲みで切れないよう、先に確定する（1 手。プレビューより前に行う：確定がプレビューを捨てるため）。
    * 縁取り・影は選択の外にもはみ出すので、確定した位置の選択範囲を「元にする中身」として使う。
    */
-  setEffectPreview(op: PixelOp | null): void {
+  setEffectPreview(op: PixelOp | null, newLayer: { make: EffectLayerMaker; name: string } | null = null): void {
     if (op) this.commitPlaced();
+    // 新しいレイヤーに作るのに、8 枚ある：プレビューは出さず、理由を見える形で知らせる
+    if (op && newLayer && layerCount(this.doc) >= MAX_LAYERS) {
+      this.preview = null;
+      this.previewNew = null;
+      this.previewEffect = false;
+      this.refuse(this.refusalText('max', ''));
+      this.onChange();
+      return;
+    }
     if (op && this.doc.floating && !this.drag) {
       // 浮いたものが全部キャンバスの外へ出ていると、確定のあとに選択が消えて、全体が対象になってしまう。確定する前に判定して、確定せずに知らせる
       if (this.floatingOutside) {
         this.preview = null;
+        this.previewNew = null;
         this.previewEffect = false;
         this.onAnnounce(t('動かした選択が絵の外に出ているので、縁取り・影は付けられません'));
         this.onChange();
@@ -1176,6 +1300,7 @@ export class PaintSession {
       this.commitFloating();
     }
     this.preview = op;
+    this.previewNew = op ? newLayer : null;
     this.previewEffect = op !== null;
     this.onChange();
   }
@@ -1185,7 +1310,8 @@ export class PaintSession {
     if (size === this.doc.size) return;
     this.step(t('キャンバスの大きさ'), () => {
       dropFloating(this.doc);
-      setTarget(this.doc, resizeSquare(target(this.doc), size, mode));
+      // 全レイヤーを同じ大きさにする（SPEC §31.13）
+      mapAllPixels(this.doc, (px) => resizeSquare(px, size, mode));
       this.doc.size = size;
       this.setSettings({});
       this.doc.selection = null;
@@ -1202,7 +1328,9 @@ export class PaintSession {
   trimMargins(): void {
     this.step(t('余白をカット'), () => {
       dropFloating(this.doc);
-      setTarget(this.doc, trimToCenter(target(this.doc)));
+      // 全レイヤーの描かれた部分の和の囲みで決め、全レイヤーを同じだけ動かす（レイヤーごとに寄せると重なりがずれる）
+      const plan = trimPlan(layerList(this.doc, '').map((l) => l.pixels));
+      if (plan) mapAllPixels(this.doc, (px) => moveBox(px, plan));
     });
   }
 
@@ -1237,6 +1365,295 @@ export class PaintSession {
   pasteInternal(): boolean {
     if (!this.clipboard) return false;
     this.pastePixels(this.clipboard);
+    return true;
+  }
+
+  // ---- レイヤー（SPEC §31.12）。どの操作も、置いているもの・浮いた選択を先に作業中のレイヤーへ確定し、プレビューを捨て、カーソルを消してから行う ----
+
+  /** 「レイヤー 1」（1 枚の絵を、初めてレイヤーとして扱うときの名前）。 */
+  private implicitName(): string {
+    return t('レイヤー {n}', { n: 1 });
+  }
+
+  private freeName(layers: readonly Layer[]): string {
+    return freeLayerName(layers.map((l) => l.name), (n) => t('レイヤー {n}', { n }));
+  }
+
+  /** base がほかのレイヤーの名前と重なるなら、「base 2」「base 3」…にする（重ならなければそのまま。64 文字に収める）。 */
+  private uniqueName(layers: readonly Layer[], base: string): string {
+    const used = new Set(layers.map((l) => l.name));
+    if (!used.has(base)) return base;
+    for (let n = 2; ; n++) {
+      const name = cleanLayerName(`${base} ${n}`);
+      if (!used.has(name)) return name;
+    }
+  }
+
+  /** レイヤーの枚数（レイヤーのない絵は 1）。 */
+  get layerTotal(): number {
+    return layerCount(this.doc);
+  }
+
+  /** 作業中のレイヤーの番号（下から数えて 0 始まり）。 */
+  get activeLayer(): number {
+    return this.doc.active ?? 0;
+  }
+
+  /** 一覧に出すレイヤー（下から上の順。レイヤーのない絵は、1 枚の絵を 1 枚のレイヤーとして）。 */
+  get layerRows(): readonly Layer[] {
+    return layerList(this.doc, this.implicitName());
+  }
+
+  /** 直前に断ったレイヤーの操作の理由（そのあと何かが変わっていたら null。古い断りが残らない）。 */
+  get layerNote(): string | null {
+    return this.refusal && this.refusal.stamp === this.stamp() ? this.refusal.text : null;
+  }
+
+  /** 状態の印（履歴の数・やり直しの有無・レイヤーの並びと表示・作業中）。断りが、状態が変わったら消えるようにするためのもの。 */
+  private stamp(): string {
+    const l = this.doc.layers;
+    return `${this.history.count}|${this.history.canRedo}|${l ? l.map((x) => `${x.id}${x.visible ? 1 : 0}`).join(',') : '-'}|${this.activeLayer}`;
+  }
+
+  private refuse(text: string): void {
+    this.refusal = { text, stamp: this.stamp() };
+    this.onAnnounce(text);
+  }
+
+  private refusalText(r: LayerRefusal, edge: string): string {
+    switch (r) {
+      case 'max': return t('レイヤーは 8 枚までです。下と結合するか、削除してから足してください');
+      case 'last': return t('最後の 1 枚のレイヤーは消せません');
+      case 'hidden': return t('非表示のレイヤーがあるため結合できません。表示するか、削除してから結合してください');
+      case 'empty': return t('縁取り・影を付ける中身がありません');
+      case 'edge': return edge;
+    }
+  }
+
+  /**
+   * レイヤーを変える 1 手。先に、置いているもの（スタンプ・文字）と浮いた選択を作業中のレイヤーに確定する（それぞれ 1 手。SPEC §31.12）。
+   * change が断り（LayerRefusal）を返したら、何も変えず（change の途中の書き換えも戻す）、履歴に積まず、理由を見える形で知らせる。
+   */
+  private layerStep(label: string, change: () => LayerRefusal | null, opts: { edge?: string; done?: () => string } = {}): boolean {
+    if (this.drag) return false;
+    this.endOpacity();
+    this.commitPlaced();
+    if (this.doc.floating) this.commitFloating();
+    this.arrow = null;
+    this.placedMerge = null;
+    this.refusal = null;
+    this.begin();
+    const r = change();
+    if (r) {
+      // 断った（change が書き換え始めていても戻す）。履歴には積まない
+      restoreDoc(this.doc, this.before!);
+      this.before = null;
+      this.refuse(this.refusalText(r, opts.edge ?? ''));
+      this.onChange();
+      return false;
+    }
+    this.commit(label);
+    if (opts.done) this.onAnnounce(opts.done());
+    this.onChange();
+    return true;
+  }
+
+  /** 作業中のレイヤーの上に、空のレイヤーを足して、作業中にする。 */
+  addLayer(): boolean {
+    let name = '';
+    return this.layerStep(t('レイヤーを追加'), () => {
+      if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      name = this.freeName(layers);
+      return insertLayer(this.doc, (this.doc.active ?? 0) + 1, blankLayer(this.nextLayerId++, name, this.doc.size), true);
+    }, { done: () => t('レイヤー「{name}」を足しました', { name }) });
+  }
+
+  duplicateLayer(): boolean {
+    let name = '';
+    return this.layerStep(t('レイヤーを複製'), () => {
+      if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const src = layers[this.doc.active ?? 0]!;
+      name = this.uniqueName(layers, cleanLayerName(t('{name} のコピー', { name: src.name })));
+      return duplicateLayer(this.doc, this.doc.active ?? 0, this.nextLayerId++, name);
+    }, { done: () => t('レイヤー「{name}」を複製しました', { name }) });
+  }
+
+  /** 作業中のレイヤーを消す（最後の 1 枚は消せない）。中身があるときに確かめるのは、画面の側（isLayerBlank で調べる）。 */
+  deleteLayer(index = this.activeLayer): boolean {
+    let name = '';
+    return this.layerStep(t('レイヤーを削除'), () => {
+      if (layerCount(this.doc) < 2) return 'last';
+      name = this.doc.layers![index]?.name ?? '';
+      return removeLayer(this.doc, index);
+    }, { done: () => t('レイヤー「{name}」を削除しました', { name }) });
+  }
+
+  /** index のレイヤーに、中身がない（完全に透明）か。 */
+  isLayerBlank(index: number): boolean {
+    const l = this.layerRows[index];
+    return !l || isBlank(l.pixels);
+  }
+
+  /** 作業中のレイヤーを、上（+1）か下（−1）へ動かす。 */
+  moveLayer(dir: -1 | 1): boolean {
+    return this.layerStep(dir === 1 ? t('レイヤーを上へ') : t('レイヤーを下へ'), () => (this.doc.layers ? moveLayer(this.doc, this.doc.active ?? 0, dir) : 'edge'), {
+      edge: dir === 1 ? t('これより上には動かせません') : t('これより下には動かせません'),
+      done: () => (dir === 1 ? t('レイヤーを上へ動かしました（上から {n} 番目）', { n: this.layerTotal - this.activeLayer }) : t('レイヤーを下へ動かしました（上から {n} 番目）', { n: this.layerTotal - this.activeLayer })),
+    });
+  }
+
+  /** 作業中のレイヤーを、すぐ下のレイヤーに結合する。 */
+  mergeDownLayer(): boolean {
+    return this.layerStep(t('下のレイヤーと結合'), () => (this.doc.layers ? mergeDown(this.doc, this.doc.active ?? 0) : 'edge'), {
+      edge: t('いちばん下のレイヤーは、下に結合できません'),
+      done: () => t('下のレイヤーと結合しました'),
+    });
+  }
+
+  /** すべてのレイヤーを 1 枚にする。 */
+  mergeAllLayers(): boolean {
+    return this.layerStep(t('すべてのレイヤーを結合'), () => (this.doc.layers ? mergeAll(this.doc) : 'edge'), {
+      edge: t('結合するレイヤーがありません'),
+      done: () => t('すべてのレイヤーを 1 枚に結合しました'),
+    });
+  }
+
+  /** index のレイヤーの名前を変える（空・同じ名前なら何もしない。64 文字・制御文字なしに整える）。 */
+  renameLayer(index: number, name: string): boolean {
+    const clean = cleanLayerName(name).trim();
+    const cur = this.layerRows[index];
+    if (!cur) return false;
+    if (clean === '') {
+      this.refuse(t('レイヤーの名前を空にはできません'));
+      this.onChange();
+      return false;
+    }
+    if (clean === cur.name) return true;
+    return this.layerStep(t('レイヤーの名前を変更'), () => {
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      layers[index]!.name = clean;
+      return null;
+    }, { done: () => t('名前を「{name}」に変えました', { name: clean }) });
+  }
+
+  /** index のレイヤーの表示・非表示を切り替える（出力が変わるので、1 手）。 */
+  toggleLayerVisible(index: number): boolean {
+    if (!this.layerRows[index]) return false;
+    let now = true;
+    return this.layerStep(t('レイヤーの表示の切り替え'), () => {
+      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      now = !layers[index]!.visible;
+      layers[index]!.visible = now;
+      return null;
+    }, { done: () => (now ? t('レイヤーを表示しました') : t('レイヤーを非表示にしました。完了した絵には入りません')) });
+  }
+
+  /**
+   * index のレイヤーの不透明度（0〜100）。final が false の間（スライダーを動かしている間）は、見た目だけを変えて履歴に積まず、
+   * final が true（離したとき）か、ほかの操作が始まったとき（begin）に、1 手にまとめる（SPEC §31.12）。
+   */
+  setLayerOpacity(index: number, value: number, final: boolean): boolean {
+    if (this.drag || !this.layerRows[index]) return false;
+    const v = clamp(Math.round(value), 0, 100);
+    if (this.opacityLabel === null) {
+      if (this.layerRows[index]!.opacity === v && final) return true;
+      this.commitPlaced();
+      if (this.doc.floating) this.commitFloating();
+      this.arrow = null;
+      this.placedMerge = null;
+      this.refusal = null;
+      this.begin();
+      this.opacityLabel = t('レイヤーの不透明度');
+    }
+    const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+    layers[index]!.opacity = v;
+    this.onChange();
+    if (final) this.endOpacity();
+    return true;
+  }
+
+  /** 動かしていた不透明度を 1 手にする（何もなければ何もしない）。 */
+  private endOpacity(): void {
+    const label = this.opacityLabel;
+    if (label === null) return;
+    this.opacityLabel = null;
+    this.commit(label);
+  }
+
+  /**
+   * 作業中のレイヤーを替える。履歴の 1 手にはしない（選択と同じ「見ている場所」の切り替えで、元に戻すを消費しないため。SPEC §31.12）：
+   * 戻す・やり直すと、その手を作ったときの作業中のレイヤーに戻る。置いているもの・浮いた選択は、替える前のレイヤーに確定し（それぞれ 1 手）、
+   * プレビューは捨て、キーボードのカーソルも消す。
+   */
+  selectLayer(index: number): boolean {
+    if (this.drag) return false;
+    if (index < 0 || index >= this.layerTotal) return false;
+    if (index === this.activeLayer) return true;
+    this.endOpacity();
+    this.commitPlaced();
+    if (this.doc.floating) this.commitFloating();
+    this.dropPreview();
+    this.setCursor(null);
+    this.arrow = null;
+    this.placedMerge = null;
+    this.refusal = null;
+    this.doc.active = index;
+    link(this.doc);
+    this.onAnnounce(t('作業中のレイヤー：{name}', { name: this.layerRows[index]!.name }));
+    this.onChange();
+    return true;
+  }
+
+  /** Alt+[ ／ Alt+] ：作業中のレイヤーを、下（−1）・上（+1）のものに替える。端では何もしない。 */
+  stepLayer(dir: -1 | 1): boolean {
+    const to = this.activeLayer + dir;
+    if (to < 0 || to >= this.layerTotal) {
+      this.onAnnounce(dir === 1 ? t('いちばん上のレイヤーです') : t('いちばん下のレイヤーです'));
+      return true;
+    }
+    return this.selectLayer(to);
+  }
+
+  /**
+   * ［完了］で返す内容。浮いた選択を確定した絵と、レイヤー（2 枚以上のときだけ）を、**同じ複製から**作る：
+   * チャンクの合成と絵が、必ず同じ状態から作られる（SPEC §31.4 の不変条件）。1 枚（レイヤーなし・1 枚だけ）のときは layers は null（チャンクを書かない）。
+   * untouched は、開いたときから見える絵もレイヤーの構成も変わっていないか（変わっていなければ、元のチャンクをバイト列のまま書き写せる）。
+   */
+  doneResult(): { pixels: Pixels; layers: ChunkLayers | null; untouched: boolean } {
+    const copy: PaintDoc = { ...snapshotDoc(this.doc) };
+    dropFloating(copy);
+    const pixels = flatten(copy);
+    const layers = copy.layers && copy.layers.length >= 2
+      ? { active: copy.active ?? 0, layers: copy.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, pixels: l.pixels, recipe: l.recipe })) }
+      : null;
+    return { pixels, layers, untouched: !this.changed };
+  }
+
+  /** 見たままの絵（合成。選択があればその範囲の中）をコピーする（Ctrl+Shift+C）。浮いた選択があれば、その中身。 */
+  copyVisible(): boolean {
+    this.commitPlaced();
+    const f = this.doc.floating;
+    let px: Pixels;
+    if (f) px = clonePixels(f.pixels);
+    else {
+      const flat = flatten(this.doc);
+      const sel = this.doc.selection;
+      const b = sel ? maskBounds(sel, this.doc.size) : null;
+      if (!sel || !b) px = flat;
+      else {
+        px = createPixels(b.width, b.height);
+        for (let y = 0; y < b.height; y++) {
+          for (let x = 0; x < b.width; x++) {
+            if (sel[(b.y + y) * this.doc.size + b.x + x] !== 0) setPixel(px, x, y, getPixel(flat, b.x + x, b.y + y));
+          }
+        }
+      }
+    }
+    this.clipboard = px;
+    this.clipboardFresh = true;
+    this.onAnnounce(t('見たままの絵をコピーしました'));
     return true;
   }
 
@@ -1289,13 +1706,21 @@ export class PaintSession {
         return true;
       }
       if (k === 'c') {
-        this.copy();
+        if (e.shift) this.copyVisible();
+        else this.copy();
         return true;
       }
+      // レイヤー（SPEC §31.12。ほかのキーとぶつからない：0.4.0〜0.5.x が使うのは Z・Y・A・D・C・X・V と矢印）
+      if (k === 'n' && e.shift) return this.addLayer(), true;
+      if (k === 'j' && !e.shift) return this.duplicateLayer(), true;
+      if (k === 'e' && !e.shift) return this.mergeDownLayer(), true;
+      if ((k === '[' || k === ']') && !e.shift) return this.moveLayer(k === ']' ? 1 : -1), true;
       if (k === 'x') return this.cut();
       if (k.startsWith('Arrow')) return this.arrowKey(k, e.shift, true);
       return false;
     }
+    // Alt+[ ／ Alt+] ：作業中のレイヤーを下／上のものに替える
+    if (e.alt && !e.ctrl && !e.shift && (k === '[' || k === ']')) return this.stepLayer(k === ']' ? 1 : -1);
     if (e.ctrl || e.alt) return false;
     if (k === 'Delete' || k === 'Backspace') {
       if (this.doc.placed) return this.discardPlaced();

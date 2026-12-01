@@ -3,7 +3,7 @@
 
 import type { ColorOp, PixelOp } from './adjust';
 import { TRANSPARENT, type Rgba } from './color';
-import { flatten, setTarget, snapshotDoc, target, type Floating, type PaintDoc } from './doc';
+import { flatten, flattenWithoutPlaced, mapAllPixels, snapshotDoc, target, type Floating, type PaintDoc } from './doc';
 import { blendOver, clonePixels, createPixels, getPixel, inBounds, setPixel, type Pixels } from './pixels';
 import { line } from './raster';
 import { fitWithin, flipMask, flipPixels, rotateMask, rotatePixels } from './transform';
@@ -177,8 +177,15 @@ export function pasteAsFloating(doc: PaintDoc, px: Pixels): void {
   syncSelection(doc);
 }
 
-/** 見たままの色（浮いた選択を含む）。範囲の外は透明。スポイトが使う。 */
+/**
+ * 見たままの色（浮いた選択を含む。置いているものは含まない）。範囲の外は透明。スポイト・この絵の色の取り込み・カーソルの色の読み上げが使う。
+ * レイヤーがあるときは、作業中のレイヤーではなく、**合成した絵**の色（SPEC §31.13）。
+ */
 export function sampleDoc(doc: PaintDoc, x: number, y: number): Rgba {
+  if (doc.layers) {
+    if (x < 0 || y < 0 || x >= doc.size || y >= doc.size) return TRANSPARENT;
+    return getPixel(flattenWithoutPlaced(doc), x, y);
+  }
   const f = doc.floating;
   if (f && inBounds(f.pixels, x - f.x, y - f.y)) {
     const c = getPixel(f.pixels, x - f.x, y - f.y);
@@ -311,8 +318,9 @@ export function transformContent(doc: PaintDoc, kind: TransformKind): boolean {
     syncSelection(doc);
     return true;
   }
-  if (kind === 'flipH' || kind === 'flipV') setTarget(doc, flipPixels(target(doc), kind === 'flipH' ? 'h' : 'v'));
-  else setTarget(doc, rotatePixels(target(doc), kind === 'rotateCw' ? 'cw' : 'ccw'));
+  // 選択がなければ、全レイヤー（絵全体をひっくり返すつもりの操作。SPEC §31.13）
+  if (kind === 'flipH' || kind === 'flipV') mapAllPixels(doc, (px) => flipPixels(px, kind === 'flipH' ? 'h' : 'v'));
+  else mapAllPixels(doc, (px) => rotatePixels(px, kind === 'rotateCw' ? 'cw' : 'ccw'));
   return true;
 }
 

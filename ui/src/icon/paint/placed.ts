@@ -282,6 +282,19 @@ export function applyPlaced(dst: Pixels, pl: Placed): void {
   blendOver(dst, layer, 0, 0);
 }
 
+/**
+ * 置いているものを、**別のレイヤー**（dst。透明）に重ねる（SPEC §31.14）。すき間（形を 1 画素広げて下の絵を透明にする）は、
+ * 下になる絵（under。作業中のレイヤー）に効かせる：新しいレイヤーは透明なので、そこを透明にしても何も起きないため。
+ * under は書き換える。
+ */
+export function applyPlacedSplit(under: Pixels, dst: Pixels, pl: Placed): void {
+  const { layer, clear } = renderPlaced(pl, dst.width);
+  if (clear) {
+    for (let i = 0; i < clear.length; i++) if (clear[i] !== 0) under.data.fill(0, i * 4, i * 4 + 4);
+  }
+  blendOver(dst, layer, 0, 0);
+}
+
 // ---- 位置・当たり判定・つまみ ----
 
 export interface Rect {

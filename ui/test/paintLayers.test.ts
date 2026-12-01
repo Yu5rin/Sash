@@ -125,11 +125,11 @@ describe('履歴（DocSnapshot）がレイヤーも数え・複製し・比べ�
     expect(back.layers).toBeUndefined(); // レイヤーのない手に戻すと、レイヤーも外れる
     expect('active' in back).toBe(false);
   });
-  it('レイヤーがあるときは、全レイヤーの画素を数える（8 枚・64px で、1 枚の 9 倍）', () => {
+  it('レイヤーがあるときは、全レイヤーの画素を数える（8 枚・64px で、1 枚の 8 倍。pixels は作業中のレイヤーと同じ物なので、重ねて数えない。第 2 段階で 9 倍から改めた）', () => {
     const doc: PaintDoc = createDoc(64);
     doc.layers = Array.from({ length: 8 }, (_, i) => layerOf(i + 1, createPixels(64, 64)));
     doc.active = 7;
-    expect(snapshotBytes(snapshotDoc(doc))).toBe(64 * 64 * 4 * 9);
+    expect(snapshotBytes(snapshotDoc(doc))).toBe(64 * 64 * 4 * 8);
   });
   it('複製は独立している（元を書き換えても、複製は変わらない）。戻すと中身も並びも戻る', () => {
     const doc = createDoc(16);
