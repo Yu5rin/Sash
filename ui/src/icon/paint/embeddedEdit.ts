@@ -138,11 +138,22 @@ export function buildEntry(id: string, pixels: Pixels, canvas: CanvasSize, layer
  * 読めるのは、元画像が描いた絵（options.paint）で、チャンクが検査に通り、しかも開く絵（pic）と 1 バイトも違わないときだけ
  * （余白・形・バッジなどの仕上げが付いた出力と違う絵なら、レイヤーは使わない：見える絵と合わないものを、レイヤーとして戻さない）。
  */
+/** Blob のバイト列（arrayBuffer のない環境では FileReader で読む）。 */
+export function blobBytes(blob: Blob): Promise<Uint8Array<ArrayBuffer>> {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer().then((b) => new Uint8Array(b));
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(new Uint8Array(fr.result as ArrayBuffer));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsArrayBuffer(blob);
+  });
+}
+
 export async function layersOfEntry(entry: ImageEntry, pic: FittedPicture): Promise<ChunkLayers | undefined> {
   const edit = entry.edit;
   if (!edit || pic.resized || pic.padded) return undefined;
   try {
-    const bytes = new Uint8Array(await edit.source.arrayBuffer());
+    const bytes = await blobBytes(edit.source);
     const dec = decodePng(bytes);
     const meta = dec ? readPaintMeta(edit.options, dec.width, dec.height) : null;
     if (!meta || meta.canvas !== pic.canvas) return undefined;
