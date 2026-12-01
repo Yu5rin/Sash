@@ -3,7 +3,7 @@
 // 古い文書の要素を指したままになるため。OS のクリップボードにも、他のツールに貼れるよう XML を書く（失敗しても無視）。
 
 import { app } from './app';
-import { allowedInsertIndex, canDuplicate, childElements, createElement, duplicateElement, elementAt, importElement, parseXml, pathOf, renameDuplicateIds, samePath, serialize, usedIds, type Path } from './model';
+import { allowedInsertIndex, canDuplicate, childElements, createElement, duplicateElement, elementAt, ensureContextMenus, ensureContextualTabs, importElement, parseXml, pathOf, renameDuplicateIds, samePath, serialize, usedIds, type Path } from './model';
 import { canContainEl, defFor, titleOf } from './schema';
 import { ABORT, selectMany, type Change, type EditResult, type Source } from './store';
 import { applyBulkAttr, bulkLabel, supporting } from './bulkEdit';
@@ -190,7 +190,11 @@ function insertClip(clips: Clip[], source: Source): boolean {
   const fragments = parsed.ok ? childElements(parsed.doc.documentElement) : [];
   if (fragments.length !== clips.length) return refuse(t('貼り付ける内容を読めませんでした'));
   const first = clips[0]!;
-  const spot = findInsertSpot(store.selectedElement, first.tag, store.doc);
+  let spot = findInsertSpot(store.selectedElement, first.tag, store.doc);
+  // 右クリックメニュー・タブセットは、最後の1つを消すと入れ物（contextMenus・contextualTabs）ごと外れる（空だと Excel が読めないため）。
+  // 入れ物がなくなっていても貼り付けられるよう、置き場所がなければ入れ物を作ってそこへ置く（作るのは編集の中。置けなければ一緒に取り消す）
+  const makeHolder = !spot && (first.tag === 'contextMenu' || first.tag === 'tabSet');
+  if (makeHolder) spot = { parent: store.doc.documentElement, index: 0 };
   if (!spot) {
     const sel = store.selectedElement;
     return refuse(sel ? t('<{tag}> は <{parent}> の中にも後ろにも置けません', { tag: first.tag, parent: sel.localName }) : t('<{tag}> を置ける場所がありません。置き先の要素を選択してください', { tag: first.tag }));
@@ -198,11 +202,11 @@ function insertClip(clips: Clip[], source: Source): boolean {
   const parentPath = pathOf(spot.parent);
   let failure: string | null = null;
   const ok = runEdit(source, (doc) => {
-    const parent = elementAt(doc, parentPath);
+    const parent = makeHolder ? (first.tag === 'contextMenu' ? ensureContextMenus(doc) : ensureContextualTabs(doc)) : elementAt(doc, parentPath);
     if (!parent) return undefined;
     const used = usedIds(doc);
     const placed: Element[] = [];
-    let index = spot.index;
+    let index = makeHolder ? parent.children.length : spot.index;
     for (const f of fragments) {
       const at = placed.length === 0 ? index : allowedIndex(parent, f.localName, index);
       if (at === null) {

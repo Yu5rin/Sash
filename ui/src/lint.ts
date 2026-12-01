@@ -1,7 +1,7 @@
 // 検証（Lint）。スキーマ定義に基づく構造チェックと、仕様書 §5.6 の独自ルールを行う。
 
 import { allElements, pathOf, type Path } from './model';
-import { attributes, defFor, inBackstage, isVbaIdentifier, isXmlId, NAMESPACES, slotIndex, type ElementDef } from './schema';
+import { attributes, defFor, inBackstage, isEmptyForbidden, isVbaIdentifier, isXmlId, NAMESPACES, slotIndex, type ElementDef } from './schema';
 import { t } from './i18n';
 
 export type Severity = 'error' | 'warning' | 'info';
@@ -12,6 +12,8 @@ export interface Problem {
   path: Path;
   /** 問題のある属性（あれば XML エディタでその属性に波線を引く）。 */
   attr?: string;
+  /** 直し方が決まっている問題の印（問題の一覧に直すボタンを出す）。'removeEmpty'：空の入れ物を取り除く。 */
+  fix?: 'removeEmpty';
 }
 
 export interface LintContext {
@@ -61,8 +63,8 @@ const SPLIT_INHERITED: ReadonlySet<string> = new Set(['label', 'getLabel', 'scre
 
 export function lint(doc: Document, ctx: LintContext): Problem[] {
   const problems: Problem[] = [];
-  const add = (severity: Severity, el: Element, message: string, attr?: string) =>
-    problems.push({ severity, message, path: pathOf(el), attr });
+  const add = (severity: Severity, el: Element, message: string, attr?: string, fix?: Problem['fix']) =>
+    problems.push({ severity, message, path: pathOf(el), attr, ...(fix ? { fix } : {}) });
 
   const root = doc.documentElement;
   if (root.localName !== 'customUI') {
@@ -242,9 +244,14 @@ function lintLabelLength(el: Element, add: (s: Severity, el: Element, m: string,
 }
 
 /** 子要素の並び順と個数（XSD の sequence と maxOccurs / minOccurs）。 */
-function lintChildOrder(el: Element, def: ElementDef, add: (s: Severity, el: Element, m: string, attr?: string) => void): void {
+function lintChildOrder(el: Element, def: ElementDef, add: (s: Severity, el: Element, m: string, attr?: string, fix?: Problem['fix']) => void): void {
   const slots = def.childOrder;
   if (!slots) return;
+  // 空のままだと Excel が読み込めない入れ物は、専用の文と直し方（取り除く）を付ける
+  if (el.children.length === 0 && isEmptyForbidden(el)) {
+    add('error', el, t('{title}が空です。Excel が読み込めません', { title: def.title }), undefined, 'removeEmpty');
+    return;
+  }
   const counts = slots.map(() => 0);
   let maxSlot = -1;
   let maxSlotEl: Element | null = null;

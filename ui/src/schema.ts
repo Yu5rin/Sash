@@ -203,15 +203,15 @@ const elementList: ElementDef[] = [
   e({ tag: 'customUI', title: 'customUI', attrs: ['onLoad', 'loadImage'], children: ['commands', 'ribbon', 'backstage', 'contextMenus'], childOrder: [one('commands'), one('ribbon'), one('backstage'), one('contextMenus')] }),
   // backstage の中身は backstageElements で定義する（ここは customUI 直下に置けることを示すため）
   e({ tag: 'backstage', title: 'Backstage', attrs: ['onShow', 'onHide'], children: ['tab', 'button'], since2010: true }),
-  e({ tag: 'commands', title: 'コマンドの上書き', attrs: [], children: ['command'] }),
+  e({ tag: 'commands', title: 'コマンドの上書き', attrs: [], children: ['command'], childOrder: [{ tags: ['command'], min: 1, max: 5000 }] }),
   e({ tag: 'command', title: 'コマンド', attrs: ['idMso', ...EN, 'onAction'], children: [], idRequired: true }),
   e({ tag: 'ribbon', title: 'リボン', attrs: ['startFromScratch'], children: ['officeMenu', 'qat', 'tabs', 'contextualTabs'], childOrder: [one('officeMenu'), one('qat'), one('tabs'), one('contextualTabs')] }),
   e({ tag: 'officeMenu', title: 'Officeメニュー（2007）', attrs: [], children: MENU_CONTROLS, opaque: true, only2007: true }),
   e({ tag: 'qat', title: 'クイックアクセスツールバー', attrs: [], children: ['sharedControls', 'documentControls'], childOrder: [one('sharedControls'), one('documentControls')] }),
   e({ tag: 'sharedControls', title: '共有コントロール', attrs: [], children: QAT_CONTROLS }),
   e({ tag: 'documentControls', title: 'ブック固有のコントロール', attrs: [], children: QAT_CONTROLS }),
-  e({ tag: 'tabs', title: 'タブの一覧', attrs: [], children: ['tab'] }),
-  e({ tag: 'contextualTabs', title: 'コンテキストタブ', attrs: [], children: ['tabSet'] }),
+  e({ tag: 'tabs', title: 'タブの一覧', attrs: [], children: ['tab'], childOrder: [{ tags: ['tab'], min: 1, max: 100 }] }),
+  e({ tag: 'contextualTabs', title: 'コンテキストタブ', attrs: [], children: ['tabSet'], childOrder: [{ tags: ['tabSet'], min: 1, max: 100 }] }),
   e({ tag: 'tabSet', title: 'タブセット', attrs: ['idMso', ...VIS], children: ['tab'], idRequired: true }),
   e({ tag: 'tab', title: 'タブ', attrs: [...ID, ...INSERT, ...LABEL, ...VIS, ...KEYTIP], children: ['group'], idRequired: true }),
   e({ tag: 'group', title: 'グループ', attrs: [...ID, ...INSERT, ...LABEL, ...IMG, ...VIS, ...TIPS, ...KEYTIP, 'autoScale', 'centerVertically'], children: GROUP_CONTROLS, idRequired: true,
@@ -240,9 +240,25 @@ const elementList: ElementDef[] = [
   e({ tag: 'dialogBoxLauncher', title: 'ダイアログ起動ツール', attrs: [], children: ['button'], isControl: true, childOrder: [{ tags: ['button'], min: 1, max: 1 }] }),
   // item の id は XSD では省略できる（項目の識別は getItemID や番号でもできるため）
   e({ tag: 'item', title: '項目', attrs: ['id', 'label', 'image', 'imageMso', 'screentip', 'supertip'], children: [] }),
-  e({ tag: 'contextMenus', title: '右クリックメニューの一覧', attrs: [], children: ['contextMenu'], since2010: true }),
+  e({ tag: 'contextMenus', title: '右クリックメニューの一覧', attrs: [], children: ['contextMenu'], since2010: true, childOrder: [{ tags: ['contextMenu'], min: 1, max: 1000 }] }),
   e({ tag: 'contextMenu', title: '右クリックメニュー', attrs: ['idMso'], children: MENU_CONTROLS, idRequired: true, since2010: true }),
 ];
+
+/**
+ * 中身が空だと Excel が読み込めない要素（リボンの要素）。公式の XSD（customUI.xsd / customui14.xsd）で、
+ * 子要素が minOccurs="1" の入れ物：contextMenus（contextMenu 1〜1000）、tabs（tab 1〜100）、
+ * contextualTabs（tabSet 1〜100）、commands（command 1〜5000）。contextMenus は利用者の Excel のエラー
+ * （「要素 contextMenus を空のまま残せません」）でも確かめている。ほかは XSD の記述による（実機の Excel では確認していない）。
+ * これらは最後の子が消えたら入れ物ごと取り除く（model.pruneEmptyContainers）。
+ * 空でも読める入れ物（ribbon・qat・contextMenu・tab・group・menu など）は、ここに入れない（取り除くと挙動が変わるため）。
+ * Backstage の primaryItem・リボンの dialogBoxLauncher・splitButton は、必須の子を childOrder の min で持ち、Lint が知らせる。
+ */
+const EMPTY_FORBIDDEN: ReadonlySet<string> = new Set(['contextMenus', 'tabs', 'contextualTabs', 'commands']);
+
+/** 子要素が1つもないと Excel が読み込めない入れ物か（Backstage の中の要素は対象外）。 */
+export function isEmptyForbidden(el: Element): boolean {
+  return EMPTY_FORBIDDEN.has(el.localName) && !inBackstage(el);
+}
 
 export const elements: ReadonlyMap<string, ElementDef> = new Map(elementList.map((d) => [d.tag, d]));
 

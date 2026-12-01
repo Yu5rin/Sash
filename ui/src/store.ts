@@ -1,7 +1,7 @@
 // 編集中の customUI パーツ 1 つ分の状態。キャンバス・ツリー・XML のどこから変更しても、
 // ここを通して一つの Undo / Redo 履歴に記録する（仕様書 §5）。
 
-import { allElements, comparePaths, elementAt, isAncestorPath, parseXml, pathOf, samePath, serialize, type Path } from './model';
+import { allElements, comparePaths, elementAt, emptyContainers, pruneEmptyContainers, isAncestorPath, parseXml, pathOf, samePath, serialize, type Path } from './model';
 import type { CustomUIVersion } from './bridge';
 import { NAMESPACES } from './schema';
 import { t } from './i18n';
@@ -360,6 +360,8 @@ export class PartStore {
       this.images = new Map(this.images);
       for (const image of images) this.images.set(image.id, image);
     }
+    // 編集の前から空だった入れ物は残す（関係のない編集で、利用者が書いたものを勝手に消さない。Lint が知らせる）
+    const keepEmpty = emptyContainers(this.doc);
     let result: ReturnType<EditFn>;
     try {
       result = fn(this.doc);
@@ -370,6 +372,23 @@ export class PartStore {
     if (result === ABORT) {
       rollback();
       return false;
+    }
+    // 編集で空になった contextMenus・tabs などは取り除く（Excel が空のままでは読み込めない。1回の編集として一緒に元に戻せる）。
+    // fn が返した選択のパスは取り除く前の文書のものなので、要素に直してから、取り除いた入れ物は親に移して、取り除いたあとのパスにする
+    const resolve = (p: Path | null): Element | null => (p ? elementAt(this.doc, p) : null);
+    const wasSet = result instanceof SelectionSet ? result : null;
+    const wasPath = Array.isArray(result) ? (result as Path) : null;
+    const primaryEl = resolve(wasSet ? wasSet.primary : wasPath);
+    const setEls = wasSet ? wasSet.paths.map(resolve) : [];
+    const pruned = pruneEmptyContainers(this.doc, keepEmpty);
+    const rescue = (e: Element | null): Element | null => {
+      let cur = e;
+      while (cur && pruned.has(cur)) cur = pruned.get(cur)!;
+      return cur;
+    };
+    if (pruned.size > 0) {
+      if (wasSet) result = new SelectionSet(setEls.filter((e): e is Element => e !== null).map((e) => pathOf(rescue(e)!)), primaryEl ? pathOf(rescue(primaryEl)!) : wasSet.primary);
+      else if (wasPath && primaryEl) result = pathOf(rescue(primaryEl)!);
     }
     const root = this.doc.documentElement;
     const alive = (e: Element | null): e is Element => e !== null && (e === root || root.contains(e));
@@ -384,8 +403,9 @@ export class PartStore {
     } else {
       // 選択は変えない編集。選んでいた要素を、編集のあとの位置で選び直す（消えた要素は外す）
       // 主な選択の要素が消えたときは、これまでどおりパスのまま残す（要素を作り直す編集で選択を保つため）
-      selection = alive(trackedPrimary) ? pathOf(trackedPrimary) : this.selection;
-      selections = tracked.filter(alive).map((e) => pathOf(e));
+      const primary = rescue(trackedPrimary);
+      selection = alive(primary) ? pathOf(primary) : this.selection;
+      selections = tracked.map(rescue).filter(alive).map((e) => pathOf(e));
     }
     // 編集のあとで指せなくなったパスは外す（selections に無効なパスを残すと、まとめての操作が空振りしたり、
     // 数の表示がずれたりするため）。主な選択が指せなければ、残りの最後を主にする（dropInvalidSelections と同じ決まり）
