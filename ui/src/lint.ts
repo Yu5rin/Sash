@@ -1,7 +1,7 @@
 // 検証（Lint）。スキーマ定義に基づく構造チェックと、仕様書 §5.6 の独自ルールを行う。
 
 import { allElements, pathOf, type Path } from './model';
-import { attributes, defFor, inBackstage, isEmptyForbidden, isVbaIdentifier, isXmlId, NAMESPACES, slotIndex, type ElementDef } from './schema';
+import { attributes, defFor, inBackstage, isEmptyForbidden, isVbaIdentifier, isXmlId, NAMESPACES, slotIndex, titleOf, type ElementDef } from './schema';
 import { t } from './i18n';
 
 export type Severity = 'error' | 'warning' | 'info';
@@ -249,7 +249,7 @@ function lintChildOrder(el: Element, def: ElementDef, add: (s: Severity, el: Ele
   if (!slots) return;
   // 空のままだと Excel が読み込めない入れ物は、専用の文と直し方（取り除く）を付ける
   if (el.children.length === 0 && isEmptyForbidden(el)) {
-    add('error', el, t('{title}が空です。Excel が読み込めません', { title: def.title }), undefined, 'removeEmpty');
+    add('error', el, t('{title}が空です。Excel が読み込めません', { title: titleOf(el.localName) }), undefined, 'removeEmpty');
     return;
   }
   const counts = slots.map(() => 0);

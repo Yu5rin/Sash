@@ -2,7 +2,7 @@
 // 矢印キーで候補を移り、Enter で決める。名前のコピーと、組み込みコントロールとしての挿入もここからできる。
 
 import { app } from '../app';
-import { catalog, CONTEXT_MENU_NOTES, contextMenuCoverage, contextMenusOf, ensureLabels, favorites, inContextMenu, labelOf, labelStatus, recent, search, type CatalogEntry, type LabelState } from '../catalog/catalog';
+import { catalog, CONTEXT_MENU_JA, contextMenuCoverage, contextMenusOf, ensureLabels, favorites, inContextMenu, labelOf, labelStatus, recent, search, type CatalogEntry, type LabelState } from '../catalog/catalog';
 import { copyText, findInsertSpot, notify, runEdit } from '../clipboard';
 import { debounce, h, svg } from '../dom';
 import { uiIcons } from '../icons';
@@ -113,7 +113,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   // 長い名前は 2 行までの表示で切れることがあるので、注目している項目（フォーカス・マウス・選択中）の名前の全文をここに出す（D-3）
   const fullName = h('div', { class: 'catalog-fullname', 'aria-hidden': 'true' });
   const showFull = (id: string | undefined) => {
-    const label = id ? labelOf(id) ?? CONTEXT_MENU_NOTES[id] : undefined;
+    const label = id ? labelOf(id) ?? CONTEXT_MENU_JA[id] : undefined;
     fullName.textContent = id ? (label ? `${id}（${label}）` : id) : '';
   };
 
@@ -127,7 +127,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
   const item = (c: CatalogEntry) => {
     const label = labelOf(c.id);
     // 右クリックメニューそのものには、Excel の表示名がないことが多い。名前から意味が明らかなものだけ、Sash の説明を添える
-    const note = label ? undefined : CONTEXT_MENU_NOTES[c.id];
+    const note = label ? undefined : CONTEXT_MENU_JA[c.id];
     const menus = type === CONTEXT_ITEMS ? contextMenusOf(c.id) : [];
     const icon = msoIcon(c.id);
     const fav = favorites.has(c.id);
@@ -211,7 +211,7 @@ function openCatalogDialog(mode: CatalogMode, current: string, apply: (value: st
     if (first) first.tabIndex = 0;
     showFull(focusedId ?? (current && list.some((c) => c.id === current) ? current : undefined));
     if (focusedId) results.querySelector<HTMLElement>(`.catalog-item[data-id="${CSS.escape(focusedId)}"]`)?.focus();
-    const missing = mode === 'idMso' ? list.filter((c) => !labelOf(c.id) && !CONTEXT_MENU_NOTES[c.id]).length : 0;
+    const missing = mode === 'idMso' ? list.filter((c) => !labelOf(c.id) && !CONTEXT_MENU_JA[c.id]).length : 0;
     const notice = mode === 'idMso' ? labelNotice(labelStatus(app.info.excelInstalled), missing, list.length) : null;
     status.textContent = t('{n} 件', { n: list.length }) + (list.length >= 240 ? t('（上位のみ表示）') : '') + (notice ? ` ・ ${notice}` : '');
     // 右クリックメニューは、一覧に中身がないものがある（セル・行・列など）ことを、見える場所に出す

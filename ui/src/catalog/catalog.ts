@@ -89,14 +89,18 @@ export function labelOf(id: string): string | undefined {
 }
 
 /**
- * 右クリックメニューそのもの（ContextMenuCell など）の説明。Excel の表示名ではなく、Sash が英語の名前から付けた目印。
+ * 右クリックメニューそのもの（ContextMenuCell など）の日本語の呼び名。キャンバスの見出し（canvas.ts の contextMenuTitle）と、
+ * idMso を選ぶ画面が、この 1 つの表を使う（食い違わないように）。Excel の GetLabelMso が返す表示名ではなく、Sash が名前から付けた目印。
  * 名前から意味が明らかなものだけ。意味がはっきりしないもの（CellLayout・MacroCell・Previewer など）は入れない。
+ * ContextMenuPly は、キャンバスの表にもともとあった名前（カタログにあるのは ContextMenuWorkbookPly）。
  */
-export const CONTEXT_MENU_NOTES: Readonly<Record<string, string>> = {
+export const CONTEXT_MENU_JA: Readonly<Record<string, string>> = {
   ContextMenuCell: 'セル',
-  ContextMenuRow: '行（行番号）',
-  ContextMenuColumn: '列（列番号）',
+  ContextMenuRow: '行',
+  ContextMenuColumn: '列',
   ContextMenuWorkbookPly: 'シート見出し',
+  ContextMenuPly: 'シート見出し',
+  ContextMenuListRange: 'テーブル',
   ContextMenuFormulaBar: '数式バー',
   ContextMenuPivotTable: 'ピボットテーブル',
   ContextMenuPicture: '図',
@@ -146,10 +150,11 @@ export function onLabelsLoaded(fn: () => void): void {
 /** Excel から表示名を取得する。取得済みなら何もしない。 */
 export function ensureLabels(excelInstalled: boolean): Promise<void> {
   if (!excelInstalled || labels.size > 0) return Promise.resolve();
+  // 取得中ならその続きを待つ。終わっているなら（結果が空・失敗でも）取り直す
+  if (labelsLoading) return labelsLoading;
   labelState = 'loading';
-  labelsLoading ??= invoke('excel.labels', { ids: catalog.map((c) => c.id) })
+  const load = invoke('excel.labels', { ids: catalog.map((c) => c.id) })
     .then((res) => {
-      labelState = 'ok';
       let changed = false;
       for (const [k, v] of Object.entries(res)) {
         if (v && labels.get(k) !== v) {
@@ -157,6 +162,8 @@ export function ensureLabels(excelInstalled: boolean): Promise<void> {
           changed = true;
         }
       }
+      // 1 件も取れなかったときは、取得できなかったものとして扱う（「取得しています」のまま止まらない。次に開いたときに取り直す）
+      labelState = labels.size > 0 ? 'ok' : 'failed';
       if (changed) for (const fn of labelsListeners) fn();
       try {
         localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(Object.fromEntries(labels)));
@@ -165,11 +172,13 @@ export function ensureLabels(excelInstalled: boolean): Promise<void> {
       }
     })
     .catch(() => {
-      // 失敗したことを画面に出し、次に開いたときにもう一度試せるようにする（失敗のまま二度と取りに行かなくならないように）
       labelState = 'failed';
+    })
+    .finally(() => {
       labelsLoading = null;
     });
-  return labelsLoading;
+  labelsLoading = load;
+  return load;
 }
 
 /**
@@ -203,7 +212,7 @@ export function search(query: string, filter: (c: CatalogEntry) => boolean, limi
   const scored: { c: CatalogEntry; s: number }[] = [];
   for (const c of catalog) {
     if (!filter(c)) continue;
-    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labelOf(c.id) ?? '') * 0.95, fuzzyScore(q, CONTEXT_MENU_NOTES[c.id] ?? '') * 0.9);
+    const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labelOf(c.id) ?? '') * 0.95, fuzzyScore(q, CONTEXT_MENU_JA[c.id] ?? '') * 0.9);
     if (s > 0) scored.push({ c, s });
   }
   scored.sort((a, b) => b.s - a.s || a.c.id.localeCompare(b.c.id));

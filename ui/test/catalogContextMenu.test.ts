@@ -1,7 +1,9 @@
 // idMso を選ぶ画面の、右クリックメニュー（0.5.4）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
-import { CONTEXT_MENU_NOTES, catalog, contextMenuCoverage, contextMenusOf, FALLBACK_LABELS, inContextMenu, knownIdMso, labelOf, labels, search } from '../src/catalog/catalog';
+import * as bridge from '../src/bridge';
+import { CONTEXT_MENU_JA, catalog, contextMenuCoverage, contextMenusOf, FALLBACK_LABELS, inContextMenu, knownIdMso, labelOf, labels, search } from '../src/catalog/catalog';
+import { ensureLabels } from '../src/catalog/catalog';
 import { CONTEXT_ITEMS, labelNotice, openCatalog } from '../src/dialogs/catalogDialog';
 
 describe('右クリックメニューの中のコントロール', () => {
@@ -32,7 +34,8 @@ describe('右クリックメニューの中のコントロール', () => {
 
   it('右クリックメニューの説明は、カタログにあるメニューだけに付く', () => {
     const menus = new Set(catalog.filter((c) => c.type === 'contextMenu').map((c) => c.id));
-    for (const id of Object.keys(CONTEXT_MENU_NOTES)) expect(menus.has(id)).toBe(true);
+    // ContextMenuPly は、キャンバスの表にもともとあった名前で、カタログにあるのは ContextMenuWorkbookPly
+    for (const id of Object.keys(CONTEXT_MENU_JA).filter((k) => k !== 'ContextMenuPly')) expect(menus.has(id)).toBe(true);
     // 説明で検索できる
     expect(search('グラフの軸', (c) => c.type === 'contextMenu').map((c) => c.id)).toContain('ContextMenuChartAxis');
   });
@@ -92,5 +95,36 @@ describe('画面', () => {
     const other = body.querySelector('.catalog-item[data-id="ContextMenuCellLayout"]');
     expect(other?.querySelector('.catalog-label')?.textContent).toBe('日本語名なし');
     expect(body.querySelector('.catalog-status')?.textContent).toContain('Excel が見つからないため取得できません');
+  });
+});
+
+describe('日本語名の取得（空の結果・失敗）', () => {
+  afterEach(() => {
+    for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.replaceChildren();
+    labels.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('1 件も取れなかったときは「取得できませんでした」と出し、「取得しています」のまま止まらない。次に開くと取り直す', async () => {
+    app.info = { ...app.info, excelInstalled: true };
+    const spy = vi.spyOn(bridge, 'invoke').mockResolvedValue({} as never);
+    for (let n = 1; n <= 2; n++) {
+      openCatalog('idMso', '', () => undefined, 'contextMenu');
+      await new Promise((r) => setTimeout(r, 50));
+      const status = document.querySelector('.catalog-status')?.textContent ?? '';
+      expect(status).toContain('取得できませんでした');
+      expect(status).not.toContain('取得しています');
+      expect(spy).toHaveBeenCalledTimes(n);
+      for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.replaceChildren();
+    }
+  });
+
+  it('通信が失敗しても同じ（取り直せる）', async () => {
+    const spy = vi.spyOn(bridge, 'invoke').mockRejectedValue(new Error('x'));
+    await ensureLabels(true);
+    await ensureLabels(true);
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 });
