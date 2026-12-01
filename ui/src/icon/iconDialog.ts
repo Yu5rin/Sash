@@ -614,13 +614,11 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     // 絵もレイヤーの構成も、開いたときのままなら、元のチャンクをバイト列のまま書き写す（新しい版のチャンクも。paintSourceBytes が、絵が違えば落とす）。
     // そうでなければ、画面のレイヤー（2 枚以上のときだけ。絵と同じ状態から作ったもの）でチャンクを書く。1 枚のとき（結合した・消した）は、書かない
     const prevLayers = source?.layers;
-    const carry = untouched && prevLayers ? prevLayers : null;
-    source = await paintedSource(pixels, canvas, `${name}.png`, carry ?? layers ?? undefined);
-    // 落ちたと知らせるのは、使えなかった（新しい版の）レイヤー情報が、絵を変えたために消えるときと、書こうとしたレイヤーを書けなかったとき。利用者が 1 枚に結合したときは、知らせない
-    if (!source.layers && ((prevLayers && prevLayers.layers === null && !untouched) || layers)) {
-      const m = await import('./paint/paintSource');
-      notify({ kind: 'info', message: layers ? m.layersNotWrittenNotice() : m.layersDroppedNotice() });
-    }
+    const ps = await import('./paint/paintSource');
+    source = await paintedSource(pixels, canvas, `${name}.png`, ps.layerSourceFor(prevLayers, untouched, layers));
+    // 落ちた・置き換わった・書けなかったときの知らせ。利用者が 1 枚に結合したときは、知らせない
+    const kind = ps.layerDoneNotice(prevLayers, untouched, layers, !!source.layers);
+    if (kind) notify({ kind: 'info', message: kind === 'notWritten' ? ps.layersNotWrittenNotice() : kind === 'replaced' ? ps.layersReplacedNotice() : ps.layersDroppedNotice() });
     opts.paint = { v: 1, canvas };
     if (!keepFinish) {
       Object.assign(opts, { padding: 0, trim: false, crop: null, transparent: false, mono: false, replace: false, brightness: 0, shape: 'none', badge: 'none', sharpen: 0 });

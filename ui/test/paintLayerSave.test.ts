@@ -5,7 +5,7 @@ import { blobBytes, buildEntryWithLayers, fitToCanvas, layersOfEntry } from '../
 import { outlineLayer } from '../src/icon/paint/effects';
 import { readLayers, type ChunkLayers } from '../src/icon/paint/layerChunk';
 import { compositeLayers, samePixelBytes } from '../src/icon/paint/layers';
-import { paintSourceBytes } from '../src/icon/paint/paintSource';
+import { layerDoneNotice, layerSourceFor, paintSourceBytes } from '../src/icon/paint/paintSource';
 import { getPixel, type Pixels } from '../src/icon/paint/pixels';
 import { decodePng, encodePng, readSaShChunk } from '../src/icon/paint/png';
 import { PaintSession, type PointerInfo } from '../src/icon/paint/session';
@@ -157,5 +157,48 @@ describe('埋め込み画像の再編集（edit.source からレイヤーを戻�
     expect(d.untouched).toBe(true);
     expect(getPixel(d.pixels, 2, 2)).toEqual(COLORS['r']);
     expect(samePixelBytes(d.pixels, r.pixels)).toBe(true);
+  });
+});
+
+describe('［完了］で古いチャンクを書き写すか・知らせを出すか（iconDialog の分岐を切り出した純粋な関数）', () => {
+  const carriedOf = (s: PaintSession) => {
+    const r = s.doneResult();
+    const made = paintSourceBytes(r.pixels, 16, 32, r.layers);
+    return { carried: made.carried!, r };
+  };
+  it('untouched なら持ち運んでいるチャンク。変わっていれば、持ち運んでいるチャンクは使わず画面のレイヤー（1 枚なら何も書かない）', () => {
+    const s = three();
+    s.toggleLayerVisible(1);
+    const { carried, r } = carriedOf(s);
+    expect(layerSourceFor(carried, true, r.layers)).toBe(carried);
+    // 非表示のレイヤーだけを描き直す：見える絵は同じ。古いチャンクは写さない
+    const opened = new PaintSession(16, undefined, { layers: carried.layers! });
+    opened.selectLayer(1);
+    dot(opened, 12, 12, 'g');
+    const d = opened.doneResult();
+    expect(d.untouched).toBe(false);
+    const src = layerSourceFor(carried, d.untouched, d.layers);
+    expect(src).toBe(d.layers);
+    expect(src).not.toBe(carried);
+    const made = paintSourceBytes(d.pixels, 16, 32, src ?? null);
+    const back = readLayers(made.bytes, 16);
+    expect(back.kind === 'layers' && back.value.layers[1]!.pixels.data[(12 * 16 + 12) * 4 + 3]).toBe(255);
+    // 1 枚に結合した：古いチャンクを写さない
+    const m = new PaintSession(16, undefined, { layers: carried.layers! });
+    m.toggleLayerVisible(1); // 非表示があると結合は断られる
+    m.mergeAllLayers();
+    const e = m.doneResult();
+    expect(layerSourceFor(carried, e.untouched, e.layers)).toBeUndefined();
+  });
+  it('知らせ：新しい版の情報を、絵を変えて［完了］すると、書けても書けなくても出る。結合・変えないときは出ない', () => {
+    const s = three();
+    const { carried, r } = carriedOf(s);
+    const newer = { ...carried, layers: null, version: 2 };
+    expect(layerDoneNotice(newer, false, r.layers, true)).toBe('replaced');
+    expect(layerDoneNotice(newer, false, null, false)).toBe('dropped');
+    expect(layerDoneNotice(newer, true, null, true)).toBeNull();
+    expect(layerDoneNotice(carried, false, null, false)).toBeNull(); // 利用者が 1 枚に結合した
+    expect(layerDoneNotice(undefined, false, r.layers, false)).toBe('notWritten');
+    expect(layerDoneNotice(undefined, false, r.layers, true)).toBeNull();
   });
 });

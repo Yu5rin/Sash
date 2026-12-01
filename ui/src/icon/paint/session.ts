@@ -149,6 +149,9 @@ function sameStructure(a: readonly Pick<Layer, 'name' | 'visible' | 'opacity' | 
 /** 矢印キーの連続した移動を 1 手にまとめる間隔（ミリ秒）。 */
 const ARROW_MERGE_MS = 500;
 
+/** レイヤーのない 1 枚の絵を、初めてレイヤーにするときの id（`layerList` の仮の id と同じ。通し番号は 1 から）。操作を id で追うために、そろえる。 */
+const IMPLICIT_LAYER_ID = 0;
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export class PaintSession {
@@ -227,6 +230,8 @@ export class PaintSession {
    * セッションの既定は false（レイヤーを使わない呼び出しと、これまでの試験は、そのまま）。画面（paintDialog）が、利用者の既定（新しいレイヤー）にする。SPEC §31.14。
    */
   placeToNewLayer = false;
+  /** 「非表示のレイヤーに描いている」と知らせたレイヤーの id（同じレイヤーで続けて描いても、毎回は出さない）。 */
+  private invisibleNoted: number | null = null;
   /** 不透明度を動かしている間（離したら 1 手にする）の、手の名前。 */
   private opacityLabel: string | null = null;
   /** 直前に断ったレイヤーの操作（理由と、そのときの状態の印。状態が変わったら、断りの表示は消える）。 */
@@ -538,6 +543,7 @@ export class PaintSession {
     if (!this.kbdStarting) this.setCursor(null);
     this.arrow = null;
     const tool = this.effectiveTool(p);
+    if (tool !== 'picker' && !SELECT_TOOLS.includes(tool)) this.noteInvisible();
     // 置いているもの（スタンプ・文字）を扱うツール以外で押したら、先に確定する（念のため。ツールを替えたときに確定している）
     if (tool !== 'stamp' && tool !== 'text') this.commitPlaced();
     if (tool === 'stamp' || tool === 'text') this.downPlace(p, tool);
@@ -797,6 +803,7 @@ export class PaintSession {
    */
   private placedStep(label: string, change: (doc: PaintDoc) => void, mergeKey: string | null = null): boolean {
     if (this.drag) return false;
+    this.endOpacity();
     this.setCursor(null);
     const before = snapshotDoc(this.doc);
     change(this.doc);
@@ -822,6 +829,7 @@ export class PaintSession {
     this.commitPlaced();
     // 新しく置くときは、プレビュー（色の変更・縁取り・影）を先に捨てる（どの編集でも捨てる決まり。確定の中で黙って捨てたり、置いたものだけ先に焼かれたりしないように）
     this.dropPreview();
+    this.noteInvisible();
     this.lastStamp = { art, name };
     const cv = this.doc.size;
     this.tool = 'stamp';
@@ -841,6 +849,7 @@ export class PaintSession {
     if (this.drag) return;
     this.commitPlaced();
     this.dropPreview();
+    this.noteInvisible();
     const cv = this.doc.size;
     const st = this.textStyle;
     const id = this.nextPlacedId++;
@@ -991,6 +1000,7 @@ export class PaintSession {
   commitPlaced(): boolean {
     const pl = this.doc.placed;
     if (!pl || this.drag) return false;
+    this.endOpacity();
     this.setCursor(null);
     this.dropPreview();
     const id = pl.id;
@@ -1003,7 +1013,7 @@ export class PaintSession {
     let newName: string | null = null;
     if (this.placedGoesToNewLayer(pl)) {
       // 新しいレイヤー（作業中のレイヤーの上）に確定する。すき間は、下になる作業中のレイヤーに効かせる
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
       newName = this.uniqueName(layers, pl.kind === 'stamp' ? t('スタンプ') : t('文字'));
       const layer = blankLayer(this.nextLayerId++, newName, this.doc.size);
       applyPlacedSplit(target(this.doc), layer.pixels, pl);
@@ -1036,8 +1046,11 @@ export class PaintSession {
   /** 置いているものについての、レイヤーの注意（8 枚に達していて、新しいレイヤーにできないとき）。そのときの状態から決める。 */
   get placedLayerNote(): string | null {
     const pl = this.doc.placed;
-    if (!pl || !this.placedGoesToNewLayerIgnoringMax(pl) || layerCount(this.doc) < MAX_LAYERS) return null;
-    return t('レイヤーが 8 枚あるので、作業中のレイヤーに確定します');
+    if (!pl || placedIsEmpty(pl)) return null;
+    const maxed = this.placedGoesToNewLayerIgnoringMax(pl) && layerCount(this.doc) >= MAX_LAYERS;
+    const intoActive = maxed || !this.placeToNewLayer;
+    if (intoActive && this.activeInvisible) return maxed ? t('レイヤーが 8 枚あるので、作業中のレイヤーに確定します。そのレイヤーは非表示（か不透明度 0）なので、確定しても見えません') : t('作業中のレイヤーは非表示（か不透明度 0）なので、確定しても見えません');
+    return maxed ? t('レイヤーが 8 枚あるので、作業中のレイヤーに確定します') : null;
   }
 
   /** 置いているものについての注意（そのときの状態から決める。なければ null）。 */
@@ -1247,7 +1260,7 @@ export class PaintSession {
       if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
       const px = make(clonePixels(target(this.doc)), this.doc.selection);
       if (isBlank(px)) return 'empty';
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
       const layer: Layer = { id: this.nextLayerId++, name: this.uniqueName(layers, name), pixels: px, visible: true, opacity: 100, recipe: null };
       // 作業中のレイヤーの下（作業中のレイヤーはそのまま）
       return insertLayer(this.doc, this.doc.active ?? 0, layer, false);
@@ -1402,6 +1415,24 @@ export class PaintSession {
     return this.doc.active ?? 0;
   }
 
+  /** 作業中のレイヤーが非表示（か不透明度 0）か。描いても、見えない。 */
+  get activeInvisible(): boolean {
+    const l = this.layerRows[this.activeLayer];
+    return !!l && (!l.visible || l.opacity === 0);
+  }
+
+  /** 描き始めに、作業中のレイヤーが見えないことを、1 回だけ知らせる（状態から決める：同じレイヤーでは続けて出さず、切り替え・表示にしたら解除）。 */
+  private noteInvisible(): void {
+    if (!this.activeInvisible) {
+      this.invisibleNoted = null;
+      return;
+    }
+    const l = this.layerRows[this.activeLayer]!;
+    if (this.invisibleNoted === l.id) return;
+    this.invisibleNoted = l.id;
+    this.onAnnounce(t('作業中のレイヤー「{name}」は、非表示（か不透明度 0）です。描いても見えません', { name: l.name }));
+  }
+
   /** 一覧に出すレイヤー（下から上の順。レイヤーのない絵は、1 枚の絵を 1 枚のレイヤーとして）。 */
   get layerRows(): readonly Layer[] {
     return layerList(this.doc, this.implicitName());
@@ -1438,18 +1469,48 @@ export class PaintSession {
     }
   }
 
+  /** レイヤーの id から、いまの番号（なければ -1）。確定でレイヤーが差し込まれると、番号は 1 つずれるので、操作は id で追う。 */
+  private indexOfId(id: number | undefined): number {
+    return id === undefined ? -1 : this.layerRows.findIndex((l) => l.id === id);
+  }
+
+  /** index のレイヤーの id（なければ undefined）。確定の前に控える。 */
+  private idAt(index: number): number | undefined {
+    return this.layerRows[index]?.id;
+  }
+
+  /**
+   * 不透明度の途中の手・置いているもの・浮いた選択を、先に確定する。置いているものが新しいレイヤーになると、上のレイヤーの番号が 1 つずれる
+   * （呼び出し側が確定の前に決めた番号は、ずれた別のレイヤーを指す）。確定の前に作業中だったレイヤーを、確定のあとも作業中に戻す
+   * （「作業中のレイヤーに対する操作」が、確定で入った新しいレイヤーに効かないように。SPEC §31.12）。
+   */
+  private settleKeepActive(): void {
+    const keep = this.idAt(this.activeLayer);
+    this.settle();
+    const at = this.indexOfId(keep);
+    if (at >= 0 && at !== this.activeLayer) {
+      this.doc.active = at;
+      link(this.doc);
+    }
+  }
+
+  private settle(): void {
+    this.endOpacity();
+    this.commitPlaced();
+    if (this.doc.floating) this.commitFloating();
+  }
+
   /**
    * レイヤーを変える 1 手。先に、置いているもの（スタンプ・文字）と浮いた選択を作業中のレイヤーに確定する（それぞれ 1 手。SPEC §31.12）。
    * change が断り（LayerRefusal）を返したら、何も変えず（change の途中の書き換えも戻す）、履歴に積まず、理由を見える形で知らせる。
    */
   private layerStep(label: string, change: () => LayerRefusal | null, opts: { edge?: string; done?: () => string } = {}): boolean {
     if (this.drag) return false;
-    this.endOpacity();
-    this.commitPlaced();
-    if (this.doc.floating) this.commitFloating();
+    this.settleKeepActive();
     this.arrow = null;
     this.placedMerge = null;
     this.refusal = null;
+    this.invisibleNoted = null;
     this.begin();
     const r = change();
     if (r) {
@@ -1471,7 +1532,7 @@ export class PaintSession {
     let name = '';
     return this.layerStep(t('レイヤーを追加'), () => {
       if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
       name = this.freeName(layers);
       return insertLayer(this.doc, (this.doc.active ?? 0) + 1, blankLayer(this.nextLayerId++, name, this.doc.size), true);
     }, { done: () => t('レイヤー「{name}」を足しました', { name }) });
@@ -1481,7 +1542,7 @@ export class PaintSession {
     let name = '';
     return this.layerStep(t('レイヤーを複製'), () => {
       if (layerCount(this.doc) >= MAX_LAYERS) return 'max';
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
       const src = layers[this.doc.active ?? 0]!;
       name = this.uniqueName(layers, cleanLayerName(t('{name} のコピー', { name: src.name })));
       return duplicateLayer(this.doc, this.doc.active ?? 0, this.nextLayerId++, name);
@@ -1491,10 +1552,13 @@ export class PaintSession {
   /** 作業中のレイヤーを消す（最後の 1 枚は消せない）。中身があるときに確かめるのは、画面の側（isLayerBlank で調べる）。 */
   deleteLayer(index = this.activeLayer): boolean {
     let name = '';
+    const id = this.idAt(index);
     return this.layerStep(t('レイヤーを削除'), () => {
       if (layerCount(this.doc) < 2) return 'last';
-      name = this.doc.layers![index]?.name ?? '';
-      return removeLayer(this.doc, index);
+      const at = this.indexOfId(id);
+      if (at < 0) return 'edge';
+      name = this.doc.layers![at]?.name ?? '';
+      return removeLayer(this.doc, at);
     }, { done: () => t('レイヤー「{name}」を削除しました', { name }) });
   }
 
@@ -1539,21 +1603,27 @@ export class PaintSession {
       return false;
     }
     if (clean === cur.name) return true;
+    const id = cur.id;
     return this.layerStep(t('レイヤーの名前を変更'), () => {
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
-      layers[index]!.name = clean;
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
+      const at = this.indexOfId(id);
+      if (at < 0) return 'edge';
+      layers[at]!.name = clean;
       return null;
     }, { done: () => t('名前を「{name}」に変えました', { name: clean }) });
   }
 
   /** index のレイヤーの表示・非表示を切り替える（出力が変わるので、1 手）。 */
   toggleLayerVisible(index: number): boolean {
-    if (!this.layerRows[index]) return false;
+    const id = this.idAt(index);
+    if (id === undefined) return false;
     let now = true;
     return this.layerStep(t('レイヤーの表示の切り替え'), () => {
-      const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
-      now = !layers[index]!.visible;
-      layers[index]!.visible = now;
+      const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
+      const at = this.indexOfId(id);
+      if (at < 0) return 'edge';
+      now = !layers[at]!.visible;
+      layers[at]!.visible = now;
       return null;
     }, { done: () => (now ? t('レイヤーを表示しました') : t('レイヤーを非表示にしました。完了した絵には入りません')) });
   }
@@ -1563,20 +1633,23 @@ export class PaintSession {
    * final が true（離したとき）か、ほかの操作が始まったとき（begin）に、1 手にまとめる（SPEC §31.12）。
    */
   setLayerOpacity(index: number, value: number, final: boolean): boolean {
-    if (this.drag || !this.layerRows[index]) return false;
+    const id = this.idAt(index);
+    if (this.drag || id === undefined) return false;
     const v = clamp(Math.round(value), 0, 100);
     if (this.opacityLabel === null) {
       if (this.layerRows[index]!.opacity === v && final) return true;
-      this.commitPlaced();
-      if (this.doc.floating) this.commitFloating();
+      this.settleKeepActive();
       this.arrow = null;
       this.placedMerge = null;
       this.refusal = null;
+      this.invisibleNoted = null;
       this.begin();
       this.opacityLabel = t('レイヤーの不透明度');
     }
-    const layers = ensureLayers(this.doc, this.nextLayerId++, this.implicitName());
-    layers[index]!.opacity = v;
+    const layers = ensureLayers(this.doc, IMPLICIT_LAYER_ID, this.implicitName());
+    const at = this.indexOfId(id);
+    if (at < 0) return false;
+    layers[at]!.opacity = v;
     // 離したときは、先に 1 手にまとめてから画面を合わせる（元に戻すの表示に、この手が出る）
     if (final) this.endOpacity();
     this.onChange();
@@ -1603,25 +1676,31 @@ export class PaintSession {
    */
   selectLayer(index: number): boolean {
     if (this.drag) return false;
-    if (index < 0 || index >= this.layerTotal) return false;
+    // 確定でレイヤーが差し込まれると番号がずれるので、替える先は id で追う
+    const id = this.idAt(index);
+    if (id === undefined) return false;
     if (index === this.activeLayer) return true;
-    this.endOpacity();
-    this.commitPlaced();
-    if (this.doc.floating) this.commitFloating();
+    this.settle();
     this.dropPreview();
     this.setCursor(null);
     this.arrow = null;
     this.placedMerge = null;
     this.refusal = null;
-    this.doc.active = index;
+    this.invisibleNoted = null;
+    const at = this.indexOfId(id);
+    if (at < 0) return false;
+    this.doc.active = at;
     link(this.doc);
-    this.onAnnounce(t('作業中のレイヤー：{name}', { name: this.layerRows[index]!.name }));
+    this.onAnnounce(t('作業中のレイヤー：{name}', { name: this.layerRows[at]!.name }));
     this.onChange();
     return true;
   }
 
   /** Alt+[ ／ Alt+] ：作業中のレイヤーを、下（−1）・上（+1）のものに替える。端では何もしない。 */
   stepLayer(dir: -1 | 1): boolean {
+    if (this.drag) return false;
+    // 確定でレイヤーが差し込まれても、替える先は、確定の前に作業中だったレイヤーから数える
+    this.settleKeepActive();
     const to = this.activeLayer + dir;
     if (to < 0 || to >= this.layerTotal) {
       this.onAnnounce(dir === 1 ? t('いちばん上のレイヤーです') : t('いちばん下のレイヤーです'));
@@ -1905,6 +1984,7 @@ export class PaintSession {
   /** 矢印キーで選択を 1 画素（Shift で 4 画素）動かす。連続して押した分は 1 手にまとめる。 */
   private arrowMove(key: string, shift: boolean): boolean {
     if (this.drag || !this.doc.selection) return false;
+    this.endOpacity();
     const step = shift ? 4 : 1;
     const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
     const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;

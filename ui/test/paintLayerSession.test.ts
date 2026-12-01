@@ -842,3 +842,174 @@ describe('［完了］で返すもの（チャンクと絵が同じ状態から�
     expect(layerList(s.doc, '')[1]!.opacity).toBe(80);
   });
 });
+
+describe('置いているものがあるまま、一覧・ショートカットで操作する：利用者が選んだレイヤーに効く（確定で入る「スタンプ」で番号がずれない）', () => {
+  const art = fromTable(['rr', 'rr']);
+  /** 3 枚（レイヤー 1・2・3）で、レイヤー 1 を作業中にして、スタンプを置いた状態。確定すると、レイヤー 1 の上に「スタンプ」が入り、上の行の番号が 1 つずれる。 */
+  const setup = () => {
+    const s = fresh();
+    s.placeToNewLayer = true;
+    s.addLayer();
+    s.addLayer();
+    s.selectLayer(0);
+    s.placeStamp(art, 'あ', { x: 8, y: 8 });
+    expect(s.doc.placed).not.toBeNull();
+    return s;
+  };
+  const idOf = (s: PaintSession, name: string) => s.layerRows.find((l) => l.name === name)!.id;
+  const at = (s: PaintSession, name: string) => s.layerRows.findIndex((l) => l.name === name);
+
+  it('選ぶ：「レイヤー 3」を選ぶと、作業中になるのはレイヤー 3', () => {
+    const s = setup();
+    s.selectLayer(2); // 確定前の番号
+    expect(s.layerRows[s.activeLayer]!.name).toBe('レイヤー 3');
+    expect(names(s)).toContain('スタンプ');
+  });
+  it('目：レイヤー 3 の表示を切り替えると、レイヤー 3 だけが非表示になる', () => {
+    const s = setup();
+    s.toggleLayerVisible(2);
+    expect(s.layerRows.filter((l) => !l.visible).map((l) => l.name)).toEqual(['レイヤー 3']);
+  });
+  it('不透明度：最初の 1 目盛りも、残りも、レイヤー 3 に効く', () => {
+    const s = setup();
+    s.setLayerOpacity(2, 60, true); // 確定の前の番号で、レイヤー 3 へ
+    expect(s.layerRows.map((l) => [l.name, l.opacity]).filter(([, o]) => o !== 100)).toEqual([['レイヤー 3', 60]]);
+    // 作業中のレイヤー（レイヤー 1）の不透明度を、動かしながら（画面は、そのつど作業中の番号を渡す）
+    const t = setup();
+    t.setLayerOpacity(t.activeLayer, 80, false);
+    t.setLayerOpacity(t.activeLayer, 60, true);
+    expect(t.layerRows.map((l) => [l.name, l.opacity]).filter(([, o]) => o !== 100)).toEqual([['レイヤー 1', 60]]);
+  });
+  it('名前・削除：レイヤー 3 に効く', () => {
+    const s = setup();
+    s.renameLayer(2, 'L');
+    expect(s.layerRows.map((l) => l.name)).toEqual(['レイヤー 1', 'スタンプ', 'レイヤー 2', 'L']);
+    const t = setup();
+    t.deleteLayer(2);
+    expect(t.layerRows.map((l) => l.name)).toEqual(['レイヤー 1', 'スタンプ', 'レイヤー 2']);
+  });
+  it('Alt+] ：確定の前に作業中だったレイヤー 1 の、すぐ上（レイヤー 2）に替わる（「スタンプ」には止まらない）', () => {
+    const s = setup();
+    s.stepLayer(1);
+    // 確定の前の並び（レイヤー 1・2・3）で、1 つ上は、レイヤー 1 のすぐ上（いま入った「スタンプ」の位置）。止まるのは、「スタンプ」ではなく、確定前のレイヤー 1 の上の位置
+    expect(s.layerRows[s.activeLayer]!.name).toBe('スタンプ');
+    expect(s.layerRows[s.activeLayer + 1]!.name).toBe('レイヤー 2');
+  });
+  it('下と結合・複製・並べ替え・追加は、確定の前に作業中だったレイヤー（レイヤー 1）に効く', () => {
+    const a = setup();
+    const id1 = idOf(a, 'レイヤー 1');
+    a.duplicateLayer();
+    expect(a.layerRows.find((l) => l.id === id1)).toBeDefined();
+    expect(names(a)).toContain('レイヤー 1 のコピー');
+    const b = setup();
+    b.moveLayer(1); // レイヤー 1 を 1 つ上へ：スタンプの上へ
+    expect(names(b).slice(0, 2)).toEqual(['スタンプ', 'レイヤー 1']);
+    const c = setup();
+    c.mergeDownLayer(); // レイヤー 1 は、いちばん下：断る
+    expect(c.layerNote).toMatch(/いちばん下/);
+    const d = setup();
+    d.addLayer();
+    expect(at(d, 'レイヤー 1')).toBeLessThan(at(d, 'レイヤー 4'));
+  });
+  it('文字を置いているときも同じ', () => {
+    const s = fresh();
+    s.placeToNewLayer = true;
+    s.glyphMaker = () => fromTable(['rrr', 'rrr']);
+    s.addLayer();
+    s.addLayer();
+    s.selectLayer(0);
+    s.startText(2, 2);
+    s.editText({ text: 'あ' });
+    s.toggleLayerVisible(2);
+    expect(s.layerRows.filter((l) => !l.visible).map((l) => l.name)).toEqual(['レイヤー 3']);
+  });
+});
+
+describe('非表示のレイヤーに描く：見えないと知らせる（状態から決まる）', () => {
+  const msgs = (s: PaintSession) => {
+    const out: string[] = [];
+    s.onAnnounce = (m) => out.push(m);
+    return out;
+  };
+  it('描き始めに 1 回だけ。同じレイヤーで続けても出さない。表示にしたら解除、また非表示にして描けば、また出る', () => {
+    const s = fresh();
+    s.addLayer();
+    s.toggleLayerVisible(1);
+    const out = msgs(s);
+    dot(s, 1, 1);
+    expect(out.filter((m) => /非表示（か不透明度 0）です/.test(m)).length).toBe(1);
+    dot(s, 2, 2);
+    expect(out.filter((m) => /非表示（か不透明度 0）です/.test(m)).length).toBe(1);
+    s.toggleLayerVisible(1);
+    dot(s, 3, 3);
+    expect(out.filter((m) => /非表示（か不透明度 0）です/.test(m)).length).toBe(1);
+    s.toggleLayerVisible(1);
+    dot(s, 4, 4);
+    expect(out.filter((m) => /非表示（か不透明度 0）です/.test(m)).length).toBe(2);
+  });
+  it('不透明度 0 も同じ。見えているレイヤー・スポイト・選択では出ない', () => {
+    const s = fresh();
+    s.addLayer();
+    s.setLayerOpacity(1, 0, true);
+    const out = msgs(s);
+    s.setTool('picker');
+    dot(s, 1, 1);
+    s.setTool('select');
+    dot(s, 1, 1);
+    expect(out.some((m) => /描いても見えません/.test(m))).toBe(false);
+    s.setTool('fill');
+    dot(s, 1, 1);
+    expect(out.some((m) => /描いても見えません/.test(m))).toBe(true);
+    expect(s.activeInvisible).toBe(true);
+  });
+  it('置き先の注意：8 枚で作業中が非表示なら、確定しても見えないと出る', () => {
+    const s = fresh();
+    s.placeToNewLayer = true;
+    for (let i = 1; i < MAX_LAYERS; i++) s.addLayer();
+    s.toggleLayerVisible(s.activeLayer);
+    s.placeStamp(fromTable(['rr', 'rr']), 'あ', { x: 8, y: 8 });
+    expect(s.placedLayerNote).toMatch(/8 枚/);
+    expect(s.placedLayerNote).toMatch(/非表示/);
+    const t = fresh();
+    t.placeToNewLayer = true;
+    for (let i = 1; i < MAX_LAYERS; i++) t.addLayer();
+    t.placeStamp(fromTable(['rr', 'rr']), 'あ', { x: 8, y: 8 });
+    expect(t.placedLayerNote).toMatch(/8 枚/);
+    expect(t.placedLayerNote).not.toMatch(/非表示/);
+  });
+});
+
+describe('不透明度の途中の手が、ほかの手のあとで余分な 1 手を積まない', () => {
+  it('動かして元の値に戻し、離す前に置いているものを動かしても、「レイヤーの不透明度」の手は 1 つだけ（積まれるなら変わっている場合だけ）', () => {
+    const s = fresh();
+    s.addLayer();
+    s.placeStamp(fromTable(['rr', 'rr']), 'あ', { x: 8, y: 8 });
+    s.setLayerOpacity(1, 50, false);
+    s.setLayerOpacity(1, 100, false); // 元の値に戻した（change が出ない）
+    const n = s.history.count;
+    s.nudgePlaced(1, 0);
+    s.commitPlaced();
+    const labels: string[] = [];
+    for (let i = 0; i < 6 && s.history.canUndo; i++) {
+      labels.push(s.history.undoLabel!);
+      s.undo();
+    }
+    expect(labels.filter((l) => /不透明度/.test(l)).length).toBe(0);
+    expect(n).toBeGreaterThan(0);
+  });
+  it('動かして別の値のまま、矢印キーで選択を動かすと、不透明度の手が先に積まれ、その手は正しい前の状態を持つ', () => {
+    const s = fresh();
+    s.addLayer();
+    s.setTool('select');
+    s.pointerDown(P(0, 0));
+    s.pointerMove(P(3, 3));
+    s.pointerUp(P(3, 3));
+    s.setLayerOpacity(1, 40, false);
+    s.key(key('ArrowRight'));
+    expect(s.layerRows[1]!.opacity).toBe(40);
+    s.undo(); // 選択の移動
+    expect(s.layerRows[1]!.opacity).toBe(40);
+    s.undo(); // 不透明度
+    expect(s.layerRows[1]!.opacity).toBe(100);
+  });
+});

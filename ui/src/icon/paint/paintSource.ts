@@ -42,6 +42,35 @@ export function layersNotWrittenNotice(): string {
   return t('レイヤーの情報を書き込めなかったため、1 枚の絵として保存しました（見た目は同じです）');
 }
 
+/**
+ * ［完了］で元画像に書くレイヤーの元を選ぶ（純粋な関数。iconDialog の installPainted が使う）。
+ * 見える絵もレイヤーの構成も開いたときのまま（untouched）なら、持ち運んでいる元のチャンク（バイト列のまま書き写す）。
+ * そうでなければ、画面のレイヤー（2 枚以上のときだけ。1 枚なら null＝チャンクを書かない）。
+ * **変わっているのに古いチャンクを写すと、非表示のレイヤーだけを直した編集が、黙って元に戻る**ので、untouched でないときは写さない。
+ */
+export function layerSourceFor(prev: CarriedLayers | undefined, untouched: boolean, layers: ChunkLayers | null): CarriedLayers | ChunkLayers | undefined {
+  return untouched && prev ? prev : (layers ?? undefined);
+}
+
+/** ［完了］のあとに出す知らせ（なければ null）。written は、チャンクを書けたか。 */
+export type LayerDoneNotice = 'replaced' | 'dropped' | 'notWritten' | null;
+
+/**
+ * 使えなかった（新しい版の）レイヤー情報は、絵を変えて［完了］すると、書けた（版 1 に置き換わる）ときも書かなかったときも、残らないので知らせる。
+ * レイヤーを書こうとして書けなかったときも知らせる。利用者が 1 枚に結合したときは知らせない。
+ */
+export function layerDoneNotice(prev: CarriedLayers | undefined, untouched: boolean, layers: ChunkLayers | null, written: boolean): LayerDoneNotice {
+  const lostNewer = !!prev && prev.layers === null && !untouched;
+  if (layers && !written) return 'notWritten';
+  if (lostNewer) return written ? 'replaced' : 'dropped';
+  return null;
+}
+
+/** 新しい版のレイヤー情報を、この版で作ったレイヤーに置き換えて保存したときの知らせ。 */
+export function layersReplacedNotice(): string {
+  return t('新しい版の Sash で作られたレイヤー情報は、この版で作ったレイヤーに置き換わりました（元の情報は残りません）');
+}
+
 export interface PaintSourceBytes {
   bytes: Uint8Array<ArrayBuffer>;
   width: number;

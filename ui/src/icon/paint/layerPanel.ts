@@ -51,6 +51,9 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
     apply(Number(range.value), false);
   });
   range.addEventListener('change', () => apply(Number(range.value), true));
+  // 動かして元の値に戻して離すと change が出ないことがある：離したとき・フォーカスが外れたときにも、1 手にまとめる
+  range.addEventListener('pointerup', () => apply(Number(range.value), true));
+  range.addEventListener('blur', () => apply(Number(range.value), true));
   num.addEventListener('change', () => {
     if (num.value.trim() === '') return;
     apply(Number(num.value), true);
@@ -189,7 +192,8 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
       e.stopPropagation();
       const k = Math.min(Math.max(to, 0), n - 1);
       session.selectLayer(k);
-      focusRow(k);
+      // 確定でレイヤーが差し込まれても、いま作業中の行（選んだレイヤー）へ
+      focusRow(session.activeLayer);
     };
     // 一覧は上が前面（index が大きい）。上の矢印は、1 つ上（前面）のレイヤーへ
     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -213,8 +217,10 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
     } else if (e.key === 'Delete') {
       e.preventDefault();
       e.stopPropagation();
+      // 選ぶと、置いているものの確定でレイヤーが差し込まれて番号がずれることがある：id で追う
+      const target = session.layerRows[i]!;
       if (i !== session.activeLayer) session.selectLayer(i);
-      void deleteActive(i);
+      void deleteActive(session.layerRows.findIndex((x) => x.id === target.id));
     }
   });
 
@@ -302,6 +308,7 @@ export function buildLayerPanel(session: PaintSession, hooks: LayerPanelHooks): 
     const cur = layers[activeIndex]!;
     scope.title = '';
     scope.textContent = n === 1 ? t('レイヤーは 1 枚です（追加すると、重ねて描けます）') : t('作業中：「{name}」（上から {i} 枚目／全 {n} 枚）', { name: cur.name, i: n - activeIndex, n });
+    if (session.activeInvisible) scope.textContent = `${scope.textContent}${t('（非表示）')}`;
     scope.title = scope.textContent ?? '';
     // 動かしている最中（離す前）でなければ、いつも状態に合わせる（元に戻すで値が戻る。フォーカスが残っていても）
     if (!session.opacityPending) {

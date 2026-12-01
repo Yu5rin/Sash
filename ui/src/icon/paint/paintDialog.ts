@@ -615,11 +615,11 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     const rows = session.layerRows;
     layerSwitch.hidden = rows.length < 2;
     if (rows.length < 2) return;
-    const key = rows.map((l) => `${l.id}:${l.name}`).join('|');
+    const key = rows.map((l) => `${l.id}:${l.name}:${l.visible && l.opacity > 0 ? 1 : 0}`).join('|');
     if (key !== layerSelectKey) {
       layerSelectKey = key;
       // 上が前面の順（パネルの一覧と同じ）
-      layerSelect.replaceChildren(...[...rows].map((l, i) => ({ l, i })).reverse().map(({ l, i }) => h('option', { value: String(i) }, l.name)));
+      layerSelect.replaceChildren(...[...rows].map((l, i) => ({ l, i })).reverse().map(({ l, i }) => h('option', { value: String(i) }, l.visible && l.opacity > 0 ? l.name : t('{name}（非表示）', { name: l.name }))));
     }
     layerSelect.value = String(session.activeLayer);
   }

@@ -4489,6 +4489,62 @@ console.log('== 54i. English：レイヤーのタブ・ボタン・断り・シ�
   await page.context().close();
 }
 
+console.log('== 54j. 置いているスタンプがあるまま、一覧・目・下の帯の切り替え・Delete を使っても、利用者が選んだレイヤーに効く（確定で入る「スタンプ」で番号がずれない）／非表示のレイヤーに描くと、見えないと知らせる');
+{
+  const page = await newPage();
+  await openNewPaint(page, 32);
+  await layersTab(page);
+  await lact(page, 'add');
+  await lact(page, 'add');
+  let first = true;
+  const stampOn1 = async () => {
+    await rowByName(page, 'レイヤー 1').click();
+    await page.locator('.paint-stage').focus();
+    await page.keyboard.press('s');
+    if (first) {
+      first = false;
+      await pickIconStamp(page);
+    } else {
+      // 2 回目からは、直前のスタンプを、キャンバスを押して置く
+      const c = await cell(page, 20, 20, 32);
+      await page.mouse.click(c.x, c.y);
+      await page.waitForTimeout(200);
+    }
+    await layersTab(page);
+  };
+  await stampOn1();
+  await rowByName(page, 'レイヤー 3').click();
+  await page.waitForTimeout(200);
+  let rows = await layerRows(page);
+  check('54j 置いているスタンプがあるまま「レイヤー 3」を押すと、作業中になるのはレイヤー 3（「スタンプ」ができる）', rows.find((r) => r.selected)?.name === 'レイヤー 3' && rows.some((r) => r.name === 'スタンプ'), JSON.stringify(rows));
+  await stampOn1();
+  await rowByName(page, 'レイヤー 3').locator('.paint-layer-eye').click();
+  await page.waitForTimeout(200);
+  rows = await layerRows(page);
+  check('54j 置いているスタンプがあるまま「レイヤー 3」の目を押すと、非表示になるのはレイヤー 3 だけ', JSON.stringify(rows.filter((r) => !r.visible).map((r) => r.name)) === '["レイヤー 3"]', JSON.stringify(rows));
+  await rowByName(page, 'レイヤー 3').locator('.paint-layer-eye').click();
+  await stampOn1();
+  await page.locator('.paint-layer-select').selectOption({ label: 'レイヤー 3' });
+  await page.waitForTimeout(200);
+  rows = await layerRows(page);
+  check('54j 下の帯の切り替えでも、選んだレイヤー（レイヤー 3）が作業中になる', rows.find((r) => r.selected)?.name === 'レイヤー 3', JSON.stringify(rows));
+  await stampOn1();
+  await page.locator('.paint-layer-row', { has: page.locator('.paint-layer-name', { hasText: 'レイヤー 3' }) }).focus();
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(250);
+  rows = await layerRows(page);
+  check('54j 置いているスタンプがあるまま一覧で Delete：消えるのはレイヤー 3（空なので確認なし）', !rows.some((r) => r.name === 'レイヤー 3') && rows.some((r) => r.name === 'レイヤー 2') && (await page.locator('.modal-backdrop').count()) === 2, JSON.stringify(rows));
+  // 非表示のレイヤーに描く
+  await rowByName(page, 'レイヤー 2').locator('.paint-layer-eye').click();
+  await rowByName(page, 'レイヤー 2').click();
+  await page.locator('.paint-stage').focus();
+  await page.keyboard.press('p');
+  await click(page, 32, 5, 5);
+  await page.waitForTimeout(150);
+  check('54j 非表示のレイヤーに描き始めると、見えないと知らせる。一覧の見出しと下の帯の切り替えにも「非表示」が出る', /描いても見えません/.test(await liveText(page)) && /非表示/.test((await page.locator('.paint-layer-scope').textContent()) ?? '') && /非表示/.test((await page.locator('.paint-layer-select option:checked').textContent()) ?? ''), await liveText(page));
+  await page.context().close();
+}
+
 await browser.close();
 console.log(failures === 0 ? '\n全部 OK' : `\n失敗 ${failures} 件`);
 process.exit(failures === 0 ? 0 : 1);

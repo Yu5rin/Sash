@@ -495,4 +495,9 @@ export const en: Readonly<Record<string, string>> = {
   '＋追加': 'Add',
   'スタンプを確定しました（新しいレイヤー「{name}」）': 'Stamp committed (new layer "{name}").',
   '文字を確定しました（新しいレイヤー「{name}」）': 'Text committed (new layer "{name}").',
+  '作業中のレイヤー「{name}」は、非表示（か不透明度 0）です。描いても見えません': 'The active layer "{name}" is hidden (or has 0% opacity). What you draw will not be visible.',
+  'レイヤーが 8 枚あるので、作業中のレイヤーに確定します。そのレイヤーは非表示（か不透明度 0）なので、確定しても見えません': 'There are already 8 layers, so it will be committed to the active layer. That layer is hidden (or has 0% opacity), so it will not be visible.',
+  '作業中のレイヤーは非表示（か不透明度 0）なので、確定しても見えません': 'The active layer is hidden (or has 0% opacity), so it will not be visible once committed.',
+  '（非表示）': ' (hidden)',
+  '{name}（非表示）': '{name} (hidden)',
 };
