@@ -3847,7 +3847,7 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     const page = await newPage();
     const { id, flatB64 } = await seedLayered(page, kind);
     const pre = await layerStatus(page, id, flatB64);
-    const rawBefore = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data);`, id);
+    const rawBefore = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data ?? []);`, id);
     await openFromLibrary(page);
     const t0 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
     if (kind === 'v2') check(`53c(${label}) 「新しい版の Sash で作られたため、この版では使えません」と知らせる（絵と合わない、とは言わない）`, /新しい版の Sash で作られたため/.test(t0) && !/絵と合わない/.test(t0), t0);
@@ -3861,7 +3861,7 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     await apply(page);
     await page.waitForTimeout(700);
     const post = await layerStatus(page, id, flatB64);
-    const rawAfter = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data);`, id);
+    const rawAfter = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data ?? []);`, id);
     if (changeIt) check(`53c(${label}) 絵を変えると、チャンクが落ちて、落ちたと知らせる`, post.chunk === 'none' && /レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
     else check(`53c(${label}) 何も変えずに［完了］して保存し直すと、チャンクがバイト列のまま残る（絵は変わらない）`, pre.chunk === 'ok' && post.chunk === 'ok' && post.kind === (kind === 'v2' ? 'newer' : 'layers') && rawBefore.length > 0 && rawBefore.length === rawAfter.length && rawBefore.every((v, i) => v === rawAfter[i]) && post.sameAsSeed === true, JSON.stringify({ pre, post }));
     await page.context().close();
