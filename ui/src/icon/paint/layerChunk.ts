@@ -1,4 +1,4 @@
-// レイヤーの保存形式（元画像の PNG の補助チャンク `saSh`。SPEC §30.1〜§30.2）：中身の組み立てと、信用しない入力としての検査。DOM に触らない。
+// レイヤーの保存形式（元画像の PNG の補助チャンク `saSH`。SPEC §30.1〜§30.2）：中身の組み立てと、信用しない入力としての検査。DOM に触らない。
 //
 // 守ること（一度公開すると取り返しがつかない）：
 //   1. どの経路で開いても、見える絵は recoverFromSource(元画像) と同じ。レイヤーが戻るのは、表示中のレイヤーを合成した結果がそれと
@@ -56,9 +56,26 @@ export function buildChunkPayload(src: ChunkLayers, canvas: CanvasSize): Uint8Ar
       pixels: l.pixels,
       recipe: l.recipe ? sanitizeRecipe(l.recipe, canvas) : null,
     }));
-    const json = new TextEncoder().encode(
+    const encode = () => new TextEncoder().encode(
       JSON.stringify({ canvas, active: src.active, layers: layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, recipe: l.recipe })) }),
     );
+    let json = encode();
+    // JSON が 256KB を超えるときは、いちばん大きいレシピから null にして、画素は残す（レシピ 1 つの上限が 64KB なので、8 枚で超えうる。
+    // チャンクごと書かずに、レイヤーを黙って失うよりよい）。SPEC §30.3
+    while (json.length > CHUNK_JSON_MAX) {
+      let big = -1;
+      let bigSize = 0;
+      layers.forEach((l, i) => {
+        const size = l.recipe ? JSON.stringify(l.recipe).length : 0;
+        if (size > bigSize) {
+          big = i;
+          bigSize = size;
+        }
+      });
+      if (big < 0) return null;
+      layers[big]!.recipe = null;
+      json = encode();
+    }
     const per = canvas * canvas * 4;
     if (json.length > CHUNK_JSON_MAX || 5 + json.length + n * per > SASH_CHUNK_MAX) return null;
     if (layers.some((l) => l.pixels.width !== canvas || l.pixels.height !== canvas || l.pixels.data.length !== per)) return null;
@@ -116,29 +133,54 @@ export function parseChunkPayload(data: Uint8Array, canvas: CanvasSize): ChunkLa
   }
 }
 
-/** 元画像の PNG からレイヤーを読む結果。none＝チャンクなし、rejected＝あるが使わない（利用者に知らせる）。 */
+/**
+ * 元画像に付いていたレイヤーのチャンク。**絵が変わらない書き直しでは、raw（チャンクのデータのバイト列）を、そのまま書き写す**
+ * （知らない鍵・知らない種類のレシピ・新しい版のチャンクも、解析して書き直さないので、消えない。SPEC §30.2 の拡張の規則）。
+ * flat は、そのチャンクが付いていた元画像の絵（書き直す絵がこれと 1 バイトも違わないときだけ、raw を写す）。
+ * layers は、版 1 を解析した値（版が新しいときは null。使わない）。
+ */
+export interface CarriedLayers {
+  raw: Uint8Array;
+  flat: Pixels;
+  layers: ChunkLayers | null;
+  /** チャンクの版（1 が、この版が読める形式）。 */
+  version: number;
+}
+
+/** 元画像の PNG からレイヤーを読む結果。none＝チャンクなし、newer＝新しい版のチャンク（使わないが、残す）、rejected＝あるが使わない。 */
 export type LayerRead =
-  | { kind: 'layers'; value: ChunkLayers }
+  | { kind: 'layers'; value: ChunkLayers; raw: Uint8Array; flat: Pixels }
+  | { kind: 'newer'; version: number; raw: Uint8Array; flat: Pixels }
   | { kind: 'none' }
   | { kind: 'rejected'; reason: 'broken' | 'mismatch' };
+
+/** 読んだ結果から、書き直しで持ち運ぶものを作る（レイヤーなし・使わないものは null）。 */
+export function carriedFromRead(r: LayerRead): CarriedLayers | null {
+  if (r.kind === 'layers') return { raw: r.raw, flat: r.flat, layers: r.value, version: CHUNK_VERSION };
+  if (r.kind === 'newer') return { raw: r.raw, flat: r.flat, layers: null, version: r.version };
+  return null;
+}
 
 /**
  * 元画像のバイト列（PNG）から、レイヤーを読む。canvas は options.paint.canvas の値。
  * 通るのは、①画素をそのまま読める PNG（decodePng が成功する。canvas で読む経路は、半透明の画素が丸められるので照合に使わない）
- * ②saSh が 1 つだけ・IDAT の前・CRC が合う ③中身の検査に通る ④表示中のレイヤーの合成が recoverFromSource(元画像) と 1 バイトも違わない、の全部のとき。
- * 例外は投げない（壊れたデータは、必ず none か rejected になる）。
+ * ②saSH が 1 つだけ・IDAT の前・CRC が合う ③中身の検査に通る ④表示中のレイヤーの合成が recoverFromSource(元画像) と 1 バイトも違わない、の全部のとき。
+ * **版が 1 より大きいチャンクは、newer**（解析しない。壊れているとも、絵と合わないとも言わない。使わずに、バイト列を残す）。
+ * 例外は投げない（壊れたデータは、必ず none・newer・rejected のどれかになる）。
  */
 export function readLayers(bytes: Uint8Array, canvas: CanvasSize): LayerRead {
   try {
     const found = readSaShChunk(bytes);
     if (found.kind === 'none') return { kind: 'none' };
     if (found.kind === 'bad') return { kind: 'rejected', reason: 'broken' };
-    const value = parseChunkPayload(found.data, canvas);
-    if (!value) return { kind: 'rejected', reason: 'broken' };
     const decoded = decodePng(bytes);
     const flat = decoded ? recoverFromSource(decoded, canvas) : null;
+    const version = found.data[0] ?? 0;
+    if (version > CHUNK_VERSION) return flat ? { kind: 'newer', version, raw: found.data.slice(), flat } : { kind: 'rejected', reason: 'mismatch' };
+    const value = parseChunkPayload(found.data, canvas);
+    if (!value) return { kind: 'rejected', reason: 'broken' };
     if (!flat) return { kind: 'rejected', reason: 'mismatch' };
-    return samePixelBytes(compositeLayers(value.layers, canvas, canvas), flat) ? { kind: 'layers', value } : { kind: 'rejected', reason: 'mismatch' };
+    return samePixelBytes(compositeLayers(value.layers, canvas, canvas), flat) ? { kind: 'layers', value, raw: found.data.slice(), flat } : { kind: 'rejected', reason: 'mismatch' };
   } catch {
     return { kind: 'rejected', reason: 'broken' };
   }

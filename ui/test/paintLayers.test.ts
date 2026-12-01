@@ -87,9 +87,11 @@ describe('レイヤーの合成（整数の純粋関数）', () => {
     const px = randomPixels(8, rng(5), { sparse: 0.5 });
     const hidden = randomPixels(8, rng(6));
     expect(samePixelBytes(compositeLayers([l(hidden, { visible: false }), l(px)], 8, 8), px)).toBe(true);
-    // 下が不透明度 100 でない（0）ときは、その上のレイヤーは写し始めではない：透明の画素の色の成分は 0 にそろう
-    const out = compositeLayers([l(hidden, { opacity: 0 }), l(px)], 8, 8);
-    for (let i = 0; i < 64; i++) if (px.data[i * 4 + 3] === 0) expect([...out.data.subarray(i * 4, i * 4 + 4)]).toEqual([0, 0, 0, 0]);
+    // 不透明度 0 のレイヤーは、何も足さず、「いちばん下」にも数えない：その上のレイヤーが写して始まる（透明の画素の色の成分も、そのまま）
+    expect(samePixelBytes(compositeLayers([l(hidden, { opacity: 0 }), l(px)], 8, 8), px)).toBe(true);
+    // 下が不透明度 100 でない（50）ときは、その上は写し始めではない：透明の画素の色の成分は 0 にそろう
+    const out = compositeLayers([l(hidden, { opacity: 50 }), l(px)], 8, 8);
+    expect(samePixelBytes(out, px)).toBe(false);
   });
   it('合成は元のレイヤーを書き換えない・順序で結果が変わる・大きさの合わないレイヤーは足さない', () => {
     const a = randomPixels(8, rng(7));

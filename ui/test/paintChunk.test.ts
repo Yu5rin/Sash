@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { buildSvg, type FluentVariant } from '../src/fluent/fluent';
 import type { CanvasSize } from '../src/icon/paint/doc';
-import { buildChunkPayload, chunkForPicture, cleanLayerName, parseChunkPayload, readLayers, type ChunkLayers } from '../src/icon/paint/layerChunk';
+import { buildChunkPayload, carriedFromRead, chunkForPicture, cleanLayerName, parseChunkPayload, readLayers, type ChunkLayers } from '../src/icon/paint/layerChunk';
 import { checkPngRef, checkSvg, sanitizeRecipe } from '../src/icon/paint/layerRecipe';
 import { compositeLayers, samePixelBytes } from '../src/icon/paint/layers';
-import { paintSourceBytes } from '../src/icon/paint/paintSource';
+import { loadSourceLayers, paintSourceBytes } from '../src/icon/paint/paintSource';
 import { createPixels, clonePixels } from '../src/icon/paint/pixels';
 import { decodePng, encodePng, readSaShChunk } from '../src/icon/paint/png';
 import { recoverFromSource } from '../src/icon/paint/transform';
 import { allIcons } from './helpers/allIcons';
-import { chunkAt, chunkTypes, crc32, flatOf, layer, payloadOf, plainSource, randomPixels, rewriteJson, rng, sampleLayers, SVG, sourceWithLayers, withPayload } from './helpers/layerFixtures';
+import { chunkAt, chunkTypes, crc32, flatOf, layer, payloadOf, plainSource, randomPixels, renameChunk, rewriteJson, rng, sampleLayers, SVG, sourceWithLayers, withPayload, withVersion } from './helpers/layerFixtures';
 
 function expectLayers(r: ReturnType<typeof readLayers>): ChunkLayers {
   if (r.kind !== 'layers') throw new Error(`レイヤーが読めない：${JSON.stringify(r)}`);
@@ -17,10 +17,10 @@ function expectLayers(r: ReturnType<typeof readLayers>): ChunkLayers {
 }
 
 describe('保存形式：チャンクの置き場所と並び', () => {
-  it('saSh は IHDR の直後・IDAT の前に 1 つ。CRC つき。中身は 版 1・JSON の長さ 4・JSON・各レイヤーの RGBA（下から順）', () => {
+  it('saSH は IHDR の直後・IDAT の前に 1 つ。CRC つき。中身は 版 1・JSON の長さ 4・JSON・各レイヤーの RGBA（下から順）', () => {
     const l = sampleLayers(16, 3);
     const { bytes } = sourceWithLayers(l, 16, 2);
-    expect(chunkTypes(bytes)).toEqual(['IHDR', 'saSh', 'IDAT', 'IEND']);
+    expect(chunkTypes(bytes)).toEqual(['IHDR', 'saSH', 'IDAT', 'IEND']);
     const p = payloadOf(bytes);
     expect(p[0]).toBe(1);
     const jsonLen = new DataView(p.buffer, p.byteOffset).getUint32(1);
@@ -32,7 +32,7 @@ describe('保存形式：チャンクの置き場所と並び', () => {
     // 画素は、下から順にそのまま
     expect([...p.subarray(5 + jsonLen, 5 + jsonLen + 16 * 16 * 4)]).toEqual([...l.layers[0]!.pixels.data]);
     // CRC：種類とデータにかかる
-    const at = chunkAt(bytes, 'saSh');
+    const at = chunkAt(bytes, 'saSH');
     const v = new DataView(bytes.buffer, bytes.byteOffset);
     expect(v.getUint32(at + 8 + p.length)).toBe(crc32(bytes.subarray(at + 4, at + 8 + p.length)));
   });
@@ -40,7 +40,7 @@ describe('保存形式：チャンクの置き場所と並び', () => {
     const old = await import('./fixtures/old-v041/png');
     const px = randomPixels(16, rng(2));
     expect([...encodePng(px)]).toEqual([...old.encodePng(px)]);
-    expect([...encodePng(px, { saSh: null })]).toEqual([...old.encodePng(px)]);
+    expect([...encodePng(px, { saSH: null })]).toEqual([...old.encodePng(px)]);
     expect(chunkTypes(encodePng(px))).toEqual(['IHDR', 'IDAT', 'IEND']);
   });
   it('1・2・4 倍の元画像、16・32・64 のキャンバス、1〜8 枚の往復で、名前・表示・不透明度・レシピ・画素・active がそのまま戻る', () => {
@@ -96,7 +96,7 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
   });
   it('チャンクの長さの欄が、ファイルより大きい・1MB を超える', () => {
     const b = new Uint8Array(base());
-    const at = chunkAt(b, 'saSh');
+    const at = chunkAt(b, 'saSH');
     new DataView(b.buffer).setUint32(at, b.length);
     expect(readLayers(b, canvas).kind).toBe('rejected');
     const b2 = new Uint8Array(base());
@@ -105,7 +105,7 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
   });
   it('CRC 違い（データの 1 バイト・CRC 自身）', () => {
     const b = new Uint8Array(base());
-    const at = chunkAt(b, 'saSh');
+    const at = chunkAt(b, 'saSH');
     b[at + 8 + 20] = b[at + 8 + 20]! ^ 1;
     expect(rejected(b)).toEqual({ kind: 'rejected', reason: 'broken' });
     const c = new Uint8Array(base());
@@ -188,9 +188,9 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
     q.set(p.subarray(5 + new DataView(p.buffer, p.byteOffset).getUint32(1)), 5 + json.length);
     rejected(withPayload(base(), q));
   });
-  it('版が 1 でない・active が範囲外', () => {
+  it('版が 0・active が範囲外', () => {
     const p = new Uint8Array(payloadOf(base()));
-    for (const v of [0, 2, 255]) {
+    for (const v of [0]) { // 版 0 は壊れている（2 以上は newer。拡張の規則の試験を見る）
       const q = new Uint8Array(p);
       q[0] = v;
       rejected(withPayload(base(), q));
@@ -207,14 +207,14 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
   });
   it('チャンクが 2 つ・IDAT のあと・先頭が IHDR でないものは、使わない', () => {
     const b = base();
-    const at = chunkAt(b, 'saSh');
+    const at = chunkAt(b, 'saSH');
     const len = new DataView(b.buffer, b.byteOffset).getUint32(at);
     const chunk = b.slice(at, at + 12 + len);
     const twice = new Uint8Array(b.length + chunk.length);
     twice.set(b.subarray(0, at + chunk.length));
     twice.set(chunk, at + chunk.length);
     twice.set(b.subarray(at + chunk.length), at + 2 * chunk.length);
-    expect(chunkTypes(twice)).toEqual(['IHDR', 'saSh', 'saSh', 'IDAT', 'IEND']);
+    expect(chunkTypes(twice)).toEqual(['IHDR', 'saSH', 'saSH', 'IDAT', 'IEND']);
     expect(rejected(twice)).toEqual({ kind: 'rejected', reason: 'broken' });
     // IDAT のあと（IEND の前）
     const after = new Uint8Array(b.length);
@@ -224,7 +224,7 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
     after.set(without.subarray(0, without.length - 12));
     after.set(chunk, without.length - 12);
     after.set(without.subarray(without.length - 12), without.length - 12 + chunk.length);
-    expect(chunkTypes(after)).toEqual(['IHDR', 'IDAT', 'saSh', 'IEND']);
+    expect(chunkTypes(after)).toEqual(['IHDR', 'IDAT', 'saSH', 'IEND']);
     expect(rejected(after).kind).toBe('rejected');
   });
   it('絵が違う：古いチャンクが残ったまま、新しい絵に差し替わった（不変条件 2）', () => {
@@ -237,7 +237,7 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
         for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) px.data.set(newFlat.data.subarray(((y >> 1) * 16 + (x >> 1)) * 4, ((y >> 1) * 16 + (x >> 1)) * 4 + 4), (y * 32 + x) * 4);
         return px;
       })(),
-      { saSh: payloadOf(oldPic) },
+      { saSH: payloadOf(oldPic) },
     );
     expect(readSaShChunk(stale).kind).toBe('ok'); // チャンクそのものは壊れていない
     expect(rejected(stale)).toEqual({ kind: 'rejected', reason: 'mismatch' });
@@ -246,7 +246,7 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
     const near = clonePixels(flat);
     near.data[3] = near.data[3]! === 255 ? 254 : near.data[3]! + 1;
     const nearPng = paintSourceBytes(near, canvas, 32, null).bytes;
-    const spliced = withPayload(encodePng(decodePng(nearPng)!, { saSh: new Uint8Array(8) }), payloadOf(oldPic));
+    const spliced = withPayload(encodePng(decodePng(nearPng)!, { saSH: new Uint8Array(8) }), payloadOf(oldPic));
     expect(rejected(spliced)).toEqual({ kind: 'rejected', reason: 'mismatch' });
   });
   it('表示の切り替え・不透明度・並びを変えて合成が変わると、弾く（絵と合わない）', () => {
@@ -300,9 +300,9 @@ describe('読むときの検査：どれに通らなくても、例外なしで�
   it('元画像が、キャンバスの 1・2・4 倍のブロックそろいでない（普通の画像）ときは使わない', () => {
     const flat = flatOf(sampleLayers(canvas, 3, 11), canvas);
     const payload = payloadOf(base());
-    const photo = encodePng(randomPixels(32, rng(5)), { saSh: payload });
+    const photo = encodePng(randomPixels(32, rng(5)), { saSH: payload });
     expect(readLayers(photo, canvas)).toEqual({ kind: 'rejected', reason: 'mismatch' });
-    const odd = encodePng(randomPixels(24, rng(5)), { saSh: payload });
+    const odd = encodePng(randomPixels(24, rng(5)), { saSH: payload });
     expect(readLayers(odd, canvas)).toEqual({ kind: 'rejected', reason: 'mismatch' });
     expect(flat.width).toBe(16);
   });
@@ -329,7 +329,15 @@ describe('書く側の備え：合わないチャンクを書く経路を作ら�
     const recipe = { kind: 'stamp' as const, ref: { svg }, x: 0, y: 0, size: 8, angle: 0, tint: null, smooth: 0 as const, gap: 0 as const };
     const mk = (n: number): ChunkLayers => ({ active: 0, layers: Array.from({ length: n }, () => layer(createPixels(16, 16), { recipe })) });
     expect(buildChunkPayload(mk(3), canvas)).not.toBeNull();
-    expect(buildChunkPayload(mk(5), canvas)).toBeNull(); // JSON が 256KB を超える
+    // JSON が 256KB を超えるときは、大きいレシピから null にして、画素は残す（チャンクごと落とさない）
+    const five = buildChunkPayload(mk(5), canvas)!;
+    expect(five).not.toBeNull();
+    const back = parseChunkPayload(five, canvas)!;
+    expect(back.layers).toHaveLength(5);
+    expect(back.layers.filter((x) => x.recipe === null).length).toBeGreaterThan(0);
+    expect(back.layers.filter((x) => x.recipe !== null).length).toBeGreaterThan(0); // 収まるぶんは残す
+    expect(new DataView(five.buffer, five.byteOffset).getUint32(1)).toBeLessThanOrEqual(256 * 1024);
+    for (const x of back.layers) expect(samePixelBytes(x.pixels, createPixels(16, 16))).toBe(true);
     // 64px・8 枚の画素は 128KB で、1MB に収まる
     expect(buildChunkPayload(sampleLayers(64, 8), 64)).not.toBeNull();
   });
@@ -356,22 +364,23 @@ describe('書く側の備え：合わないチャンクを書く経路を作ら�
     expect(chunkForPicture(null, canvas, flat)).toBeNull();
     expect(chunkForPicture(l, canvas, createPixels(32, 32))).toBeNull();
   });
-  it('paintSourceBytes：合うときだけ saSh を書き、合わないときは 1 枚の絵（チャンクなし）で書く', () => {
+  it('paintSourceBytes：合うときだけ saSH を書き、合わないときは 1 枚の絵（チャンクなし）で書く', () => {
     const l = sampleLayers(canvas, 3, 4);
     const flat = flatOf(l, canvas);
     const good = paintSourceBytes(flat, canvas, 32, l);
-    expect(chunkTypes(good.bytes)).toContain('saSh');
-    expect(good.layers).toBe(l);
+    expect(chunkTypes(good.bytes)).toContain('saSH');
+    expect(good.carried?.layers?.layers).toHaveLength(3);
+    expect([...good.carried!.raw]).toEqual([...payloadOf(good.bytes)]);
     expect(readLayers(good.bytes, canvas).kind).toBe('layers');
     const stale = clonePixels(flat);
     stale.data[3] = stale.data[3]! === 255 ? 254 : 255;
     const bad = paintSourceBytes(stale, canvas, 32, l);
-    expect(chunkTypes(bad.bytes)).not.toContain('saSh');
-    expect(bad.layers).toBeNull();
+    expect(chunkTypes(bad.bytes)).not.toContain('saSH');
+    expect(bad.carried).toBeNull();
     expect(readLayers(bad.bytes, canvas)).toEqual({ kind: 'none' });
     expect(samePixelBytes(recoverFromSource(decodePng(bad.bytes)!, canvas)!, stale)).toBe(true);
     const none = paintSourceBytes(flat, canvas, 64, null);
-    expect(chunkTypes(none.bytes)).not.toContain('saSh');
+    expect(chunkTypes(none.bytes)).not.toContain('saSH');
     expect(none.width).toBe(64);
   });
 });
@@ -448,6 +457,13 @@ describe('レシピの検査', () => {
       '<html><body/></html>',
       '<svg><path d="M0 0"/></svg>', // 名前空間がない
       '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>' + ' '.repeat(64 * 1024),
+      wrap('<path d="M0 0" style="fill:red"/>'),
+      wrap('<path d="M0 0" style="fill:u\\72l(//evil.example/x)"/>'),
+      wrap('<path d="M0 0" fill="u\\72l(//evil.example/x)"/>'),
+      wrap('<path d="M0 0" style="background:image-set(\'x.png\' 1x)"/>'),
+      wrap('<path d="M0 0" fill="url(//evil.example/x#a)"/>'),
+      wrap('<path d="M0 0" class="x"/>'),
+      wrap('<path d="M0 0"/>', 'xml:base="http://evil.example/"'),
       '',
     ];
     for (const s of bad) expect(checkSvg(s), s.slice(0, 80)).toBe(false);
@@ -573,7 +589,7 @@ describe('ファジング：ランダムに壊した入力で、例外が出な�
   });
   it('サイズの境界：キャンバス 64・8 枚（チャンク 140KB）を壊しても、例外が出ない', () => {
     const big = sourceWithLayers(sampleLayers(64, 8, 5), 64, 1).bytes;
-    expect(chunkTypes(big)).toContain('saSh');
+    expect(chunkTypes(big)).toContain('saSH');
     const rnd = rng(31337);
     for (let i = 0; i < 100; i++) {
       const b = new Uint8Array(big);
@@ -581,5 +597,84 @@ describe('ファジング：ランダムに壊した入力で、例外が出な�
       expect(() => readLayers(b, 64)).not.toThrow();
     }
     expect(readLayers(big, 64).kind).toBe('layers');
+  });
+});
+
+describe('拡張の規則（SPEC §30.2）：旧名・新しい版・知らない鍵・知らない種類のレシピ', () => {
+  const canvas: CanvasSize = 16;
+  const src = () => sourceWithLayers(sampleLayers(canvas, 3, 21), canvas, 2).bytes;
+
+  it('旧名 saSh（4 文字目が小文字）のチャンクは、読まない（none）', () => {
+    const old = renameChunk(src(), 'saSH', 'saSh');
+    expect(chunkTypes(old)).toContain('saSh');
+    expect(readSaShChunk(old)).toEqual({ kind: 'none' });
+    expect(readLayers(old, canvas)).toEqual({ kind: 'none' });
+  });
+  it('版が 1 より大きいチャンクは、newer（壊れている・絵と合わない、とは別）。バイト列を持つ。版 0 は壊れている', () => {
+    for (const v of [2, 3, 255]) {
+      const png = withPayload(src(), withVersion(payloadOf(src()), v));
+      const r = readLayers(png, canvas);
+      expect(r.kind).toBe('newer');
+      if (r.kind === 'newer') {
+        expect(r.version).toBe(v);
+        expect([...r.raw]).toEqual([...withVersion(payloadOf(src()), v)]);
+      }
+      const loaded = loadSourceLayers(png, canvas);
+      expect(loaded.carried?.layers).toBeNull();
+      expect(loaded.notice).toMatch(/新しい版の Sash で作られた/);
+      expect(loaded.notice).not.toMatch(/絵と合わない/);
+    }
+    expect(readLayers(withPayload(src(), withVersion(payloadOf(src()), 0)), canvas)).toEqual({ kind: 'rejected', reason: 'broken' });
+    // 壊れた・絵と合わないものの知らせは、別の文
+    const stale = withPayload(encodePng(createPixels(32, 32), { saSH: new Uint8Array(8) }), payloadOf(src()));
+    expect(loadSourceLayers(stale, canvas).notice).toMatch(/絵と合わない/);
+    expect(loadSourceLayers(src(), canvas).notice).toBeNull();
+    expect(loadSourceLayers(plainSource(flatOf(sampleLayers(canvas, 3, 21), canvas)), canvas)).toEqual({ carried: null, notice: null });
+  });
+  it('新しい版のチャンクは、絵が変わらない書き直しでバイト列がそのまま残り、絵を変えると落ちる', () => {
+    const png = withPayload(src(), withVersion(payloadOf(src()), 2));
+    const carried = carriedFromRead(readLayers(png, canvas))!;
+    const px = recoverFromSource(decodePng(png)!, canvas)!;
+    for (const out of [16, 32, 64]) {
+      const same = paintSourceBytes(px, canvas, out, carried);
+      expect([...payloadOf(same.bytes)]).toEqual([...carried.raw]);
+      expect(readLayers(same.bytes, canvas).kind).toBe('newer');
+    }
+    const changed = clonePixels(px);
+    changed.data[3] = changed.data[3] === 255 ? 254 : 255;
+    const dropped = paintSourceBytes(changed, canvas, 32, carried);
+    expect(dropped.carried).toBeNull();
+    expect(chunkTypes(dropped.bytes)).not.toContain('saSH');
+  });
+  it('知らない鍵・知らない種類のレシピがあるチャンクは、絵が変わらない書き直しで、バイト列がそのまま残る（解析した値から書き直さない）', () => {
+    const base = src();
+    const edited = withPayload(base, rewriteJson(payloadOf(base), (m) => {
+      m['future'] = { a: [1, 2, 3] };
+      const ls = m['layers'] as Record<string, unknown>[];
+      ls[0]!['extra'] = 'x';
+      ls[1]!['recipe'] = { kind: 'hologram', depth: 9 };
+    }));
+    const r = readLayers(edited, canvas);
+    expect(r.kind).toBe('layers');
+    if (r.kind !== 'layers') return;
+    expect(r.value.layers[1]!.recipe).toBeNull(); // 解析した値では、知らない種類は null
+    const carried = carriedFromRead(r)!;
+    const px = recoverFromSource(decodePng(edited)!, canvas)!;
+    const re = paintSourceBytes(px, canvas, 64, carried);
+    expect([...payloadOf(re.bytes)]).toEqual([...payloadOf(edited)]); // 知らない鍵も、知らない種類のレシピも、消えない
+    expect(new TextDecoder().decode(payloadOf(re.bytes))).toContain('hologram');
+    expect(readLayers(re.bytes, canvas).kind).toBe('layers');
+    // 絵が 1 画素でも違えば、書き写さない
+    const changed = clonePixels(px);
+    changed.data[3] = changed.data[3] === 255 ? 254 : 255;
+    expect(paintSourceBytes(changed, canvas, 32, carried).carried).toBeNull();
+  });
+  it('版 1 を書き写すときも、解析した値の合成が絵と違えば書かない（古いバイト列を、別の絵に付けない）', () => {
+    const png = src();
+    const carried = carriedFromRead(readLayers(png, canvas))!;
+    const px = recoverFromSource(decodePng(png)!, canvas)!;
+    // carried.flat と絵は同じだが、layers の合成が違う（壊れた carried）ものは、書かない
+    const broken = { ...carried, layers: { ...carried.layers!, layers: carried.layers!.layers.map((l) => ({ ...l, visible: false })) } };
+    expect(paintSourceBytes(px, canvas, 32, broken).carried).toBeNull();
   });
 });

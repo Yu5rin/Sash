@@ -45,15 +45,15 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 /** レイヤーの補助チャンクの種類（SPEC §30.1）。1 文字目が小文字＝補助（知らない読み手は無視してよい）、2 文字目が小文字＝独自。 */
-export const SASH_CHUNK = 'saSh';
+export const SASH_CHUNK = 'saSH';
 /** チャンクのデータの大きさの上限（書くときも読むときも）。 */
 export const SASH_CHUNK_MAX = 1024 * 1024;
 
 /**
  * RGBA（ストレートアルファ）をそのまま PNG にする。
- * saSh を渡すと、補助チャンク `saSh` を IHDR の直後（IDAT の前）に入れる。出力の PNG（ブックの画像）には渡さない：元画像だけに入れる。
+ * saSH を渡すと、補助チャンク `saSH` を IHDR の直後（IDAT の前）に入れる。出力の PNG（ブックの画像）には渡さない：元画像だけに入れる。
  */
-export function encodePng(px: Pixels, extra?: { saSh?: Uint8Array | null }): Uint8Array<ArrayBuffer> {
+export function encodePng(px: Pixels, extra?: { saSH?: Uint8Array | null }): Uint8Array<ArrayBuffer> {
   const rowBytes = px.width * 4;
   // 各行の先頭にフィルタの種類（0＝なし）を付ける
   const raw = new Uint8Array((rowBytes + 1) * px.height);
@@ -82,9 +82,9 @@ export function encodePng(px: Pixels, extra?: { saSh?: Uint8Array | null }): Uin
   ihdr[8] = 8; // ビット深度
   ihdr[9] = 6; // RGBA
   const parts = [new Uint8Array(SIGNATURE), chunk('IHDR', ihdr)];
-  if (extra?.saSh) {
-    if (extra.saSh.length > SASH_CHUNK_MAX) throw new RangeError('saSh チャンクが大きすぎます');
-    parts.push(chunk(SASH_CHUNK, extra.saSh));
+  if (extra?.saSH) {
+    if (extra.saSH.length > SASH_CHUNK_MAX) throw new RangeError('saSH チャンクが大きすぎます');
+    parts.push(chunk(SASH_CHUNK, extra.saSH));
   }
   parts.push(chunk('IDAT', z), chunk('IEND', new Uint8Array(0)));
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -155,12 +155,12 @@ export function decodePng(bytes: Uint8Array): Pixels | null {
   return { data, width, height };
 }
 
-/** saSh チャンクの読み取りの結果。none＝チャンクがない、bad＝あるが読めない（壊れている・2 つある・IDAT のあと・大きすぎる）、ok＝CRC まで合った中身。 */
+/** saSH チャンクの読み取りの結果。none＝チャンクがない、bad＝あるが読めない（壊れている・2 つある・IDAT のあと・大きすぎる）、ok＝CRC まで合った中身。 */
 export type SaShRead = { kind: 'none' } | { kind: 'bad' } | { kind: 'ok'; data: Uint8Array };
 
 /**
- * PNG から saSh チャンクの中身を取り出す（デコードはしない。中身の検査は layerChunk.ts）。信用しない入力なので、長さ・CRC・並びを確かめる：
- * 署名と先頭の IHDR があり、saSh は IDAT より前にちょうど 1 つで、長さが 1MB 以下で、CRC が合うときだけ ok。例外は投げない。
+ * PNG から saSH チャンクの中身を取り出す（デコードはしない。中身の検査は layerChunk.ts）。信用しない入力なので、長さ・CRC・並びを確かめる：
+ * 署名と先頭の IHDR があり、saSH は IDAT より前にちょうど 1 つで、長さが 1MB 以下で、CRC が合うときだけ ok。例外は投げない。
  */
 export function readSaShChunk(bytes: Uint8Array): SaShRead {
   try {
@@ -185,7 +185,7 @@ export function readSaShChunk(bytes: Uint8Array): SaShRead {
       }
       pos += 12 + len;
     }
-    // IDAT のあとの saSh は、置き場所が決まりと違う：どちらを信じるか決められないので bad（IEND までの残りを見る）
+    // IDAT のあとの saSH は、置き場所が決まりと違う：どちらを信じるか決められないので bad（IEND までの残りを見る）
     for (let n = 0; n < 4096 && pos + 12 <= bytes.length; n++) {
       const len = v.getUint32(pos);
       if (pos + 12 + len > bytes.length) break;

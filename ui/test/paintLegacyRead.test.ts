@@ -28,7 +28,7 @@ function cases(): { name: string; bytes: Uint8Array; plain: Uint8Array; canvas: 
   const { bytes, flat } = sourceWithLayers(l, 16, 2);
   const plain = plainSource(flat, 2);
   const crcBad = new Uint8Array(bytes);
-  const at = chunkAt(crcBad, 'saSh');
+  const at = chunkAt(crcBad, 'saSH');
   crcBad[at + 20] = crcBad[at + 20]! ^ 0xff;
   out.push({ name: 'CRC が違うチャンク', bytes: crcBad, plain, canvas: 16 });
   out.push({ name: '中身が壊れたチャンク', bytes: withPayload(bytes, new Uint8Array(payloadOf(bytes).subarray(0, 40))), plain, canvas: 16 });
@@ -41,7 +41,7 @@ function cases(): { name: string; bytes: Uint8Array; plain: Uint8Array; canvas: 
 
 const ALL = cases();
 
-describe('旧版（v0.4.1 の実物）の decodePng・recoverFromSource は、saSh を無視して、同じ画素を返す', () => {
+describe('旧版（v0.4.1 の実物）の decodePng・recoverFromSource は、saSH を無視して、同じ画素を返す', () => {
   it('チャンクなしの PNG は、旧版の encodePng が書いたものと、いまの encodePng が書いたものが 1 バイトも違わない', () => {
     const px = sampleLayers(16, 1, 3).layers[0]!.pixels;
     expect([...newEncodePng(px)]).toEqual([...oldEncodePng(px)]);

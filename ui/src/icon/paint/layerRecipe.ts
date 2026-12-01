@@ -94,17 +94,24 @@ const ALLOWED_ELEMENTS = new Set([
   'svg', 'g', 'defs', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use', 'symbol', 'title', 'desc',
   'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'pattern',
 ]);
-const BAD_VALUE = /(?:javascript|vbscript|data|file|https?|ftp)\s*:|@import|expression\s*\(|&#|<!|\\[0-9a-f]/i;
+// 属性も許可リスト（アイコン集の buildSvg が使うものと、その近い仲間だけ）。style・class・xml:base・on*・その他の属性は、すべて断る
+const ALLOWED_ATTRS = new Set([
+  'viewbox', 'width', 'height', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'fill-rule', 'clip-rule',
+  'opacity', 'fill-opacity', 'stroke-opacity', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'id', 'offset',
+  'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'clip-path', 'mask', 'clippathunits', 'maskunits', 'patternunits', 'href',
+]);
+// 値に使える文字：英数字・#・.・空白・,・%・()・+・-。「:」「/」「\」「"」などを含む値（data:・http:・//・CSS のエスケープ）は、すべて断る
+const VALUE_CHARS = /^[#\w.\s,%()+-]*$/;
 
 /** CSS の url(...) が、すべて文書の中の参照（#id）か。 */
 function urlsAreLocal(value: string): boolean {
-  for (const m of value.matchAll(/url\s*\(\s*(['"]?)\s*(.?)/gi)) if (m[2] !== '#') return false;
-  return true;
+  for (const m of value.matchAll(/url\s*\(\s*(.?)/gi)) if (m[1] !== '#') return false;
+  return !/image-set|expression/i.test(value);
 }
 
 /**
  * スタンプの SVG として使ってよいか。
- * 64KB 以下・パースできる・根が SVG・許可リストの要素だけ・on* の属性なし・href は文書の中（#id）だけ・値に外部の参照や script の形（data:・http:・javascript: など）がない・
+ * 64KB 以下・パースできる・根が SVG・許可リストの要素と属性だけ（style・class・xml:base・on* などは断る）・href は文書の中（#id）だけ・値に使える文字を絞る（「:」「/」「\」を含む値は断る）・
  * url(...) は #id だけ・DOCTYPE／ENTITY（実体の展開）なし。DOMParser が使えない環境では、通さない。
  */
 export function checkSvg(svg: string): boolean {
@@ -122,10 +129,22 @@ export function checkSvg(svg: string): boolean {
       if (el.namespaceURI !== SVG_NS || !ALLOWED_ELEMENTS.has(el.localName.toLowerCase())) return false;
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
-        if (name === 'xmlns' || name.startsWith('xmlns:')) continue;
-        if (name.startsWith('on')) return false;
-        if ((name === 'href' || name.endsWith(':href')) && !attr.value.trim().startsWith('#')) return false;
-        if (BAD_VALUE.test(attr.value) || !urlsAreLocal(attr.value)) return false;
+        // 名前空間の宣言は、SVG と xlink の決まった値だけ
+        if (name === 'xmlns') {
+          if (attr.value !== SVG_NS) return false;
+          continue;
+        }
+        if (name === 'xmlns:xlink') {
+          if (attr.value !== 'http://www.w3.org/1999/xlink') return false;
+          continue;
+        }
+        const plain = name === 'xlink:href' ? 'href' : name;
+        if (!ALLOWED_ATTRS.has(plain) || attr.namespaceURI !== null && name !== 'xlink:href') return false;
+        if (plain === 'href') {
+          if (!/^#[\w-]+$/.test(attr.value.trim())) return false;
+          continue;
+        }
+        if (!VALUE_CHARS.test(attr.value) || !urlsAreLocal(attr.value)) return false;
       }
     }
     return true;

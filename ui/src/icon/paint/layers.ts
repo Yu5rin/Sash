@@ -67,8 +67,10 @@ function overPixel(dst: Uint8ClampedArray, di: number, src: Uint8ClampedArray, s
 }
 
 /**
+ * **この合成の式（丸め・いちばん下の扱い・不透明度 0 の扱い）は、チャンクの版 1 の一部で、今後変えない**（0.5.4 以降の読み手が、これで照合する。
+ * 変えるときは、チャンクの版を上げる）。SPEC §30.5。
  * 表示しているレイヤーを下から順に重ねた絵（レイヤーは変えない）。
- * - 非表示のレイヤー、不透明度 0 のレイヤーは、何も足さない。
+ * - 非表示のレイヤー、不透明度 0 のレイヤーは、何も足さない（「いちばん下」にも数えない）。
  * - **いちばん下の表示レイヤーが不透明度 100 なら、その画素をそのまま写して始める**（透明から重ねると、完全に透明な画素の色の成分が
  *   0 にそろい、1 枚だけの絵が元の画素と 1 バイト違ってしまう）。そうでなければ、透明から重ねる。
  * - レイヤーが 0 枚・全部非表示なら、完全に透明な絵。
@@ -77,7 +79,8 @@ export function compositeLayers(layers: readonly Compositable[], width: number, 
   const out: Pixels = { data: new Uint8ClampedArray(width * height * 4), width, height };
   let bottom = true;
   for (const l of layers) {
-    if (!l.visible) continue;
+    // 非表示・不透明度 0 のレイヤーは、何も足さず、「いちばん下」にも数えない（上のレイヤーが、いちばん下として写される）
+    if (!l.visible || l.opacity === 0) continue;
     const src = l.pixels.data;
     if (src.length !== out.data.length) continue; // 大きさが合わないものは足さない（チャンクの検査で、合うものだけが来る）
     if (bottom && l.opacity === 100) {

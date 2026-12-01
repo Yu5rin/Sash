@@ -6,18 +6,20 @@
 // 同じ render.ts の process() が作る。プレビューと書き込む中身は、同じ関数（recolorPrepared）が作るので、見えたとおりになる。
 //   ① 描いた絵（options.paint が通り、元画像がブロックそろいの PNG）：絵に変更をかけ、同じ仕上げの設定で出力を作り直す
 //   ② それ以外（SVG・写真・ICO・元画像なし）：今の出力の PNG に変更をかけ、描いた絵（中立の設定）として保存し直す
-//   レイヤー（SPEC §30）：この処理は、レイヤーを知らない。レイヤー付きの描いた絵（元画像に saSh チャンクがあり、検査に通るもの）は、
-//   レイヤーを 1 枚にまとめた絵（元画像の絵）に変えをかけて保存し、**チャンクは書かない**（レイヤーの情報は失われる）。
+//   レイヤー（SPEC §30）：この処理は、レイヤーを知らない。レイヤー付きの描いた絵（元画像に saSH チャンクがあり、検査に通るもの）は、
+//   レイヤーを 1 枚にまとめた絵（元画像の絵）に変えをかけて保存し、**絵が変わるときは、チャンクを書かない**（レイヤーの情報は失われる）。
+//   絵が 1 バイトも変わらないとき（単色の色だけが変わる、など）は、チャンクのバイト列をそのまま書き写して残す（paintSourceBytes が照合する）。
 //   失われる枚数は prepare が数えて outcome.layers に入れ、プレビューが警告として出す（黙って落とさない）。
 //   ③ 断る：もっと新しい版の形式（paint.v ≥ 2）・出力が 32 / 64 の正方形でないもの
 
 import type { LibraryIconDetail, LibraryReplaceResult } from '../bridge';
 import { adjustHsl, colorize, grayscaleMasked, monochromeMasked, replaceColorMasked, rgbToHsl } from './paint/adjust';
 import { isNewerPaintMeta, readPaintMeta, type CanvasSize } from './paint/doc';
-import { readLayers } from './paint/layerChunk';
+import { carriedFromRead, readLayers, type CarriedLayers } from './paint/layerChunk';
+import { paintSourceBytes } from './paint/paintSource';
 import { decodePng, encodePng } from './paint/png';
 import { clonePixels, equalPixels, type Pixels } from './paint/pixels';
-import { recoverFromSource, sourceScale, upscaleNearest } from './paint/transform';
+import { recoverFromSource } from './paint/transform';
 import { keyOutColor, parseHex, toHex, type Rgb } from './process';
 import { defaultIconOptions, process as renderProcess, type IconOptions, type RenderSource } from './render';
 
@@ -151,8 +153,8 @@ export function browserEnv(): RecolorEnv {
 
 /** 焼き直しの前処理の結果（変え方によらない部分。プレビューで変え方を動かすたびに、読み直さないよう取っておく）。 */
 export type Prepared =
-  | { route: 'paint'; canvas: CanvasSize; pic: Pixels; sourceWidth: number; options: Record<string, unknown>; /** 変える前の出力の、不透明な画素の数（読めなければ null）。絵が消える変えを断る比べに使う。 */ beforeOpaque: number | null; /** 元画像のレイヤーの枚数（検査に通ったチャンクだけ。なければ 0）。書き直すと失われる。 */ layers: number }
-  | { route: 'flatten'; canvas: 32 | 64; out: Pixels; /** 描いた絵なのに、色の置き換えが効いているので、出力から保存し直す。 */ why?: 'replace'; /** 同上。 */ layers: number }
+  | { route: 'paint'; canvas: CanvasSize; pic: Pixels; sourceWidth: number; options: Record<string, unknown>; /** 変える前の出力の、不透明な画素の数（読めなければ null）。絵が消える変えを断る比べに使う。 */ beforeOpaque: number | null; /** 元画像のレイヤーの枚数（検査に通った版 1 のチャンクだけ。なければ 0）。絵が変わる書き直しで失われる。 */ layers: number; /** 新しい版のレイヤー情報があるか（枚数は分からない。使わないが、絵が変わる書き直しで失われる）。 */ layersNewer: boolean; /** 持ち運ぶチャンク（絵が変わらないときだけ、そのまま書き写す）。 */ carried: CarriedLayers | null }
+  | { route: 'flatten'; canvas: 32 | 64; out: Pixels; /** 描いた絵なのに、色の置き換えが効いているので、出力から保存し直す。 */ why?: 'replace'; /** 同上。 */ layers: number; layersNewer: boolean }
   | { route: 'refuse'; reason: RefuseReason };
 
 /** 断る理由：newer＝もっと新しい版の形式（描き直しの形を壊すので触らない）、size＝出力が 32 / 64 の正方形でない、unreadable＝出力の画像を読めない、vanish＝変えると絵がほぼ消えてしまう。 */
@@ -170,19 +172,21 @@ export type RecolorRoute = 'paint' | 'flatten';
 export type RecolorSource = Pick<LibraryIconDetail, 'id' | 'name' | 'png' | 'source' | 'sourceName' | 'options'> & { hasPrevious?: boolean };
 
 /**
- * 元画像のレイヤーの枚数（options.paint が通り、saSh チャンクが検査に通るものだけ。壊れたチャンク・絵と合わないチャンクは数えない：
- * 読み込み側も、それは 1 枚の絵として開くので、失われるものがない）。
+ * 元画像のレイヤー（options.paint が通り、saSH チャンクが検査に通るものだけ。壊れたチャンク・絵と合わないチャンクは数えない：
+ * 読み込み側も、それは 1 枚の絵として開くので、失われるものがない）。新しい版のチャンクは、枚数が分からないので newer で知らせる。
  */
-function layerCount(d: RecolorSource, options: Record<string, unknown>): number {
+function layerInfo(d: RecolorSource, options: Record<string, unknown>): { layers: number; layersNewer: boolean; carried: CarriedLayers | null } {
+  const none = { layers: 0, layersNewer: false, carried: null };
   try {
-    if (!d.source) return 0;
+    if (!d.source) return none;
     const bytes = base64ToBytes(d.source);
     const px = decodePng(bytes);
     const meta = px ? readPaintMeta(options, px.width, px.height) : null;
     const r = meta ? readLayers(bytes, meta.canvas) : null;
-    return r?.kind === 'layers' ? r.value.layers.length : 0;
+    if (!r) return none;
+    return { layers: r.kind === 'layers' ? r.value.layers.length : 0, layersNewer: r.kind === 'newer', carried: carriedFromRead(r) };
   } catch {
-    return 0;
+    return none;
   }
 }
 
@@ -212,14 +216,14 @@ export async function prepare(d: RecolorSource, env: RecolorEnv): Promise<Prepar
           env.release?.(src);
         }
       }
-      return { route: 'paint', canvas: meta.canvas, pic, sourceWidth: px.width, options, beforeOpaque: before ? opaqueCount(before) : null, layers: layerCount(d, options) };
+      return { route: 'paint', canvas: meta.canvas, pic, sourceWidth: px.width, options, beforeOpaque: before ? opaqueCount(before) : null, ...layerInfo(d, options) };
     }
   }
   // それ以外は、今の出力の PNG を元にする
   const out = await env.readOutput(d.png);
   if (!out) return { route: 'refuse', reason: 'unreadable' };
   if (out.width !== out.height || (out.width !== 32 && out.width !== 64)) return { route: 'refuse', reason: 'size' };
-  return { route: 'flatten', canvas: out.width, out, layers: mark && typeof mark === 'object' && mark.v === 1 ? layerCount(d, options) : 0, ...(replacing ? { why: 'replace' as const } : {}) };
+  return { route: 'flatten', canvas: out.width, out, ...(mark && typeof mark === 'object' && mark.v === 1 ? (({ layers, layersNewer }) => ({ layers, layersNewer }))(layerInfo(d, options)) : { layers: 0, layersNewer: false }), ...(replacing ? { why: 'replace' as const } : {}) };
 }
 
 export type RecolorOutcome =
@@ -241,6 +245,8 @@ export type RecolorOutcome =
     why?: 'replace';
     /** 書くと失われる、元画像のレイヤーの枚数（ないとき・0 のとき以外が、警告の対象）。チャンクは書かない。 */
     layers?: number;
+    /** 同上（新しい版のレイヤー情報。枚数は分からない）。 */
+    layersNewer?: boolean;
   };
 
 /** 前処理の結果に変えをかけて、書き込む中身を作る。プレビューも、書き込みも、この関数。 */
@@ -260,10 +266,12 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
     const next: IconOptions = { ...base, paint: { v: 1, canvas: p.canvas } };
     if (base.mono) next.monoColor = mapHex(base.monoColor, op);
     if (base.transparent) next.transparent = false; // 焼き込んだので、出力でもう一度抜かない（key は効かなくなる）
-    const big = upscaleNearest(pic, sourceScale(p.canvas, next.size));
+    // 絵が元画像の絵と 1 バイトも変わらないときだけ、レイヤーのチャンクを、バイト列のまま書き写す（paintSourceBytes が照合する）
+    const made = paintSourceBytes(pic, p.canvas, next.size, p.carried);
     // 元画像の大きさが変わると、切り抜きの範囲（元画像の画素の座標）が合わなくなるので外す（アイコンエディタの rebuildPaintSource と同じ）
-    if (big.width !== p.sourceWidth) next.crop = null;
-    const png = encodePng(big);
+    if (made.width !== p.sourceWidth) next.crop = null;
+    const png = made.bytes;
+    const lost = p.carried !== null && made.carried === null;
     const src = await env.toSource(png);
     try {
       const out = env.render(src, next);
@@ -273,7 +281,7 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
         if (after && opaqueCount(after) * 2 < p.beforeOpaque) return { ok: false, reason: 'vanish' };
       }
       const unchanged = equalPixels(pic, prior) && JSON.stringify(settingsOf(next)) === JSON.stringify(settingsOf(base));
-      return { ok: true, route: 'paint', unchanged, png: out, source: bytesToBase64(png), sourceName, sourceContentType: 'image/png', options: { ...next }, mono: base.mono, layers: p.layers };
+      return { ok: true, route: 'paint', unchanged, png: out, source: bytesToBase64(png), sourceName, sourceContentType: 'image/png', options: { ...next }, mono: base.mono, layers: lost ? p.layers : 0, layersNewer: lost && p.layersNewer };
     } finally {
       env.release?.(src);
     }
@@ -291,7 +299,7 @@ export async function recolorPrepared(d: RecolorSource, p: Prepared, op: Recolor
   const src = await env.toSource(png);
   try {
     const rendered = env.render(src, next);
-    return { ok: true, route: 'flatten', unchanged: equalPixels(out, p.out), png: rendered, source: bytesToBase64(png), sourceName: `${d.id}.png`, sourceContentType: 'image/png', options: { ...next }, mono: false, layers: p.layers, ...(p.why ? { why: p.why } : {}) };
+    return { ok: true, route: 'flatten', unchanged: equalPixels(out, p.out), png: rendered, source: bytesToBase64(png), sourceName: `${d.id}.png`, sourceContentType: 'image/png', options: { ...next }, mono: false, layers: p.layers, layersNewer: p.layersNewer, ...(p.why ? { why: p.why } : {}) };
   } finally {
     env.release?.(src);
   }

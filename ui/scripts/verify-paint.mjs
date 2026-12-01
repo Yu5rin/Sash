@@ -3659,7 +3659,7 @@ console.log('== 52. 見直し対応：透過する色が効いている絵を単
 }
 
 // ---------------------------------------------------------------------------------------------
-// 0.5.4：レイヤーの保存形式（元画像の補助チャンク saSh。SPEC §30）。ブラウザ（createImageBitmap・<img>）が、チャンク入りの PNG を、
+// 0.5.4：レイヤーの保存形式（元画像の補助チャンク saSH。SPEC §30）。ブラウザ（createImageBitmap・<img>）が、チャンク入りの PNG を、
 // チャンクなしの同じ絵と同じ画素で読むこと／ダミーのホストのライブラリで、読み込み・出力の大きさの変更・保存・一括変更でチャンクがどうなるか。
 // 旧版の decodePng・recoverFromSource の読み方は、Vitest（paintLegacyRead.test.ts・paintLayerPaths.test.ts）が旧版の実物で確かめる。
 
@@ -3714,7 +3714,7 @@ console.log('== 53a. ブラウザ（createImageBitmap・<img>）が、チャン�
       const flat = layersMod.compositeLayers(l.layers, canvas, canvas);
       const withLayers = srcMod.paintSourceBytes(flat, canvas, 32, l);
       const plain = srcMod.paintSourceBytes(flat, canvas, 32, null);
-      if (!withLayers.layers) rows.push({ name: 'チャンクを書けない ' + canvas + '/' + n, reader: '-', ok: false, why: '' });
+      if (!withLayers.carried) rows.push({ name: 'チャンクを書けない ' + canvas + '/' + n, reader: '-', ok: false, why: '' });
       await both('paintedSource ' + canvas + 'px ' + n + ' 枚（出力 32）', withLayers.bytes, plain.bytes);
       for (const out of [64, 16]) {
         const found = chunkMod.readLayers(withLayers.bytes, canvas);
@@ -3729,11 +3729,11 @@ console.log('== 53a. ブラウザ（createImageBitmap・<img>）が、チャン�
     const good = srcMod.paintSourceBytes(flat, 16, 32, l).bytes; const plain = srcMod.paintSourceBytes(flat, 16, 32, null).bytes;
     const payload = pngMod.readSaShChunk(good).data;
     const at = 8 + 25;
-    await both('CRC 違い', insertAt(plain, at, mkChunk('saSh', payload, false)), plain);
-    await both('長さ 0', insertAt(plain, at, mkChunk('saSh', new Uint8Array(0))), plain);
-    await both('1MB', insertAt(plain, at, mkChunk('saSh', new Uint8Array(1024 * 1024).fill(9))), plain);
-    await both('2 つ', insertAt(insertAt(plain, at, mkChunk('saSh', payload)), at, mkChunk('saSh', payload)), plain);
-    await both('IDAT のあと', insertAt(plain, plain.length - 12, mkChunk('saSh', payload)), plain);
+    await both('CRC 違い', insertAt(plain, at, mkChunk('saSH', payload, false)), plain);
+    await both('長さ 0', insertAt(plain, at, mkChunk('saSH', new Uint8Array(0))), plain);
+    await both('1MB', insertAt(plain, at, mkChunk('saSH', new Uint8Array(1024 * 1024).fill(9))), plain);
+    await both('2 つ', insertAt(insertAt(plain, at, mkChunk('saSH', payload)), at, mkChunk('saSH', payload)), plain);
+    await both('IDAT のあと', insertAt(plain, plain.length - 12, mkChunk('saSH', payload)), plain);
     // 大きな 64px・8 枚（約 140KB）
     const l8 = makeLayers(64, 8, 77); const f8 = layersMod.compositeLayers(l8.layers, 64, 64);
     const big = srcMod.paintSourceBytes(f8, 64, 64, l8);
@@ -3755,7 +3755,11 @@ async function seedLayered(page, kind = 'layered', name = 'レイヤー') {
     if (arg.kind === 'stale') {
       // 絵だけを新しい絵に差し替え、古いチャンクを残した元画像（古い版が IDAT だけ書き直した形）
       const other = layersMod.compositeLayers(makeLayers(16, 2, 99).layers, 16, 16);
-      bytes = pngMod.encodePng(transform.upscaleNearest(other, 2), { saSh: pngMod.readSaShChunk(bytes).data });
+      bytes = pngMod.encodePng(transform.upscaleNearest(other, 2), { saSH: pngMod.readSaShChunk(bytes).data });
+    } else if (arg.kind === 'v2') {
+      // 新しい版（2）のチャンク：中身は版 1 のままでも、版の 1 バイト目が 2 なら、この版は使わず、そのまま残す
+      const payload = pngMod.readSaShChunk(bytes).data.slice(); payload[0] = 2;
+      bytes = pngMod.encodePng(transform.upscaleNearest(flat, 2), { saSH: payload });
     } else if (arg.kind === 'broken') { bytes = new Uint8Array(bytes); bytes[8 + 25 + 8 + 30] ^= 0xff; }
     const o = { ...defaultIconOptions(32), padding: 2, trim: false, badge: 'plus', paint: { v: 1, canvas: 16 } };
     const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -3804,7 +3808,7 @@ console.log('== 53b. ダミーのホストのライブラリ：レイヤー付�
   check('53b 出力の大きさを変えて上書き保存しても、チャンクが残る（枚数 3・合成が絵と一致・元画像は 64px に作り直された）', after.kind === 'layers' && after.count === 3 && after.composite === true && after.width === 64 && after.revision !== before.revision, JSON.stringify(after));
   check('53b 絵そのものは、保存の前後で 1 バイトも変わらない', after.sameAsSeed === true, JSON.stringify(after));
   check('53b options は {paint:{v:1,canvas:16}}（v を上げない・キーを足さない）で、出力の画像にチャンクはない', JSON.stringify(after.options.paint) === '{"v":1,"canvas":16}' && after.options.size === 64 && after.outHasChunk === 'none', JSON.stringify(after.options));
-  check('53b 書き込んだ options に、レイヤー・レシピの跡がない', !/saSh|layers|recipe/i.test(JSON.stringify(after.options)));
+  check('53b 書き込んだ options に、レイヤー・レシピの跡がない', !/saSH|layers|recipe/i.test(JSON.stringify(after.options)));
   // 何も変えずに、もう一度開いて保存しても同じ（バイト列をそのまま運ぶ経路）
   await openFromLibrary(page);
   await page.locator('.icon-options input[type=checkbox]').last().check();
@@ -3838,6 +3842,30 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
     check(`53c(${kind}) ペイント画面で［完了］して保存し直すと、チャンクのない 1 枚の絵になる`, post.kind === 'none' && post.chunk === 'none', JSON.stringify(post));
     await page.context().close();
   }
+  // 新しい版（2）のチャンク：「新しい版」の知らせ（絵と合わない、とは別）。何も変えずに［完了］して保存し直すと、チャンクがバイト列のまま残る。絵を変えると落ちて知らせる
+  for (const [label, kind, changeIt] of [['v2・変えない', 'v2', false], ['v2・変える', 'v2', true], ['版 1・変えない', 'layered', false], ['版 1・変える', 'layered', true]]) {
+    const page = await newPage();
+    const { id, flatB64 } = await seedLayered(page, kind);
+    const pre = await layerStatus(page, id, flatB64);
+    const rawBefore = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data);`, id);
+    await openFromLibrary(page);
+    const t0 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
+    if (kind === 'v2') check(`53c(${label}) 「新しい版の Sash で作られたため、この版では使えません」と知らせる（絵と合わない、とは言わない）`, /新しい版の Sash で作られたため/.test(t0) && !/絵と合わない/.test(t0), t0);
+    else check(`53c(${label}) 正しい版 1 は、開くときに知らせない`, !/レイヤーの情報|新しい版の Sash で作られた/.test(t0), t0);
+    await page.click('.icon-paint-edit');
+    await page.waitForSelector('.paint-canvas');
+    if (changeIt) { await setPrimary(page, '#00aa00'); await click(page, 16, 7, 7); }
+    await finishPaint(page);
+    const t1 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
+    await page.locator('.icon-options input[type=checkbox]').last().check();
+    await apply(page);
+    await page.waitForTimeout(700);
+    const post = await layerStatus(page, id, flatB64);
+    const rawAfter = await kitEval(page, `const { invoke } = await window.__mod('bridge.ts'); const d = await invoke('library.get', { id: arg }); return Array.from(pngMod.readSaShChunk(unb64(d.source)).data);`, id);
+    if (changeIt) check(`53c(${label}) 絵を変えると、チャンクが落ちて、落ちたと知らせる`, post.chunk === 'none' && /レイヤーの情報は残りませんでした/.test(t1), JSON.stringify({ post, t1 }));
+    else check(`53c(${label}) 何も変えずに［完了］して保存し直すと、チャンクがバイト列のまま残る（絵は変わらない）`, pre.chunk === 'ok' && post.chunk === 'ok' && post.kind === (kind === 'v2' ? 'newer' : 'layers') && rawBefore.length > 0 && rawBefore.length === rawAfter.length && rawBefore.every((v, i) => v === rawAfter[i]) && post.sameAsSeed === true, JSON.stringify({ pre, post }));
+    await page.context().close();
+  }
   // レイヤー付きの正しい絵を、いまのペイント画面で開こうとすると、扱えないと知らせる（黙って落とさない）
   const page = await newPage();
   const { id } = await seedLayered(page);
@@ -3845,7 +3873,7 @@ console.log('== 53c. 古いチャンク・壊れたチャンク：開くと「1 
   await page.click('.icon-paint-edit');
   await page.waitForSelector('.paint-canvas');
   const t2 = (await page.locator('.toast, [role=status]').allTextContents()).join('|');
-  check('53c レイヤー付きの絵を、いまのペイント画面で開くと、［完了］で 1 枚の絵になると知らせる', /いまのペイント画面では扱えません/.test(t2), t2);
+  check('53c レイヤー付きの絵を、いまのペイント画面で開くと、［完了］で絵が変わると 1 枚になると知らせる', /いまのペイント画面では扱えません/.test(t2), t2);
   void id;
   await page.context().close();
 }

@@ -39,16 +39,16 @@ function picture(): Pixels {
 
 const same = (a: Pixels, b: Pixels) => a.width === b.width && a.height === b.height && a.data.every((v, i) => v === b.data[i]);
 
-describe('旧版の decodePng・recoverFromSource は、補助チャンク saSh を無視する', () => {
+describe('旧版の decodePng・recoverFromSource は、補助チャンク saSH を無視する', () => {
   const pic = picture();
   for (const scale of [1, 2, 4]) {
     const plain = encodePng(upscaleNearest(pic, scale));
     const cases: [string, Uint8Array][] = [
-      ['中身の入った saSh', withChunk(plain, 'saSh', new Uint8Array(5000).map((_, i) => i % 251))],
-      ['空の saSh', withChunk(plain, 'saSh', new Uint8Array(0))],
-      ['CRC の違う saSh', withChunk(plain, 'saSh', new Uint8Array(100).fill(9), false)],
-      ['1MB の saSh', withChunk(plain, 'saSh', new Uint8Array(1024 * 1024).fill(3))],
-      ['saSh が 2 つ', withChunk(withChunk(plain, 'saSh', new Uint8Array(10)), 'saSh', new Uint8Array(20))],
+      ['中身の入った saSH', withChunk(plain, 'saSH', new Uint8Array(5000).map((_, i) => i % 251))],
+      ['空の saSH', withChunk(plain, 'saSH', new Uint8Array(0))],
+      ['CRC の違う saSH', withChunk(plain, 'saSH', new Uint8Array(100).fill(9), false)],
+      ['1MB の saSH', withChunk(plain, 'saSH', new Uint8Array(1024 * 1024).fill(3))],
+      ['saSH が 2 つ', withChunk(withChunk(plain, 'saSH', new Uint8Array(10)), 'saSH', new Uint8Array(20))],
     ];
     for (const [name, bytes] of cases) {
       it(`${scale} 倍・${name}：チャンクなしと同じ画素を読み、同じ絵に戻る`, () => {

@@ -66,12 +66,12 @@ export function flatOf(l: ChunkLayers, canvas: number): Pixels {
   return compositeLayers(l.layers, canvas, canvas);
 }
 
-/** レイヤー付きの元画像（PNG）。scale 倍の最近傍で拡大した絵に、saSh を入れる。 */
+/** レイヤー付きの元画像（PNG）。scale 倍の最近傍で拡大した絵に、saSH を入れる。 */
 export function sourceWithLayers(l: ChunkLayers, canvas: CanvasSize, scale = 2): { bytes: Uint8Array; flat: Pixels } {
   const flat = flatOf(l, canvas);
   const payload = buildChunkPayload(l, canvas);
   if (!payload) throw new Error('payload を作れない');
-  return { bytes: encodePng(upscaleNearest(flat, scale), { saSh: payload }), flat };
+  return { bytes: encodePng(upscaleNearest(flat, scale), { saSH: payload }), flat };
 }
 
 /** チャンクを持たない同じ絵の PNG。 */
@@ -119,14 +119,14 @@ export function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** saSh チャンクの中身を差し替えた PNG（長さと CRC は正しく付け直す）。壊れた中身を、CRC に邪魔されずに検査へ通すための部品。 */
+/** saSH チャンクの中身を差し替えた PNG（長さと CRC は正しく付け直す）。壊れた中身を、CRC に邪魔されずに検査へ通すための部品。 */
 export function withPayload(bytes: Uint8Array, payload: Uint8Array): Uint8Array {
-  const at = chunkAt(bytes, 'saSh');
+  const at = chunkAt(bytes, 'saSH');
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const oldLen = v.getUint32(at);
   const chunk = new Uint8Array(12 + payload.length);
   new DataView(chunk.buffer).setUint32(0, payload.length);
-  chunk.set([0x73, 0x61, 0x53, 0x68], 4);
+  chunk.set([0x73, 0x61, 0x53, 0x48], 4);
   chunk.set(payload, 8);
   new DataView(chunk.buffer).setUint32(8 + payload.length, crc32(chunk.subarray(4, 8 + payload.length)));
   const out = new Uint8Array(bytes.length - (12 + oldLen) + chunk.length);
@@ -152,7 +152,24 @@ export function rewriteJson(payload: Uint8Array, edit: (meta: Record<string, unk
 }
 
 export function payloadOf(bytes: Uint8Array): Uint8Array {
-  const at = chunkAt(bytes, 'saSh');
+  const at = chunkAt(bytes, 'saSH');
   const len = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at);
   return bytes.slice(at + 8, at + 8 + len);
+}
+
+/** チャンクの種類名を書き換えた PNG（CRC は付け直す）。旧名 saSh を持つ PNG を作る。 */
+export function renameChunk(bytes: Uint8Array, from: string, to: string): Uint8Array {
+  const at = chunkAt(bytes, from);
+  const out = new Uint8Array(bytes);
+  const len = new DataView(out.buffer).getUint32(at);
+  for (let i = 0; i < 4; i++) out[at + 4 + i] = to.charCodeAt(i);
+  new DataView(out.buffer).setUint32(at + 8 + len, crc32(out.subarray(at + 4, at + 8 + len)));
+  return out;
+}
+
+/** payload の版の 1 バイト目だけを書き換えたもの。 */
+export function withVersion(payload: Uint8Array, version: number): Uint8Array {
+  const out = new Uint8Array(payload);
+  out[0] = version;
+  return out;
 }

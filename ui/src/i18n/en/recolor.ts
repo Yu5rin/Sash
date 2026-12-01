@@ -44,6 +44,7 @@ export const en: Readonly<Record<string, string>> = {
   '画像を読めないため、変えません': 'Not changed: the image cannot be read',
   '変わりません': 'No change',
   '⚠ 描いた絵として保存し直します': '⚠ Will be saved again as a drawn picture',
+  '⚠ 新しい版のレイヤー情報は、1 枚にまとめて保存するため、失われます': '⚠ The layer information from a newer version is lost, because it is merged into one picture when saved',
   '⚠ レイヤー {n} 枚を 1 枚にまとめて保存します（レイヤーの情報は失われます）': '⚠ The {n} layers will be merged into one and saved (the layer information is lost)',
   '⚠ {n} 件は、レイヤーを 1 枚にまとめて保存します（レイヤーの情報は失われます）': '⚠ {n} will have their layers merged into one when saved (the layer information is lost)',
   '単色の設定があるため、単色の色を変えます': 'Has a single-color setting, so its single color is changed',
