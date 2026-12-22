@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn();
 const ask = vi.fn();
+const askExternal = vi.fn();
 vi.mock('../src/bridge', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 vi.mock('../src/dialogs/modal', async (orig) => ({ ...(await orig<object>()), ask: (...a: unknown[]) => ask(...a) }));
-vi.mock('../src/dialogs/externalChangeDialog', () => ({ askExternalChange: vi.fn(), openExternalDiff: vi.fn() }));
+vi.mock('../src/dialogs/externalChangeDialog', () => ({ askExternalChange: (...a: unknown[]) => askExternal(...a), openExternalDiff: vi.fn() }));
 vi.mock('../src/dialogs/recoveryDialog', () => ({ askRecovery: vi.fn(), formatWhen: (s: string) => s, openRecoveryDiff: vi.fn() }));
 
 const { app } = await import('../src/app');
@@ -29,6 +30,7 @@ const toasts = () => document.getElementById('toasts')?.textContent ?? document.
 beforeEach(async () => {
   invoke.mockReset();
   ask.mockReset();
+  askExternal.mockReset();
   code = '';
   vbaStatus = 'ok';
   applyStatus = [];
@@ -137,5 +139,84 @@ describe('反映の前の、VBA にないコールバックの確認', () => {
     await applyToExcel();
     expect(calls('vba.insert')).toHaveLength(0);
     expect(calls('excel.apply')).toHaveLength(0);
+  });
+
+  const openParts = (parts: { version: string; xml: string }[]) => {
+    app.close();
+    app.open({ path: 'C:\\book.xlsm', parts: parts.map((p) => ({ ...p, images: [] })), fingerprint: null } as never);
+  };
+  const inserted = () => code.match(/Sub \w+[ \w]*\(/g) ?? [];
+
+  it('確認の間に VBE で書き足されたら、二重に入れない', async () => {
+    ask.mockImplementation(async () => {
+      code = STUB;
+      return 'insert';
+    });
+    await applyToExcel();
+    expect(calls('vba.insert')).toHaveLength(0);
+    expect(calls('excel.apply')).toHaveLength(1);
+  });
+
+  it('大文字小文字と修飾だけが違う名前は 1 つの Sub にする。Sub 名にできない値は入れない', async () => {
+    openParts([{ version: 'office2010', xml: XML.replace('<button id="a" label="A" onAction="Ribbon_a_onAction"/>', '<button id="a" onAction="Foo"/><button id="b" onAction="modRibbon.Foo"/><button id="c" onAction="foo"/><button id="d" onAction="Foo Bar"/>') }]);
+    // 1 回目はエラーの確認（Sub 名にできない値があるため）、2 回目が VBA の確認
+    ask.mockResolvedValueOnce('go').mockResolvedValueOnce('insert');
+    await applyToExcel();
+    expect(inserted()).toHaveLength(1);
+  });
+
+  it('編集していないほうのパーツにだけ不足があっても、確認する', async () => {
+    code = STUB;
+    openParts([{ version: 'office2010', xml: XML }, { version: 'office2007', xml: XML.replace('Ribbon_a_onAction', 'Only2007').replace('2009/07', '2006/01') }]);
+    ask.mockResolvedValue('cancel');
+    await applyToExcel();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(calls('excel.apply')).toHaveLength(0);
+  });
+
+  it('VBA の読み取りが返らなくても、待つのをやめれば「反映中」が解ける', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = invoke.getMockImplementation()!;
+      invoke.mockImplementation((type: string, p: never) => (type === 'vba.read' ? new Promise(() => undefined) : base(type, p)));
+      const run = applyToExcel();
+      await vi.advanceTimersByTimeAsync(16000);
+      const stop = [...document.querySelectorAll('button')].find((b) => b.textContent === '待つのをやめる')!;
+      stop.click();
+      await run;
+      expect(busyState()).toBeNull();
+      expect(calls('excel.apply')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('VBA の確認の間にほかで書き換えられていたら、書く前に知らせる', async () => {
+    app.settings.detectExternalChanges = true;
+    app.session!.fingerprint = { office2010: 'base' } as never;
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((type: string, p: never) => (type === 'file.fingerprint' ? Promise.resolve({ fingerprint: { office2010: 'other' } }) : base(type, p)));
+    ask.mockImplementation(async () => {
+      app.store!.edit('inspector', (doc) => {
+        doc.querySelector('[id="a"]')!.setAttribute('label', '編集');
+        return undefined;
+      }, '編集');
+      return 'go';
+    });
+    askExternal.mockResolvedValue('cancel');
+    await applyToExcel();
+    expect(askExternal).toHaveBeenCalledTimes(1);
+    expect(calls('excel.apply')).toHaveLength(0);
+  });
+
+  it('追加した雛形が反映後に消えていたら、知らせる', async () => {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((type: string, p: never) => {
+      if (type === 'excel.apply') code = '';
+      return base(type, p);
+    });
+    ask.mockResolvedValue('insert');
+    await applyToExcel();
+    await vi.waitFor(() => expect(toasts()).toContain('見当たりません'));
   });
 });

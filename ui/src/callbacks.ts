@@ -7,12 +7,11 @@ import { ask } from './dialogs/modal';
 import { t } from './i18n';
 import { allElements, elementAt, type Path } from './model';
 import { canWrapAttr, fixableMacro, planWrappers, type AssignTarget, type MacroEntry } from './macroAssign';
-import { attributes, attrsOfEl, isVbaIdentifier } from './schema';
+import { attributes, attrsOfEl, callbackSignature, isVbaIdentifier } from './schema';
 import { reportRefusal } from './store';
 import {
   bareCallbackName, callbackName, generateStub, matchCallbacks, parseProcedures, renameDeclaration,
-  RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME, type CallbackStatus, type NamingRule, type VbaModule,
-} from './vba';
+  RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME, type CallbackStatus, type NamingRule, type VbaModule, compareSignature } from './vba';
 
 /** VBA の読み書きは、Excel が応答しないと返らない。15 秒を超えたら知らせる（総点検 W-5）。 */
 const vbaInvoke: typeof invoke = (type, payload) => notifyIfSlow(invoke(type, payload));
@@ -116,11 +115,32 @@ async function ensureCoreModule(path: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * 雛形を作る単位にまとめる。VBA は大文字小文字と修飾（modRibbon. など）を区別しないので、Foo・modRibbon.Foo・foo は 1 つの Sub になる。
+ * Sub 名にできないものと、引数の形が食い違うものは作れないので、数だけ返す。
+ */
+export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStatus[]; skipped: number } {
+  const key = (x: CallbackStatus) => bareCallbackName(x.name).toLowerCase();
+  const conflicting = new Set(statuses.filter((x) => x.state === 'mismatch' && !x.procedure).map(key));
+  const byName = new Map<string, CallbackStatus>();
+  for (const x of statuses) {
+    if (x.state !== 'missing' || x.uses.length === 0) continue;
+    const prev = byName.get(key(x));
+    byName.set(key(x), prev ? { ...prev, uses: [...prev.uses, ...x.uses] } : x);
+  }
+  const all = [...byName.values()];
+  const targets = all.filter((x) => {
+    const expected = callbackSignature(x.uses[0]!.attr, x.uses[0]!.tag);
+    return !conflicting.has(key(x)) && isVbaIdentifier(bareCallbackName(x.name)) && x.uses.every((u) => compareSignature(expected, callbackSignature(u.attr, u.tag)) === null);
+  });
+  return { targets, skipped: all.length - targets.length };
+}
+
 /** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
 export async function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
-  const missing = statuses.filter((x) => x.state === 'missing' && x.uses.length > 0);
+  const missing = stubTargets(statuses).targets;
   const wantsCore = options.core === true || missing.some((x) => x.uses.some((u) => u.attr === 'onLoad'));
   const addedCore = wantsCore ? await ensureCoreModule(s.path) : false;
   if (missing.length === 0) {
