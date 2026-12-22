@@ -150,19 +150,23 @@ export async function insertStubs(statuses: CallbackStatus[], options: { core?: 
   await vba.refresh();
   if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
   const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
-  const missing = stubTargets(statuses).targets.filter((x) => !present.has(bareCallbackName(x.name).toLowerCase()));
+  const { targets, skipped } = stubTargets(statuses);
+  // 作れない名前を黙って落とすと「挿入しました」と読めるので、数を伝える
+  const skippedNote = skipped > 0 ? t('{n} 件は、名前や引数の形のため雛形を作れません。', { n: skipped }) : '';
+  const missing = targets.filter((x) => !present.has(bareCallbackName(x.name).toLowerCase()));
   const wantsCore = options.core === true || missing.some((x) => x.uses.some((u) => u.attr === 'onLoad'));
   const addedCore = wantsCore ? await ensureCoreModule(s.path) : false;
   if (missing.length === 0) {
     if (addedCore) await vba.refresh();
-    return addedCore ? t('共通コード {core} を追加しました。Excel でブックを保存してください', { core: RIBBON_HOLDER_MODULE_NAME }) : t('挿入するものはありません');
+    else if (skippedNote) throw new Error(skippedNote);
+    return (addedCore ? t('共通コード {core} を追加しました。Excel でブックを保存してください', { core: RIBBON_HOLDER_MODULE_NAME }) : t('挿入するものはありません')) + skippedNote;
   }
   const code = missing.map((x) => generateStub({ ...x, name: bareCallbackName(x.name) })).join('\r\n');
   await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
   await vba.refresh();
-  return addedCore
+  return (addedCore
     ? t('{n} 件の雛形を {module} に追加しました（共通コード {core} も追加）。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule, core: RIBBON_HOLDER_MODULE_NAME })
-    : t('{n} 件の雛形を {module} に追加しました。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule });
+    : t('{n} 件の雛形を {module} に追加しました。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule })) + skippedNote;
 }
 
 /**

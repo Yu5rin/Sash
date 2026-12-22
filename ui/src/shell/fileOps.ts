@@ -15,6 +15,7 @@ import { exportSash, parseSash, partXml } from '../sashJson';
 import { isSampleSession } from '../sample';
 import { insertStubs, stubTargets, vba } from '../callbacks';
 import { bareCallbackName, matchCallbacks } from '../vba';
+import { describeXmlError } from '../xmlError';
 import type { PartStore, SaveSnapshot } from '../store';
 import { focus as focusCanvas, tabIdToActivate } from '../views/canvas';
 import { imagesToSend } from './compat';
@@ -263,7 +264,8 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
   const broken = [...s.parts.values()].some((p) => p.syncError);
   const errors = app.problems.filter((p) => p.severity === 'error').length;
   if (!broken && errors === 0) return true;
-  const cause = [...s.parts.values()].find((p) => p.syncError)?.syncError?.message;
+  const raw = [...s.parts.values()].find((p) => p.syncError)?.syncError?.message;
+  const cause = raw ? describeXmlError(raw) : '';
   const msg = broken ? `${t('XML の構文が壊れています。このまま書き込むと、Excel でリボンが表示されません。')}\n${cause}` : t('エラーが {n} 件あります。このまま書き込むと、Excel でリボンが表示されない可能性があります。', { n: errors });
   const title = action === 'save' ? t('保存の前に確認') : t('反映の前に確認');
   const go = action === 'save' ? t('このまま保存') : t('このまま反映');

@@ -634,7 +634,7 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
  * forced-colors では、地の色（--sel-bg）と内側の影（box-shadow）が消える。選んでいるものは outline（システムの色 Highlight）で見せる。
  * 実機のコントラストテーマでの見え方は未確認（Windows の設定で確かめる必要がある） */
 @media (forced-colors: active) {
-  .tree-row.selected, .tree-row.multi-selected, .catalog-item.selected, .history-row.current, .menu-item.active, .ctx-item:focus, .ctx-item:focus-visible, .segmented button.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tree-row.selected, #tree:focus .tree-row.selected, #tree:focus-visible .tree-row.selected, .tree-row.multi-selected, .catalog-item.selected, .history-row.current, .menu-item.active, .ctx-item:focus, .ctx-item:focus-visible, .segmented button.active { outline: 2px solid Highlight; outline-offset: -2px; }
   .rb-ctl.selected, .rb-tab.selected, .rb-group.selected, .ctx-card.selected, .bs-item.selected, .bs-group.selected, .bs-category.selected, .bs-column.selected { outline: 2px solid Highlight; outline-offset: -2px; }
   .multi-selected { outline: 2px dashed Highlight; outline-offset: -2px; }
   /* 落とす位置を示す透明な枠は、システムの色で塗られて全行が囲まれるので、地の色にする */

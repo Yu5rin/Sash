@@ -12,7 +12,7 @@ import { uiIcons } from '../icons';
 import { allElements, displayName, elementAt, pathOf, suggestId, type Path } from '../model';
 import { titleOf } from '../schema';
 import { focusField } from './inspector';
-import { fixableMacroOf, fixWithWrapper, insertStubs, setupRibbonHolder, vba } from '../callbacks';
+import { fixableMacroOf, fixWithWrapper, insertStubs, setupRibbonHolder, stubTargets, vba } from '../callbacks';
 import { ABORT, type ImageEntry, type PartStore } from '../store';
 import { t } from '../i18n';
 import { generateStub, type CallbackState, type CallbackStatus } from '../vba';
@@ -102,7 +102,7 @@ function renderCallbacks(store: PartStore, toast: (msg: string, kind?: ToastKind
         { class: 'actions' },
         app.info.excelInstalled ? h('button', { type: 'button', class: 'small', onclick: () => void vba.refresh() }, t('再読み込み')) : null,
         missing.length ? h('button', { type: 'button', class: 'small', onclick: () => copy(missing.map(stubOf).join('\r\n'), t('{n} 件の雛形をコピーしました', { n: missing.length })) }, t('未実装をコピー')) : null,
-        missing.length && vba.canWrite ? h('button', { type: 'button', class: 'small primary', onclick: () => run(insertStubs(statuses)) }, t('未実装 {n} 件をモジュールに挿入', { n: missing.length })) : null,
+        stubTargets(statuses).targets.length && vba.canWrite ? h('button', { type: 'button', class: 'small primary', onclick: () => run(insertStubs(statuses)) }, t('未実装 {n} 件をモジュールに挿入', { n: stubTargets(statuses).targets.length })) : null,
         h('button', { type: 'button', class: 'small', title: t('onLoad で IRibbonUI を保持し、Invalidate できるようにする雛形（仕様書 §8.3）'), onclick: () => run(setupRibbonHolder()) }, t('onLoad と Invalidate の雛形')),
       ),
     ),

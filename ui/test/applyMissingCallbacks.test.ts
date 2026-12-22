@@ -235,4 +235,12 @@ describe('反映の前の、VBA にないコールバックの確認', () => {
     await insertStubs(stale);
     expect(calls('vba.insert')).toHaveLength(0);
   });
+
+  it('作れる雛形がひとつもなければ、成功と言わない', async () => {
+    openParts([{ version: 'office2010', xml: XML.replace('Ribbon_a_onAction', 'Close') }]);
+    await vi.waitFor(() => expect(vba.loading).toBe(false));
+    await vba.refresh();
+    await expect(insertStubs(vba.statuses())).rejects.toThrow('作れません');
+    expect(calls('vba.insert')).toHaveLength(0);
+  });
 });

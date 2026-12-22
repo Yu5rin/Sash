@@ -810,7 +810,7 @@ function updateChrome(): void {
   set('btn-command', true, tip(t('コマンドパレット'), 'Ctrl+K'));
   set('btn-dist', !!s, t('配布前チェック'));
   set('btn-apply', !!s && !isSampleSession && busy === null,
-    busy === 'apply' ? (app.info.excelInstalled ? t('Excel へ反映しています…') : t('ファイルに書き込んでいます…')) : isSampleSession ? sampleHint()! : app.info.excelInstalled ? tip(applyLabel(), 'F5') : t('Excel が見つからないため、ファイルへの書き込みだけを行います (F5)'));
+    busy === 'apply' ? (app.info.excelInstalled ? t('Excel へ反映しています…') : t('ファイルに書き込んでいます…')) : isSampleSession ? sampleHint()! : app.info.excelInstalled ? tip(applyLabel(), 'F5') : t('Excel が見つからないため、Excel へは反映せず、ファイルに書き込みます（保存と同じ内容です）(F5)'));
   // Excel がない PC では、押すと何が起きるかをボタンの文字で伝える（ツールチップにだけ書いてあると、押すまで分からない。総点検 G-12）
   const applyText = $('btn-apply').querySelector('.tb-label');
   if (applyText) applyText.textContent = applyLabel();
