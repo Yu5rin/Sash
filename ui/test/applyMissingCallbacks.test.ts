@@ -11,7 +11,7 @@ vi.mock('../src/dialogs/externalChangeDialog', () => ({ askExternalChange: (...a
 vi.mock('../src/dialogs/recoveryDialog', () => ({ askRecovery: vi.fn(), formatWhen: (s: string) => s, openRecoveryDiff: vi.fn() }));
 
 const { app } = await import('../src/app');
-const { vba } = await import('../src/callbacks');
+const { vba, insertStubs } = await import('../src/callbacks');
 const { applyToExcel, busyState } = await import('../src/shell/fileOps');
 const { clearToasts } = await import('../src/shell/toast');
 
@@ -218,5 +218,21 @@ describe('反映の前の、VBA にないコールバックの確認', () => {
     ask.mockResolvedValue('insert');
     await applyToExcel();
     await vi.waitFor(() => expect(toasts()).toContain('見当たりません'));
+  });
+
+  it('VBA の予約語や文字で始まらない名前は、雛形を作らない', async () => {
+    openParts([{ version: 'office2010', xml: XML.replace('<button id="a" label="A" onAction="Ribbon_a_onAction"/>', '<button id="a" onAction="Close"/><button id="b" onAction="_foo"/>') }]);
+    ask.mockResolvedValue('go');
+    await applyToExcel();
+    const buttons = ask.mock.calls.at(-1)![2] as { value: string }[];
+    expect(buttons.map((b) => b.value)).not.toContain('insert');
+    expect(calls('vba.insert')).toHaveLength(0);
+  });
+
+  it('挿入は書く直前に読み直し、すでにある Sub は入れない', async () => {
+    const stale = vba.statuses();
+    code = STUB;
+    await insertStubs(stale);
+    expect(calls('vba.insert')).toHaveLength(0);
   });
 });

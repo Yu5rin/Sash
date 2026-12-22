@@ -115,6 +115,12 @@ async function ensureCoreModule(path: string): Promise<boolean> {
   return true;
 }
 
+/** Sub の名前にすると構文エラーになる VBA の予約語。 */
+const VBA_RESERVED = new Set(('addressof alias and any append array as attribute base binary boolean byref byte byval call case cbool cbyte ccur cdate cdbl cdec cint circle clng clnglng clngptr close compare const csng cstr currency cvar cverr date debug decimal declare defbool defbyte defcur defdate defdbl defint deflng deflnglng deflngptr defobj defsng defstr defvar dim do doevents double each else elseif empty end endif enum eqv erase error event exit explicit false fix for friend function get global gosub goto if imp implements in input inputb int integer is lbound len lenb let lib like line local lock long longlong longptr loop lset me mid midb mod module new next not nothing null object on open option optional or output paramarray preserve print private property pset public put raiseevent random read redim rem reset resume return rset scale seek select set sgn shared single spc static step stop string sub tab text then to true type typeof ubound unlock until variant wend while width with withevents write xor').split(' '));
+
+/** 雛形の Sub の名前にできるか（文字で始まり、予約語でないこと）。 */
+const canBeSubName = (name: string): boolean => isVbaIdentifier(name) && /^\p{L}/u.test(name) && !VBA_RESERVED.has(name.toLowerCase());
+
 /**
  * 雛形を作る単位にまとめる。VBA は大文字小文字と修飾（modRibbon. など）を区別しないので、Foo・modRibbon.Foo・foo は 1 つの Sub になる。
  * Sub 名にできないものと、引数の形が食い違うものは作れないので、数だけ返す。
@@ -131,7 +137,7 @@ export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStat
   const all = [...byName.values()];
   const targets = all.filter((x) => {
     const expected = callbackSignature(x.uses[0]!.attr, x.uses[0]!.tag);
-    return !conflicting.has(key(x)) && isVbaIdentifier(bareCallbackName(x.name)) && x.uses.every((u) => compareSignature(expected, callbackSignature(u.attr, u.tag)) === null);
+    return !conflicting.has(key(x)) && canBeSubName(bareCallbackName(x.name)) && x.uses.every((u) => compareSignature(expected, callbackSignature(u.attr, u.tag)) === null);
   });
   return { targets, skipped: all.length - targets.length };
 }
@@ -140,7 +146,11 @@ export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStat
 export async function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
-  const missing = stubTargets(statuses).targets;
+  // 先の挿入を待つのをやめた直後などに二重に入れないよう、書く直前に読み直す（読み書きは順番に処理される）
+  await vba.refresh();
+  if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
+  const missing = stubTargets(statuses).targets.filter((x) => !present.has(bareCallbackName(x.name).toLowerCase()));
   const wantsCore = options.core === true || missing.some((x) => x.uses.some((u) => u.attr === 'onLoad'));
   const addedCore = wantsCore ? await ensureCoreModule(s.path) : false;
   if (missing.length === 0) {

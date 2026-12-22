@@ -490,7 +490,7 @@ export async function applyToExcel(): Promise<void> {
         toast({ kind: 'info', message: t('反映を中止しました') + leftover });
         return;
       }
-      prepared = prepare();
+      // 1 回目と同じ内容を書く。取り直すと、待つ間の編集が、エラーと外部変更の確認を通らずに書かれる（編集は未保存のまま残る）
       const second = await callApply(s, prepared, true, progress, leftover);
       if (second === STOPPED_WAITING) {
         progress.close();
