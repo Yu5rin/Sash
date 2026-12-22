@@ -520,6 +520,8 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .modal footer { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-5) var(--sp-4); }
 .modal footer button { min-width: 88px; }
 .modal footer .footer-start { margin-right: auto; }
+/* 左に寄せるボタンが 2 つ以上あるときは、最後の 1 つのあとだけを空ける */
+.modal footer .footer-start:has(~ .footer-start) { margin-right: 0; }
 .modal-message { line-height: 1.7; margin: 0 0 var(--sp-2); white-space: pre-line; }
 
 /* ---- 通知 ---- */
@@ -1042,4 +1044,5 @@ button.looks-disabled { opacity: 0.55; cursor: not-allowed; }
 .insp-value .segmented button { flex: 1 1 auto; padding-inline: 3px; white-space: nowrap; font-size: var(--fs-2xs); }
 
 /* 入力のたびにダイアログの大きさが変わらないようにする */
-.idr { min-height: min(260px, calc(100vh - 200px)); }
+.idr { height: min(360px, calc(100vh - 200px)); overflow-y: auto; }
+.idr > * { flex-shrink: 0; }

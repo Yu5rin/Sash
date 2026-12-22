@@ -663,12 +663,12 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 .sketch-tab { align-self: flex-start; font-size: var(--fs-sm); font-weight: 600; border-bottom: 2px solid var(--accent); }
 .sketch-groups { display: flex; gap: var(--sp-2); align-items: stretch; }
 .sketch-group { display: flex; flex-direction: column; justify-content: space-between; gap: var(--sp-1); padding-right: var(--sp-2); border-right: 1px solid var(--border); }
-.sketch-controls { display: flex; flex-flow: column wrap; max-height: 68px; gap: 2px var(--sp-2); }
+.sketch-controls { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, 20px); grid-auto-columns: max-content; gap: 2px var(--sp-2); }
 .sketch-title { align-self: center; font-size: var(--fs-2xs); color: var(--text-subtle); }
 .sketch-ctl { display: flex; align-items: center; gap: 4px; font-size: var(--fs-xs); white-space: nowrap; height: 20px; }
-.sketch-ctl.large { flex-direction: column; justify-content: center; height: 66px; }
+.sketch-ctl.large { flex-direction: column; justify-content: center; grid-row: 1 / -1; height: auto; }
 .sketch-icon { display: inline-flex; width: 14px; height: 14px; color: var(--text-subtle); }
 .sketch-icon svg { width: 100%; height: 100%; }
 .sketch-ctl.large .sketch-icon { width: 28px; height: 28px; }
 .sketch-box { display: flex; gap: var(--sp-1); }
-.sketch-sep { border-top: 1px solid var(--border); min-width: 24px; }
+.sketch-sep { grid-row: 1 / -1; border-left: 1px solid var(--border); }
