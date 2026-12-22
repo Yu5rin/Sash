@@ -52,5 +52,14 @@ describe('配布前チェックからのまとめて挿入', () => {
     bulk().click();
     await vi.waitFor(() => expect(document.querySelector('.toast.error')?.textContent).toContain('書けません'));
     expect(bulk().disabled).toBe(false);
+    document.querySelector<HTMLButtonElement>('.modal-close')!.click();
+  });
+
+  it('構文エラー中は「配ってよい」と出さず、挿入もさせない', () => {
+    app.store!.syncError = { message: '閉じタグがありません', line: 3 };
+    open();
+    expect(document.querySelector('.dist-check')!.textContent).toContain('閉じタグがありません');
+    expect(document.querySelector('.dist-check')!.textContent).not.toContain('配ってよい状態です');
+    expect(bulk().hidden).toBe(true);
   });
 });

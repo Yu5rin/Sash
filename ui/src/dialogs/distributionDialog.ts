@@ -1,11 +1,11 @@
 // 配布前チェックのダイアログ（ツール メニュー。仕様書 §18.2）。集計は distributionCheck.ts、ここは表示と移動だけ。
 // 開いている間に問題・VBA の照合・キャンバスの見積もりが変わったら、描き直す（直しながら見られるように）。
 
-import { insertStubs, stubTargets } from '../callbacks';
+import { allStatuses, insertStubs, stubTargets } from '../callbacks';
 import { notify } from '../clipboard';
 import { app } from '../app';
 import { vba } from '../callbacks';
-import { breakdownText, collectChecks, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
+import { breakdownText, collectChecks, syntaxSection, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
 import { h, svg } from '../dom';
 import { t } from '../i18n';
 import { ensurePixelStats, imageInfoMap } from '../imageStats';
@@ -30,7 +30,8 @@ export function currentFitInput(): FitInput | null {
 export function currentChecks(): CheckSection[] {
   const store = app.store;
   if (!store) return [];
-  return collectChecks({
+  const broken = [...(app.session?.parts.values() ?? [])].flatMap((p) => (p.syncError ? [{ part: p.version === 'office2007' ? 'customUI.xml' : 'customUI14.xml', ...p.syncError }] : []));
+  const sections = collectChecks({
     doc: store.doc,
     problems: app.problems,
     statuses: vba.statuses(),
@@ -42,6 +43,7 @@ export function currentChecks(): CheckSection[] {
     images: imageInfoMap([...store.images.values()]),
     webMark: app.session?.webMark ?? false,
   });
+  return broken.length ? [syntaxSection(broken), ...sections] : sections;
 }
 
 const LEVEL_ICON: Readonly<Record<CheckLevel, string>> = { must: uiIcons.warning, should: uiIcons.info, info: uiIcons.info };
@@ -56,7 +58,9 @@ export function openDistributionCheck(opts: DistributionDialogOptions): void {
   let inserting = false;
   const bulk = h('button', { type: 'button', class: 'footer-start dist-bulk', hidden: true, onclick: () => void insertAll() }) as HTMLButtonElement;
   const syncBulk = (): void => {
-    const n = vba.canWrite ? stubTargets(vba.statuses()).targets.length : 0;
+    // 構文エラー中は、画面の XML と違う名前の Sub を書いてしまうので挿入させない
+    const broken = [...(app.session?.parts.values() ?? [])].some((p) => p.syncError);
+    const n = vba.canWrite && !broken ? stubTargets(allStatuses()).targets.length : 0;
     const hadFocus = document.activeElement === bulk;
     bulk.hidden = n === 0;
     bulk.disabled = inserting;
@@ -68,7 +72,7 @@ export function openDistributionCheck(opts: DistributionDialogOptions): void {
     inserting = true;
     syncBulk();
     try {
-      notify({ kind: 'success', message: await insertStubs(vba.statuses()) });
+      notify({ kind: 'success', message: await insertStubs(allStatuses()) });
     } catch (e) {
       notify({ kind: 'error', message: (e as Error).message });
     } finally {

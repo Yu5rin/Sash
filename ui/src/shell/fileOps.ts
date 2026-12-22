@@ -14,8 +14,8 @@ import { applyRecovery, discardCurrentRecovery, discardRecovery, readRecovery } 
 import { t } from '../i18n';
 import { exportSash, parseSash, partXml } from '../sashJson';
 import { isSampleSession } from '../sample';
-import { insertStubs, stubTargets, vba } from '../callbacks';
-import { bareCallbackName, matchCallbacks } from '../vba';
+import { insertStubs, allStatuses, stubTargets, vba } from '../callbacks';
+import { bareCallbackName } from '../vba';
 import { describeXmlError } from '../xmlError';
 import type { PartStore, SaveSnapshot } from '../store';
 import { focus as focusCanvas, tabIdToActivate } from '../views/canvas';
@@ -325,7 +325,7 @@ export function applyLabel(): string {
 
 /** 反映するすべてのパーツから、VBA にないコールバックを集める（編集していないほうのパーツも Excel は使う）。 */
 function missingCallbacks(s: NonNullable<typeof app.session>): ReturnType<typeof stubTargets> {
-  return stubTargets(vba.canWrite ? [...s.parts.values()].flatMap((p) => matchCallbacks(p.doc, vba.modules)) : []);
+  return stubTargets(app.session === s ? allStatuses() : []);
 }
 
 /** VBA の読み書きを待つ。遅ければ［待つのをやめる］を出す（返らないままだと、保存も終了もできなくなる）。 */

@@ -30,7 +30,7 @@ export interface CheckItem {
 }
 
 export type CheckSectionId =
-  | 'errors' | 'warnings' | 'callbacks' | 'fit' | 'keytips' | 'longLabels' | 'unusedImages' | 'noScreentip' | 'noIcon' | 'dynamicText'
+  | 'syntax' | 'errors' | 'warnings' | 'callbacks' | 'fit' | 'keytips' | 'longLabels' | 'unusedImages' | 'noScreentip' | 'noIcon' | 'dynamicText'
   // 0.3.0 で足した分（§23.5）
   | 'commonNames' | 'ribbonHolder' | 'themeIcons' | 'bigImages' | 'macroBlock';
 
@@ -494,4 +494,14 @@ export function summaryText(sections: readonly CheckSection[]): string {
     return n === 0 ? head : `${head}${t('。ほかに {n} 件の確認が必要です', { n })}`;
   }
   return n === 0 ? t('配ってよい状態です') : t('{n} 件の確認が必要です', { n });
+}
+
+/** XML の構文エラー。ほかの集計は最後に読めた内容を見ているので、これがある間は「配ってよい」と言わない。 */
+export function syntaxSection(errors: readonly { part: string; message: string; line?: number }[]): CheckSection {
+  return {
+    id: 'syntax',
+    title: t('XML の構文エラー'),
+    note: t('ほかの項目は、エラーになる前の内容を調べています。XML エディタで直してください'),
+    items: errors.map((e) => ({ level: 'must' as const, severity: 'error' as const, text: e.message, detail: e.line ? `${e.part}:${e.line}` : e.part, target: 'none' as const })),
+  };
 }

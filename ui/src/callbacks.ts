@@ -156,6 +156,11 @@ export function queueVbaWrite<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
+/** 反映するすべてのパーツの照合結果（編集していないほうのパーツも Excel は使う）。 */
+export function allStatuses(): CallbackStatus[] {
+  return vba.canWrite ? [...(app.session?.parts.values() ?? [])].flatMap((p) => matchCallbacks(p.doc, vba.modules)) : [];
+}
+
 export function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
   return queueVbaWrite(() => insertStubsNow(s, statuses, options));
