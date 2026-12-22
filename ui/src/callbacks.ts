@@ -116,7 +116,7 @@ async function ensureCoreModule(path: string): Promise<boolean> {
 }
 
 /** Sub の名前にすると構文エラーになる VBA の予約語。 */
-const VBA_RESERVED = new Set(('addressof alias and any append array as attribute base binary boolean byref byte byval call case cbool cbyte ccur cdate cdbl cdec cint circle clng clnglng clngptr close compare const csng cstr currency cvar cverr date debug decimal declare defbool defbyte defcur defdate defdbl defint deflng deflnglng deflngptr defobj defsng defstr defvar dim do doevents double each else elseif empty end endif enum eqv erase error event exit explicit false fix for friend function get global gosub goto if imp implements in input inputb int integer is lbound len lenb let lib like line local lock long longlong longptr loop lset me mid midb mod module new next not nothing null object on open option optional or output paramarray preserve print private property pset public put raiseevent random read redim rem reset resume return rset scale seek select set sgn shared single spc static step stop string sub tab text then to true type typeof ubound unlock until variant wend while width with withevents write xor').split(' '));
+const VBA_RESERVED = new Set(('abs addressof alias and any append array as attribute base binary boolean byref byte byval call case cbool cbyte ccur cdate cdbl cdec cint circle clng clnglng clngptr close compare const csng cstr currency cvar cverr date debug decimal declare defbool defbyte defcur defdate defdbl defint deflng deflnglng deflngptr defobj defsng defstr defvar dim do doevents double each else elseif empty end endif enum eqv erase error event exit explicit false fix for friend function get global gosub goto if imp implements in input inputb int integer is lbound len lenb let lib like line local lock long longlong longptr loop lset me mid midb mod module new next not nothing null object on open option optional or output paramarray preserve print private property pset public put raiseevent random read redim rem reset resume return rset scale seek select set sgn shared single spc static step stop string sub tab text then to true type typeof ubound unlock until variant wend while width with withevents write xor').split(' '));
 
 /** 雛形の Sub の名前にできるか（文字で始まり、予約語でないこと）。 */
 const canBeSubName = (name: string): boolean => isVbaIdentifier(name) && /^\p{L}/u.test(name) && !VBA_RESERVED.has(name.toLowerCase());
@@ -142,11 +142,23 @@ export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStat
   return { targets, skipped: all.length - targets.length };
 }
 
-/** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
-export async function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
+/** 雛形の挿入の順番待ち。 */
+let stubQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。
+ * 「読み直す→書く」は 1 件ずつ行う。ホストが順番に処理するのは要求ごとなので、重なると両方が「まだない」と読んで二重に入る。
+ */
+export function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
+  const next = stubQueue.then(() => insertStubsNow(s, statuses, options));
+  stubQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[], options: { core?: boolean }): Promise<string> {
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
-  // 先の挿入を待つのをやめた直後などに二重に入れないよう、書く直前に読み直す（読み書きは順番に処理される）
+  // 先の挿入で入ったものを二重に入れないよう、書く直前に読み直す
   await vba.refresh();
   if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
   const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));

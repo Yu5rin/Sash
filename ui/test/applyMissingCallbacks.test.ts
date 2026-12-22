@@ -243,4 +243,11 @@ describe('反映の前の、VBA にないコールバックの確認', () => {
     await expect(insertStubs(vba.statuses())).rejects.toThrow('作れません');
     expect(calls('vba.insert')).toHaveLength(0);
   });
+
+  it('挿入を続けて 2 回呼んでも、同じ Sub は 1 つ', async () => {
+    await vba.refresh();
+    const st = vba.statuses();
+    await Promise.all([insertStubs(st), insertStubs(st)]);
+    expect(calls('vba.insert')).toHaveLength(1);
+  });
 });
