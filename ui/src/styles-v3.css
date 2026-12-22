@@ -75,3 +75,7 @@
 .xml-pane:focus-within .xml-leave-hint { display: block; }
 /* 英語では長いので、折り返す */
 .insp-quick button { white-space: normal; padding-block: 2px; }
+
+/* 移る先のある行は、右端の印で押せることを示す */
+.dist-item .dist-go { flex: none; margin-left: auto; color: var(--text-subtle); font-size: var(--fs-md); }
+.dist-item .dist-detail + .dist-go { margin-left: var(--sp-2); }

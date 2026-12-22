@@ -176,6 +176,13 @@ export function fuzzyScore(query: string, target: string): number {
   return Math.max(1, score - t.length / 5);
 }
 
+/** 検索語がないときに先頭へ出す、よく使うコントロール（この順）。 */
+export const COMMON_IDS: readonly string[] = [
+  'Copy', 'Cut', 'Paste', 'PasteValues', 'FileSave', 'FileSaveAs', 'FileOpen', 'FileNew', 'FilePrint', 'FilePrintPreview',
+  'Undo', 'Redo', 'Bold', 'SortDialog', 'Filter', 'AutoSum', 'ReplaceDialog', 'Refresh', 'RefreshAll',
+  'PivotTableInsert', 'ChartInsert', 'MacroPlay', 'ControlProperties', 'ZoomDialog',
+];
+
 export function search(query: string, filter: (c: CatalogEntry) => boolean, limit = 300): CatalogEntry[] {
   const q = query.trim();
   const scored: { c: CatalogEntry; s: number }[] = [];
@@ -184,7 +191,13 @@ export function search(query: string, filter: (c: CatalogEntry) => boolean, limi
     const s = Math.max(fuzzyScore(q, c.id), fuzzyScore(q, labelOf(c.id) ?? '') * 0.95, fuzzyScore(q, CONTEXT_MENU_JA[c.id] ?? '') * 0.9);
     if (s > 0) scored.push({ c, s });
   }
-  scored.sort((a, b) => b.s - a.s || a.c.id.localeCompare(b.c.id));
+  // _ で始まる内部向けの項目は末尾に。検索語がなければ、よく使うものを先頭にする
+  const rank = (id: string): number => {
+    if (id.startsWith('_')) return COMMON_IDS.length + 1;
+    const i = q ? -1 : COMMON_IDS.indexOf(id);
+    return i < 0 ? COMMON_IDS.length : i;
+  };
+  scored.sort((a, b) => b.s - a.s || rank(a.c.id) - rank(b.c.id) || a.c.id.localeCompare(b.c.id));
   return scored.slice(0, limit).map((x) => x.c);
 }
 

@@ -16,6 +16,8 @@ export interface ToastAction {
 }
 
 export interface ToastOptions {
+  /** ボタン付きでも、同じ内容が出ていれば重ねない。 */
+  once?: boolean;
   kind?: ToastKind;
   message: string;
   action?: ToastAction;
@@ -127,9 +129,12 @@ export function toast(opts: ToastOptions): ToastHandle {
   const kind = opts.kind ?? 'info';
   const host = container();
 
-  // 直前と同じ文言なら新しく積まずに時間だけ延ばす（連打で同じ通知が並ばないように）
-  const last = entries[entries.length - 1];
-  if (last && last.opts.message === opts.message && last.opts.kind === kind && !opts.action) {
+  // 出ている通知と同じ内容なら、新しく積まずに時間だけ延ばす（連打で同じ通知が並ばないように）
+  // ボタン付きは、状態が違えば別の知らせになりうるので、呼び出し側が once を指定したときだけまとめる
+  const last = !opts.action || opts.once ? entries.find((e) => e.el.isConnected && e.opts.message === opts.message && e.opts.kind === kind) : undefined;
+  if (last) {
+    // 押したときの処理は、新しいほうにする
+    last.opts = { ...last.opts, ...opts, kind };
     last.remaining = opts.timeout ?? DEFAULT_TIMEOUT[kind];
     schedule(last);
     return { close: last.close, update: (o) => updateEntry(last, o) };

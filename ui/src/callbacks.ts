@@ -156,6 +156,11 @@ export function queueVbaWrite<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
+/** 反映するすべてのパーツの照合結果（編集していないほうのパーツも Excel は使う）。 */
+export function allStatuses(): CallbackStatus[] {
+  return vba.canWrite ? [...(app.session?.parts.values() ?? [])].flatMap((p) => matchCallbacks(p.doc, vba.modules)) : [];
+}
+
 export function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
   return queueVbaWrite(() => insertStubsNow(s, statuses, options));
@@ -163,10 +168,15 @@ export function insertStubs(statuses: CallbackStatus[], options: { core?: boolea
 
 async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[], options: { core?: boolean }): Promise<string> {
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  // 構文エラー中は、画面の XML と違う名前の Sub を書いてしまうので、どの入口からでも断る
+  const broken = () => [...s.parts.values()].some((p) => p.syncError);
+  const refuse = () => new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
+  if (broken()) throw refuse();
   // 先の挿入で入ったものを二重に入れないよう、書く直前に読み直す
   await vba.refresh();
   if (app.session !== s) throw new Error(t('その間にファイルが切り替わったため、VBA には書き込みませんでした'));
   if (!vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  if (broken()) throw refuse();
   const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
   const { targets, skipped } = stubTargets(statuses);
   // 作れない名前を黙って落とすと「挿入しました」と読めるので、数を伝える
@@ -309,6 +319,8 @@ export async function renameVbaSubs(renames: readonly { oldName: string; newName
 export async function setupRibbonHolder(): Promise<string> {
   const store = app.store;
   if (!store) return '';
+  // VBA への挿入が断られるのに、XML に onLoad だけが残らないようにする
+  if (vba.canWrite && [...(app.session?.parts.values() ?? [])].some((p) => p.syncError)) throw new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
   if (!store.doc.documentElement.getAttribute('onLoad')) {
     const ok = store.edit('inspector', (doc) => {
       doc.documentElement.setAttribute('onLoad', defaultCallbackName(doc.documentElement, 'onLoad'));

@@ -10,7 +10,8 @@
 .fluent-chips button.fluent-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--fs-sm); border: 1px solid var(--stroke-control); background: var(--surface); }
 .fluent-chip-count { color: var(--text-muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 .fluent-chip-count:empty { display: none; }
-.fluent-chips button.fluent-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.fluent-chips button.fluent-chip.active { background: var(--sel-bg); color: var(--text); border-color: var(--sel-border); font-weight: 600; }
+@media (forced-colors: active) { .fluent-chips button.fluent-chip.active { outline: 2px solid Highlight; outline-offset: -2px; } }
 .fluent-chips button.fluent-chip.active .fluent-chip-count { color: inherit; }
 .fluent-chips button.fluent-chip[hidden] { display: none; }
 

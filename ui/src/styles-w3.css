@@ -46,11 +46,13 @@
 .onboarding[open] > summary h2::before { transform: rotate(90deg); }
 .onboarding > summary:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-lg); }
 .onboarding .card-body { padding: 0 var(--sp-4) var(--sp-4); }
-.onboarding-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-3); }
+.onboarding-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+@media (max-width: 900px) { .onboarding-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .onboarding-steps { grid-template-columns: minmax(0, 1fr); } }
 .onboarding-steps li { display: flex; gap: var(--sp-2); align-items: flex-start; }
 .onboarding-steps strong { display: block; font-size: var(--fs-sm); }
 .onboarding-steps p { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--text-subtle); line-height: 1.5; }
-.onboarding-num { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 600; background: var(--accent-soft); color: var(--accent); }
+.onboarding-num { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 600; background: var(--surface-3); color: var(--text); }
 .onboarding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); }
 .onboarding-actions button svg { width: 16px; height: 16px; }
 .onboarding-actions .muted { font-size: var(--fs-xs); }

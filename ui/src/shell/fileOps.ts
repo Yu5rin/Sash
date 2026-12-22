@@ -3,6 +3,7 @@
 // - 保存の前に saveSnapshot() を取り、書き込みが終わったら markSaved(snapshot) を呼ぶ。保存中に加えた編集は未保存のまま残る
 // - 未保存の変更があるときは、閉じる・別のファイルを開く・終了の前に「保存する／保存しない／キャンセル」を聞く
 
+import { closeSampleIntro } from '../sample';
 import { app } from '../app';
 import { invoke, type ApplyResult, type Fingerprint, type PartToSave } from '../bridge';
 import { ask, confirmOpenDialogs } from '../dialogs/modal';
@@ -13,8 +14,8 @@ import { applyRecovery, discardCurrentRecovery, discardRecovery, readRecovery } 
 import { t } from '../i18n';
 import { exportSash, parseSash, partXml } from '../sashJson';
 import { isSampleSession } from '../sample';
-import { insertStubs, stubTargets, vba } from '../callbacks';
-import { bareCallbackName, matchCallbacks } from '../vba';
+import { insertStubs, allStatuses, stubTargets, vba } from '../callbacks';
+import { bareCallbackName } from '../vba';
 import { describeXmlError } from '../xmlError';
 import type { PartStore, SaveSnapshot } from '../store';
 import { focus as focusCanvas, tabIdToActivate } from '../views/canvas';
@@ -274,11 +275,11 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
 }
 
 /** サンプルは保存できないので、作った内容を持ち出す手段を一緒に示す。 */
-let sampleNotice: ToastHandle | null = null;
 function sampleCannotSave(): void {
-  // 押すたびに同じ通知が積み重ならないようにする
-  sampleNotice?.close();
-  sampleNotice = toast({
+  // 開いたときの案内は同じ内容なので、閉じてから出す
+  closeSampleIntro();
+  toast({
+    once: true,
     kind: 'info',
     timeout: 0,
     message: t('サンプルは保存できません。作った内容は、リボン定義（.sash.json）に書き出して、自分のブックで読み込めます'),
@@ -324,7 +325,7 @@ export function applyLabel(): string {
 
 /** 反映するすべてのパーツから、VBA にないコールバックを集める（編集していないほうのパーツも Excel は使う）。 */
 function missingCallbacks(s: NonNullable<typeof app.session>): ReturnType<typeof stubTargets> {
-  return stubTargets(vba.canWrite ? [...s.parts.values()].flatMap((p) => matchCallbacks(p.doc, vba.modules)) : []);
+  return stubTargets(app.session === s ? allStatuses() : []);
 }
 
 /** VBA の読み書きを待つ。遅ければ［待つのをやめる］を出す（返らないままだと、保存も終了もできなくなる）。 */
@@ -360,10 +361,12 @@ async function confirmMissingCallbacks(s: NonNullable<typeof app.session>): Prom
   const count = found.targets.length + found.skipped;
   if (count === 0) return [];
   const lines = [t('{n} 件のコールバックが VBA にありません。このまま反映すると、そのボタンなどは押しても動きません。', { n: count })];
-  if (found.targets.length > 0) lines.push(t('［挿入してから反映］は、{module} に空の雛形を追加してから反映します（Excel のブックの保存を確認します）。', { module: app.settings.callbackModule }));
+  // 構文エラーのまま反映するときは、雛形の追加は選ばせない
+  const canInsert = found.targets.length > 0 && ![...s.parts.values()].some((p) => p.syncError);
+  if (canInsert) lines.push(t('［挿入してから反映］は、{module} に空の雛形を追加してから反映します（Excel のブックの保存を確認します）。', { module: app.settings.callbackModule }));
   if (found.skipped > 0) lines.push(t('{n} 件は、名前や引数の形のため雛形を作れません。', { n: found.skipped }));
   const r = await ask(t('VBA にないコールバックがあります'), lines.join('\n'), [
-    ...(found.targets.length > 0 ? [{ value: 'insert', label: t('挿入してから反映') }] : []),
+    ...(canInsert ? [{ value: 'insert', label: t('挿入してから反映') }] : []),
     { value: 'go', label: t('このまま反映') },
     // 書き込むほうを主ボタンにしない（Enter で VBA を書き換えないように）
     { value: 'cancel', label: t('キャンセル'), primary: true },

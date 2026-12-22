@@ -39,6 +39,8 @@ export interface ModalOptions {
   /** 同じダイアログを二重に開かないための名前。開いていれば、そのダイアログを前に出して返す。 */
   key?: string;
   /** 最初にフォーカスする要素。省略時は最初の入力欄、なければ［閉じる］（data-initial-focus）、主ボタンの順。 */
+  /** 大きいダイアログでも、高さを中身に合わせる（中身が少ない画面用）。 */
+  fitContent?: boolean;
   /** 開いたときのフォーカスで、本体をスクロールさせない（上の帯が隠れる画面で使う）。 */
   preventScroll?: boolean;
   initialFocus?: HTMLElement;
@@ -224,7 +226,7 @@ export function openModal(title: string, content: HTMLElement, opts: ModalOption
   const footerButtons = opts.footer ? orderFooter(opts.footer) : null;
   const dialog = h(
     'div',
-    { class: `modal size-${size}${opts.wide ? ' wide' : ''}${opts.wide && opts.tall ? ' tall' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabIndex: -1 },
+    { class: `modal size-${size}${opts.wide ? ' wide' : ''}${opts.wide && opts.tall ? ' tall' : ''}${opts.fitContent ? ' fit' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabIndex: -1 },
     h('header', null,
       h('h2', { id: titleId }, title),
       closable ? h('button', { type: 'button', class: 'icon-button modal-close', title: t('閉じる (Esc)'), 'aria-label': t('閉じる (Esc)'), onclick: () => handle.requestClose() }, svg(uiIcons.close)) : null),
