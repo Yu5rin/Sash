@@ -44,7 +44,7 @@ import { inTextField, runEditCommand } from './shell/editCommands';
 import { createPollGate } from './shell/pollGate';
 import { createExternalWatcher } from './shell/externalWatch';
 import { vbaChipState } from './shell/vbaChip';
-import { applyToExcel, busyState, closeFile, confirmDiscard, exportSashFile, importSashFile, isQuitting, onBusyChange, openFile, quit, save, setPendingEditFlusher } from './shell/fileOps';
+import { applyLabel, applyToExcel, showRibbonErrorsHelp, busyState, closeFile, confirmDiscard, exportSashFile, importSashFile, isQuitting, onBusyChange, openFile, quit, save, setPendingEditFlusher } from './shell/fileOps';
 import { changeLanguage, LANG_SYNC_KEY, REOPEN_KEY, sessionGet, sessionSet } from './shell/language';
 import { mountMenubar, type MenuDef, type MenuItemDef } from './shell/menubar';
 import { cyclePane, focusPane, initPanes, toggleBottom } from './shell/panes';
@@ -255,6 +255,14 @@ function historyTitle(base: string, label: string | null | undefined): string {
   return label ? t('{action}：{label}', { action: base, label }) : base;
 }
 
+/** VBA に書き込む・開くメニュー項目が使えないときの理由。使えるときは undefined。 */
+function vbaHint(): string | undefined {
+  if (!app.session) return undefined;
+  if (!hasFile()) return t('サンプルは Excel で開かれていないため、VBA と照合できません');
+  if (!app.info.excelInstalled) return t('Excel が見つからないため、VBA とは照合できません。雛形のコピーは使えます');
+  return vba.canWrite ? undefined : vba.statusMessage() || undefined;
+}
+
 function commands(): AppCommand[] {
   const G = { file: t('ファイル'), edit: t('編集'), view: t('表示'), insert: t('挿入'), tools: t('ツール'), help: t('ヘルプ'), recipe: t('レシピ') };
   return [
@@ -328,7 +336,7 @@ function commands(): AppCommand[] {
     { id: 'insert.idMso', group: G.insert, title: t('idMso カタログ…'), keywords: 'idmso catalog', enabled: has, run: openIdMsoCatalog },
     { id: 'insert.imageMso', group: G.insert, title: t('imageMso カタログ…'), keywords: 'imagemso icon catalog', enabled: has, run: openImageMsoCatalog },
 
-    { id: 'tools.apply', group: G.tools, title: t('Excel へ反映'), shortcut: 'F5', keywords: 'apply reload', inText: true, enabled: has, run: () => void applyToExcel() },
+    { id: 'tools.apply', group: G.tools, title: applyLabel(), shortcut: 'F5', keywords: 'apply reload', inText: true, enabled: has, run: () => void applyToExcel() },
     { id: 'tools.distCheck', group: G.tools, title: t('配布前チェック…'), keywords: 'check distribute release 配布 確認 チェック', enabled: has, run: () => void openOnce('distributionCheck', () => openDistributionCheck({ onNavigate: navigateToCheck })) },
     { id: 'tools.runMacro', group: G.tools, title: t('マクロを Excel で試す'), keywords: 'run macro test 試しに押す 実行 試す', enabled: () => has() && canRunMacro(), run: () => void runSelectedMacro() },
     { id: 'vba.reveal', group: 'VBA', title: t('選択中のコントロールのコールバックを VBE で表示'), keywords: 'vbe vba open procedure 開く', enabled: () => has() && revealableCallback() !== null, run: () => { const n = revealableCallback(); if (n) void revealInVbe(n); } },
@@ -346,6 +354,7 @@ function commands(): AppCommand[] {
     { id: 'tools.language', group: G.tools, title: lang === 'en' ? 'Switch language / 言語を切り替える' : '言語を切り替える / Switch language', keywords: 'language switch english japanese 言語 英語 日本語', run: () => void changeLanguage(lang === 'en' ? 'ja' : 'en') },
 
     { id: 'help.shortcuts', group: G.help, title: t('キーボードショートカット'), keywords: 'keyboard shortcuts keys', run: () => openShortcutsDialog(shortcutCommands()) },
+    { id: 'help.ribbonErrors', group: G.help, title: t('リボンのエラーを表示する設定…'), keywords: 'ribbon error excel option', run: () => void showRibbonErrorsHelp() },
     { id: 'help.readme', group: G.help, title: t('使い方（README）を開く'), keywords: 'readme guide manual 使い方 説明', run: () => openUrl(REPO_URL) },
     { id: 'help.logs', group: G.help, title: t('ログのフォルダーを開く'), keywords: 'log folder 問い合わせ ログ', run: () => void openLogFolder() },
     { id: 'help.update', group: G.help, title: t('更新を確認…'), keywords: 'update version', run: () => void checkForUpdates(true) },
@@ -688,10 +697,10 @@ const MENUS: MenuDef[] = [
         label: 'VBA', mnemonic: 'V', items: () => [
           cmd('tools.runMacro', t('マクロを Excel で試す'), { mnemonic: 'M', hint: runMacroHint() }),
           cmd('vba.assign', t('既存のマクロを割り当てる…'), { mnemonic: 'A', hint: has() ? assignMacroDisabledReason() ?? undefined : undefined }),
-          cmd('vba.reveal', t('コールバックを VBE で表示'), { mnemonic: 'V' }),
-          cmd('vba.refresh', t('VBA を読み直して照合'), { mnemonic: 'R', hint: app.session && !hasFile() ? t('サンプルは Excel で開かれていないため、VBA と照合できません') : undefined }),
-          cmd('vba.insert', t('足りないコールバックを挿入'), { mnemonic: 'I' }),
-          cmd('vba.holder', t('onLoad と Invalidate の雛形を挿入'), { mnemonic: 'H' }),
+          cmd('vba.reveal', t('コールバックを VBE で表示'), { mnemonic: 'V', hint: vbaHint() }),
+          cmd('vba.refresh', t('VBA を読み直して照合'), { mnemonic: 'R', hint: app.session && !hasFile() ? t('サンプルは Excel で開かれていないため、VBA と照合できません') : app.info.excelInstalled ? undefined : t('Excel が見つからないため、VBA とは照合できません。雛形のコピーは使えます') }),
+          cmd('vba.insert', t('足りないコールバックを挿入'), { mnemonic: 'I', hint: vbaHint() }),
+          cmd('vba.holder', t('onLoad と Invalidate の雛形を挿入'), { mnemonic: 'H', hint: vbaHint() }),
         ],
       },
       SEP,
@@ -708,6 +717,7 @@ const MENUS: MenuDef[] = [
       cmd('edit.palette', t('コマンドを探す…'), { mnemonic: 'C' }),
       cmd('help.shortcuts', undefined, { mnemonic: 'K' }),
       cmd('help.readme', undefined, { mnemonic: 'R' }),
+      cmd('help.ribbonErrors', undefined, { mnemonic: 'E' }),
       cmd('file.sample', t('サンプルを開いて試す'), { mnemonic: 'S' }),
       SEP,
       cmd('help.update', undefined, { mnemonic: 'U' }),
@@ -731,7 +741,7 @@ toolbarButton('btn-undo', uiIcons.undo, t('元に戻す'));
 toolbarButton('btn-redo', uiIcons.redo, t('やり直し'));
 toolbarButton('btn-command', uiIcons.command, t('コマンド'));
 toolbarButton('btn-dist', uiIcons.check, t('配布前チェック'));
-$('btn-apply').replaceChildren(svg(uiIcons.apply), h('span', { class: 'tb-label' }, t('Excel へ反映')), h('kbd', null, 'F5'));
+$('btn-apply').replaceChildren(svg(uiIcons.apply), h('span', { class: 'tb-label' }, applyLabel()), h('kbd', null, 'F5'));
 
 /** ツールバーのボタンと、同じ働きのコマンド。 */
 const TOOLBAR_COMMAND: Readonly<Record<string, string>> = {
@@ -800,10 +810,10 @@ function updateChrome(): void {
   set('btn-command', true, tip(t('コマンドパレット'), 'Ctrl+K'));
   set('btn-dist', !!s, t('配布前チェック'));
   set('btn-apply', !!s && !isSampleSession && busy === null,
-    busy === 'apply' ? t('Excel へ反映しています…') : isSampleSession ? sampleHint()! : app.info.excelInstalled ? tip(t('Excel へ反映'), 'F5') : t('Excel が見つからないため、ファイルへの書き込みだけを行います (F5)'));
+    busy === 'apply' ? (app.info.excelInstalled ? t('Excel へ反映しています…') : t('ファイルに書き込んでいます…')) : isSampleSession ? sampleHint()! : app.info.excelInstalled ? tip(applyLabel(), 'F5') : t('Excel が見つからないため、Excel へは反映せず、ファイルに書き込みます（保存と同じ内容です）(F5)'));
   // Excel がない PC では、押すと何が起きるかをボタンの文字で伝える（ツールチップにだけ書いてあると、押すまで分からない。総点検 G-12）
-  const applyLabel = $('btn-apply').querySelector('.tb-label');
-  if (applyLabel) applyLabel.textContent = app.info.excelInstalled ? t('Excel へ反映') : t('ファイルに書き込む');
+  const applyText = $('btn-apply').querySelector('.tb-label');
+  if (applyText) applyText.textContent = applyLabel();
   $('btn-save').classList.toggle('busy', busy === 'save');
   $('btn-apply').classList.toggle('busy', busy === 'apply');
 

@@ -7,12 +7,11 @@ import { ask } from './dialogs/modal';
 import { t } from './i18n';
 import { allElements, elementAt, type Path } from './model';
 import { canWrapAttr, fixableMacro, planWrappers, type AssignTarget, type MacroEntry } from './macroAssign';
-import { attributes, attrsOfEl, isVbaIdentifier } from './schema';
+import { attributes, attrsOfEl, callbackSignature, isVbaIdentifier } from './schema';
 import { reportRefusal } from './store';
 import {
   bareCallbackName, callbackName, generateStub, matchCallbacks, parseProcedures, renameDeclaration,
-  RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME, type CallbackStatus, type NamingRule, type VbaModule,
-} from './vba';
+  RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME, type CallbackStatus, type NamingRule, type VbaModule, compareSignature } from './vba';
 
 /** VBA の読み書きは、Excel が応答しないと返らない。15 秒を超えたら知らせる（総点検 W-5）。 */
 const vbaInvoke: typeof invoke = (type, payload) => notifyIfSlow(invoke(type, payload));
@@ -116,23 +115,70 @@ async function ensureCoreModule(path: string): Promise<boolean> {
   return true;
 }
 
-/** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
-export async function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
+/** Sub の名前にすると構文エラーになる VBA の予約語。 */
+const VBA_RESERVED = new Set(('abs addressof alias and any append array as attribute base binary boolean byref byte byval call case cbool cbyte ccur cdate cdbl cdec cint circle clng clnglng clngptr close compare const csng cstr currency cvar cverr date debug decimal declare defbool defbyte defcur defdate defdbl defint deflng deflnglng deflngptr defobj defsng defstr defvar dim do doevents double each else elseif empty end endif enum eqv erase error event exit explicit false fix for friend function get global gosub goto if imp implements in input inputb int integer is lbound len lenb let lib like line local lock long longlong longptr loop lset me mid midb mod module new next not nothing null object on open option optional or output paramarray preserve print private property pset public put raiseevent random read redim rem reset resume return rset scale seek select set sgn shared single spc static step stop string sub tab text then to true type typeof ubound unlock until variant wend while width with withevents write xor').split(' '));
+
+/** 雛形の Sub の名前にできるか（文字で始まり、予約語でないこと）。 */
+const canBeSubName = (name: string): boolean => isVbaIdentifier(name) && /^\p{L}/u.test(name) && !VBA_RESERVED.has(name.toLowerCase());
+
+/**
+ * 雛形を作る単位にまとめる。VBA は大文字小文字と修飾（modRibbon. など）を区別しないので、Foo・modRibbon.Foo・foo は 1 つの Sub になる。
+ * Sub 名にできないものと、引数の形が食い違うものは作れないので、数だけ返す。
+ */
+export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStatus[]; skipped: number } {
+  const key = (x: CallbackStatus) => bareCallbackName(x.name).toLowerCase();
+  const conflicting = new Set(statuses.filter((x) => x.state === 'mismatch' && !x.procedure).map(key));
+  const byName = new Map<string, CallbackStatus>();
+  for (const x of statuses) {
+    if (x.state !== 'missing' || x.uses.length === 0) continue;
+    const prev = byName.get(key(x));
+    byName.set(key(x), prev ? { ...prev, uses: [...prev.uses, ...x.uses] } : x);
+  }
+  const all = [...byName.values()];
+  const targets = all.filter((x) => {
+    const expected = callbackSignature(x.uses[0]!.attr, x.uses[0]!.tag);
+    return !conflicting.has(key(x)) && canBeSubName(bareCallbackName(x.name)) && x.uses.every((u) => compareSignature(expected, callbackSignature(u.attr, u.tag)) === null);
+  });
+  return { targets, skipped: all.length - targets.length };
+}
+
+/** 雛形の挿入の順番待ち。 */
+let stubQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。
+ * 「読み直す→書く」は 1 件ずつ行う。ホストが順番に処理するのは要求ごとなので、重なると両方が「まだない」と読んで二重に入る。
+ */
+export function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
+  const next = stubQueue.then(() => insertStubsNow(s, statuses, options));
+  stubQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[], options: { core?: boolean }): Promise<string> {
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
-  const missing = statuses.filter((x) => x.state === 'missing' && x.uses.length > 0);
+  // 先の挿入で入ったものを二重に入れないよう、書く直前に読み直す
+  await vba.refresh();
+  if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
+  const { targets, skipped } = stubTargets(statuses);
+  // 作れない名前を黙って落とすと「挿入しました」と読めるので、数を伝える
+  const skippedNote = skipped > 0 ? t('{n} 件は、名前や引数の形のため雛形を作れません。', { n: skipped }) : '';
+  const missing = targets.filter((x) => !present.has(bareCallbackName(x.name).toLowerCase()));
   const wantsCore = options.core === true || missing.some((x) => x.uses.some((u) => u.attr === 'onLoad'));
   const addedCore = wantsCore ? await ensureCoreModule(s.path) : false;
   if (missing.length === 0) {
     if (addedCore) await vba.refresh();
-    return addedCore ? t('共通コード {core} を追加しました。Excel でブックを保存してください', { core: RIBBON_HOLDER_MODULE_NAME }) : t('挿入するものはありません');
+    else if (skippedNote) throw new Error(skippedNote);
+    return (addedCore ? t('共通コード {core} を追加しました。Excel でブックを保存してください', { core: RIBBON_HOLDER_MODULE_NAME }) : t('挿入するものはありません')) + skippedNote;
   }
   const code = missing.map((x) => generateStub({ ...x, name: bareCallbackName(x.name) })).join('\r\n');
   await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
   await vba.refresh();
-  return addedCore
+  return (addedCore
     ? t('{n} 件の雛形を {module} に追加しました（共通コード {core} も追加）。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule, core: RIBBON_HOLDER_MODULE_NAME })
-    : t('{n} 件の雛形を {module} に追加しました。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule });
+    : t('{n} 件の雛形を {module} に追加しました。Excel でブックを保存してください', { n: missing.length, module: app.settings.callbackModule })) + skippedNote;
 }
 
 /**
