@@ -652,5 +652,6 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 
 /* idMso を選ぶ画面：その項目が入っている右クリックメニュー（Microsoft の一覧にあるもの）の名前 */
 .catalog-menus { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-icon-note { margin: var(--sp-1) var(--sp-3) 0; font-size: var(--fs-xs); }
+/* 低い画面でリボンを押し下げないよう 1 行にする（全文はツールチップ） */
+.cv-icon-note { margin: var(--sp-1) var(--sp-3) 0; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-icon.placeholder.mso svg { width: 70%; height: 70%; }

@@ -35,7 +35,8 @@ const COLLAPSED_KEY = 'sash.palette.collapsed';
 
 function loadCollapsed(): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[]);
+    // 一度も畳み開きしていなければ、リボンの画面では置けない分類を畳んでおく（左の列が狭いため）
+    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '["backstage","contextMenu"]') as string[]);
   } catch {
     return new Set();
   }
@@ -237,6 +238,11 @@ export function mountPalette(host: HTMLElement): void {
     }
   });
 
+  // Backstage・右クリックメニューの画面に切り替えたら、その分類を開く（この操作は保存しない）
+  window.addEventListener('sash:canvasmode', (e) => {
+    const mode = (e as CustomEvent<{ mode: string }>).detail.mode;
+    if (collapsed.delete(mode)) render();
+  });
   app.on('session', refreshAvailability);
   app.on('store', (c) => {
     if (!c || c.kinds.has('doc') || c.kinds.has('selection')) refreshAvailability();

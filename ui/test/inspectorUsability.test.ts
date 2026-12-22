@@ -140,16 +140,16 @@ describe('I-3 アイコンの見本', () => {
 });
 
 describe('I-4 列挙値の既定', () => {
-  it('既定値が分かる属性は「既定（normal）」、分からない属性は「未指定」', () => {
-    expect(enumUnsetText('size')).toBe('既定（normal）');
-    expect(enumUnsetText('boxStyle')).toBe('既定（horizontal）');
+  it('既定値が分かる属性は「既定（標準）」、分からない属性は「未指定」', () => {
+    expect(enumUnsetText('size')).toBe('既定（標準）');
+    expect(enumUnsetText('boxStyle')).toBe('既定（横）');
     expect(enumUnsetText('align')).toBe('未指定');
   });
 
   it('インスペクタの size の選択肢にも出る', () => {
     select('b2');
     const sel = insp.querySelector<HTMLSelectElement>('[data-attr="size"]')!;
-    expect(sel.options[0]!.textContent).toBe('既定（normal）');
+    expect(sel.options[0]!.textContent).toBe('既定（標準）');
   });
 });
 

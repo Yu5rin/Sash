@@ -232,8 +232,8 @@ function layoutItems(source: Source): MenuItem[] {
   if (sized.length > 0) {
     const n = store?.isMulti ? t('（{n} 個）', { n: sized.length }) : '';
     items.push(
-      { label: t('大きく（size=large）') + n, run: () => setSizeSelected('large', source) },
-      { label: t('小さく（size=normal）') + n, run: () => setSizeSelected('normal', source) },
+      { label: t('大きくする') + n, run: () => setSizeSelected('large', source) },
+      { label: t('小さくする') + n, run: () => setSizeSelected('normal', source) },
     );
   }
   return items;

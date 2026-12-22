@@ -1045,7 +1045,8 @@ function renderCanvas(host: HTMLElement): void {
   updateZoom(host);
   // 組み込みアイコンを一度も取り込んでいない PC（Excel なし）では、代わりの絵である理由を下に出す
   if (!msoIconsEnabled() && host.querySelector('.rb-icon.placeholder.mso') && !host.querySelector('.cv-icon-note')) {
-    host.append(h('p', { class: 'cv-icon-note muted' }, tr('組み込みアイコンは、Excel のある PC で取り込むと表示できます。ここでは代わりの絵を出しています。')));
+    const note = tr('組み込みアイコンは、Excel のある PC で取り込むと表示できます。ここでは代わりの絵を出しています。');
+    host.append(h('p', { class: 'cv-icon-note muted', title: note }, note));
   }
   syncCompareGrow(host);
   const strip = editableTabStrip(host);

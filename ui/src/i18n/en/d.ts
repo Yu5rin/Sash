@@ -153,7 +153,6 @@ export const en: Readonly<Record<string, string>> = {
   'サンプル（保存できません）': 'Sample (cannot be saved)',
   '等倍': 'Actual size',
   'サンプル': 'Sample',
-  'サンプルは保存できません。自分のブックで作るときは、Excel で保存した .xlsm / .xlam を開いてください': 'The sample cannot be saved. To build your own ribbon, open an .xlsm / .xlam file saved in Excel',
   // 配る前の確かめの手直し（仕様書 §18 の見直し）
   'Excel でマクロを実行中です（Excel 側でメッセージやエラーを閉じると戻ります）。': 'A macro is running in Excel (Sash continues when you close the message or error in Excel).',
   '終わってから、もう一度やり直してください。': 'Try again after it finishes.',

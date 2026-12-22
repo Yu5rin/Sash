@@ -1036,3 +1036,5 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .insp-thumb-btn:hover .insp-thumb { border-color: var(--border-strong); }
 /* 「分からない／空」のとき押せないボタン（aria-disabled。フォーカスは届き、押すと理由を通知する） */
 button.looks-disabled { opacity: 0.55; cursor: not-allowed; }
+.insp-signature-box summary { cursor: pointer; font-size: var(--fs-2xs); color: var(--text-muted); }
+.insp-value .segmented button { flex: 1 1 auto; padding-inline: 3px; white-space: nowrap; font-size: var(--fs-2xs); }
