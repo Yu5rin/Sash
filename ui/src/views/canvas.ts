@@ -1290,9 +1290,9 @@ function makeReadOnly(root: HTMLElement): void {
 
 /** 1 枠：目盛り・幅を決めた枠（縮小表示）・リボン。「自由」なら枠を作らず、これまでどおり幅いっぱいに描く。 */
 function renderView(host: HTMLElement, doc: Document, errorPaths: Set<string>, measured: Map<Element, GroupWidths>, view: RibbonView): { node: HTMLElement; fit: ViewFit } {
-  const { ribbon, fit } = renderRibbon(host, doc, errorPaths, measured, view);
+  const { ribbon, fit, hint } = renderRibbon(host, doc, errorPaths, measured, view);
   const eff = view.effective;
-  if (eff === null) return { node: h('div', { class: 'cv-view free' }, renderRuler(null), ribbon), fit };
+  if (eff === null) return { node: h('div', { class: 'cv-view free' }, renderRuler(null), ribbon, hint), fit };
   const frame = h(
     'div',
     { class: 'cv-frame', style: `width:${eff}px` },
@@ -1302,7 +1302,7 @@ function renderView(host: HTMLElement, doc: Document, errorPaths: Set<string>, m
   // 縮小は transform ではなく zoom で行う。transform だと、ポップアップ（fixed）の置き場所の基準が
   // 縮小した枠に変わってしまうため。zoom の中の座標の扱いは placePopups と revealInPopup を参照
   const zoom = h('div', { class: 'cv-zoom', dataset: { eff: String(eff) } }, renderRuler(eff), frame);
-  return { node: h('div', { class: 'cv-view' }, zoom), fit };
+  return { node: h('div', { class: 'cv-view' }, zoom, hint), fit };
 }
 
 /** よく使われる幅の目盛り。リボンの左端（ウィンドウの左端とみなす）から測る。 */
@@ -1389,7 +1389,7 @@ function computeKeytipDups(tab: Element | null): Set<Element> {
   return new Set(list.filter((_el, i) => keys.has(String(i))));
 }
 
-function renderRibbon(host: HTMLElement, doc: Document, errorPaths: Set<string>, measured: Map<Element, GroupWidths>, view: RibbonView): { ribbon: HTMLElement; fit: ViewFit } {
+function renderRibbon(host: HTMLElement, doc: Document, errorPaths: Set<string>, measured: Map<Element, GroupWidths>, view: RibbonView): { ribbon: HTMLElement; fit: ViewFit; hint: HTMLElement | null } {
   const store = app.store!;
   const tabs = collectTabs(doc).filter((x) => !(x.el && !x.builtin && hiddenInPreview(x.el)));
   const active = resolveActive(tabs);
@@ -1541,22 +1541,21 @@ function renderRibbon(host: HTMLElement, doc: Document, errorPaths: Set<string>,
       );
     }
   }
-  if (!hasCustom) {
-    body.append(emptyState({
+  // 案内はリボンに重ねず、下に置く（組み込みタブの列の上に重なると読めない）
+  const hint = hasCustom ? null : emptyState({
       className: 'floating',
       title: tr('まだ自分のタブがありません'),
       text: tr('タブを追加するか、組み込みタブにグループを足してください'),
       // 白紙から組むより、よく使う形から始めたほうが早いので、レシピへの入り口も置く
       action: h('button', { type: 'button', class: 'small', onclick: (e: MouseEvent) => { e.stopPropagation(); void openOnce('recipes', () => openRecipes(notify)); } }, tr('レシピから始める')),
-    }));
-  }
+    });
 
   const qat = renderQat(doc, errorPaths);
   const ribbon = h('div', {
     class: `rb-window${showKeytips ? ' show-keytips' : ''}`,
     style: `--rb-large-label-max:${LARGE_LABEL_WRAP.maxWidthPx}px;--rb-large-label-lines:${LARGE_LABEL_WRAP.maxLines}`,
   }, qat, tabBar, body);
-  return { ribbon, fit };
+  return { ribbon, fit, hint };
 }
 
 /**

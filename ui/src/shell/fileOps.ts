@@ -13,6 +13,7 @@ import { applyRecovery, discardCurrentRecovery, discardRecovery, readRecovery } 
 import { t } from '../i18n';
 import { exportSash, parseSash, partXml } from '../sashJson';
 import { isSampleSession } from '../sample';
+import { insertStubs, vba } from '../callbacks';
 import type { PartStore, SaveSnapshot } from '../store';
 import { focus as focusCanvas, tabIdToActivate } from '../views/canvas';
 import { imagesToSend } from './compat';
@@ -256,7 +257,8 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
   const broken = [...s.parts.values()].some((p) => p.syncError);
   const errors = app.problems.filter((p) => p.severity === 'error').length;
   if (!broken && errors === 0) return true;
-  const msg = broken ? t('XML の構文が壊れています。このまま書き込むと、Excel でリボンが表示されません。') : t('エラーが {n} 件あります。このまま書き込むと、Excel でリボンが表示されない可能性があります。', { n: errors });
+  const cause = [...s.parts.values()].find((p) => p.syncError)?.syncError?.message;
+  const msg = broken ? `${t('XML の構文が壊れています。このまま書き込むと、Excel でリボンが表示されません。')}\n${cause}` : t('エラーが {n} 件あります。このまま書き込むと、Excel でリボンが表示されない可能性があります。', { n: errors });
   const title = action === 'save' ? t('保存の前に確認') : t('反映の前に確認');
   const go = action === 'save' ? t('このまま保存') : t('このまま反映');
   // 危ないほうを主ボタンにしない（Enter で書き込んでしまわないように）
@@ -294,7 +296,58 @@ export async function save(): Promise<boolean> {
   }
 }
 
-let hintShown = false;
+/** 反映の呼び名。Excel がない PC では、Excel へは反映できないので「ファイルに書き込む」にそろえる。 */
+export function applyLabel(): string {
+  return app.info.excelInstalled ? t('Excel へ反映') : t('ファイルに書き込む');
+}
+
+/**
+ * VBA にないコールバックがあれば、どうするかを選んでもらう。雛形の追加は利用者のブックへの書き込みなので、選ばれたときだけ行う。
+ * 照合できないとき（ブックが開かれていない等）は「ない」と言わない。VBE で書き足した直後でも二重に入れないよう、数える前に読み直す。
+ */
+async function confirmMissingCallbacks(s: NonNullable<typeof app.session>): Promise<'stop' | 'go' | 'inserted'> {
+  if (!app.info.excelInstalled || !s.path) return 'go';
+  await vba.refresh();
+  if (app.session !== s) return 'stop';
+  flushPendingEdits();
+  const missing = vba.canWrite ? vba.statuses().filter((x) => x.state === 'missing' && x.uses.length > 0) : [];
+  if (missing.length === 0) return 'go';
+  const r = await ask(
+    t('VBA にないコールバックがあります'),
+    t('{n} 件のコールバックが VBA にありません。このまま反映すると、そのボタンなどは押しても動きません。［挿入してから反映］は、{module} に空の雛形を追加してから反映します（Excel のブックの保存を確認します）。', { n: missing.length, module: app.settings.callbackModule }),
+    [
+      { value: 'insert', label: t('挿入してから反映') },
+      { value: 'go', label: t('このまま反映') },
+      // 書き込むほうを主ボタンにしない（Enter で VBA を書き換えないように）
+      { value: 'cancel', label: t('キャンセル'), primary: true },
+    ],
+  );
+  if (app.session !== s || (r !== 'go' && r !== 'insert')) return 'stop';
+  if (r === 'go') return 'go';
+  try {
+    toast({ kind: 'success', message: await insertStubs(missing) });
+  } catch (e) {
+    toast({ kind: 'error', timeout: 0, message: t('雛形を追加できなかったため、反映を中止しました：{message}', { message: (e as Error).message }) });
+    return 'stop';
+  }
+  return app.session === s ? 'inserted' : 'stop';
+}
+
+/** 反映できたあと、一度だけ Excel の設定を案内する。反映の操作には割り込まない。 */
+function offerRibbonErrorsHint(): void {
+  if (!app.info.excelInstalled || app.settings.ribbonErrorsHintShown) return;
+  app.settings.ribbonErrorsHintShown = true;
+  void invoke('settings.set', { ribbonErrorsHintShown: true }).then((s) => { if (s) app.settings = s; }).catch(() => undefined);
+  toast({ kind: 'info', timeout: 0, message: t('リボンが表示されないときに原因を確認できる、Excel の設定があります'), action: { label: t('設定の方法'), run: () => void showRibbonErrorsHelp() } });
+}
+
+export async function showRibbonErrorsHelp(): Promise<void> {
+  await ask(
+    t('リボンのエラーを表示する設定'),
+    t('リボンの XML に誤りがあると、Excel は何も言わずにリボンを表示しません。原因を確認できるよう、Excel の［ファイル］→［オプション］→［詳細設定］→［全般］にある「アドインのユーザー インターフェイス エラーを表示する」をオンにすることをおすすめします（Sashはこの設定を変更しません）。'),
+    [{ value: 'ok', label: t('わかりました'), primary: true }],
+  );
+}
 
 /**
  * 待つのをやめたあとで届いた反映の結果を知らせる。成功（applied・written）だけ緑にする。
@@ -337,23 +390,22 @@ export async function applyToExcel(): Promise<void> {
   if (!s) return;
   if (refuseWhileBusy()) return;
   if (!(await confirmErrors('apply'))) return;
-  if (app.info.excelInstalled && !app.settings.ribbonErrorsHintShown && !hintShown) {
-    hintShown = true;
-    await ask(
-      t('リボンのエラーを表示する設定'),
-      t('リボンの XML に誤りがあると、Excel は何も言わずにリボンを表示しません。原因を確認できるよう、Excel の［ファイル］→［オプション］→［詳細設定］→［全般］にある「アドインのユーザー インターフェイス エラーを表示する」をオンにすることをおすすめします（Sashはこの設定を変更しません）。'),
-      [{ value: 'ok', label: t('わかりました'), primary: true }],
-    );
-    app.settings = await invoke('settings.set', { ribbonErrorsHintShown: true }).catch(() => app.settings);
-  }
   if (busy !== null || app.session !== s) return;
   // 反映は、自分の編集があるときだけ、ファイルのリボンを書き換える。ほかで変更されていたら、上書きする前に知らせる
   if (app.dirty && (await guardExternalChange(s, 'apply')) === 'stop') return;
   if (busy !== null || app.session !== s) return;
 
+  // VBA の照合と確認の間も、ほかの保存・反映・開くが始まらないようにする
   setBusy('apply');
-  const progress = toast({ kind: 'info', message: app.info.excelInstalled ? t('Excel へ反映しています…') : t('ファイルに書き込んでいます…'), timeout: 0 });
+  let progress: ToastHandle | null = null;
+  // 雛形を入れたあとに反映しなかったら、VBA に残っていることを伝える
+  let inserted = false;
+  const leftover = () => (inserted ? t('（追加した雛形は VBA に残っています）') : '');
   try {
+    const checked = await confirmMissingCallbacks(s);
+    if (checked === 'stop' || app.session !== s) return;
+    inserted = checked === 'inserted';
+    progress = toast({ kind: 'info', message: app.info.excelInstalled ? t('Excel へ反映しています…') : t('ファイルに書き込んでいます…'), timeout: 0 });
     let prepared = prepare();
     let res = await callApply(s, prepared, false, progress);
     if (res === STOPPED_WAITING) {
@@ -368,7 +420,7 @@ export async function applyToExcel(): Promise<void> {
         { value: 'go', label: t('保存して反映'), primary: true },
       ]);
       if (r !== 'go') {
-        toast({ kind: 'info', message: t('反映を中止しました') });
+        toast({ kind: 'info', message: t('反映を中止しました') + leftover() });
         return;
       }
       prepared = prepare();
@@ -382,8 +434,11 @@ export async function applyToExcel(): Promise<void> {
     }
     if (res.status === 'applied' || res.status === 'written' || res.status === 'blocked') markAllSaved(prepared, s.path);
     progress.update({ kind: res.status === 'blocked' ? 'warning' : 'success', message: res.message });
+    if (res.status === 'applied' || res.status === 'written') offerRibbonErrorsHint();
   } catch (e) {
-    progress.update({ kind: 'error', message: t('反映できませんでした：{message}', { message: (e as Error).message }) });
+    const failed = { kind: 'error' as const, message: t('反映できませんでした：{message}', { message: (e as Error).message }) + leftover() };
+    if (progress) progress.update(failed);
+    else toast(failed);
   } finally {
     setBusy(null);
   }

@@ -45,7 +45,9 @@ function onboardingCard(): HTMLElement {
     [t('Excel でブックを保存'), t('リボンを付けたいブックを、Excel で .xlsm / .xlam（「マクロ有効ブック」か「アドイン」）として保存します。')],
     [t('Sash で開く'), t('［ファイルを開く］か、このページへのドロップで開きます。リボン定義がなければ新しく作ります。')],
     [t('レシピでタブを作る'), t('［挿入］→［レシピ］から、よく使う形のタブやボタンをまとめて追加できます。あとは見たまま直します。')],
-    [t('Excel へ反映する（F5）'), t('ブックを Excel で開いたまま F5 を押すと、保存して Excel のリボンを読み直します。')],
+    app.info.excelInstalled
+      ? [t('Excel へ反映する（F5）'), t('ブックを Excel で開いたまま F5 を押すと、保存して Excel のリボンを読み直します。')]
+      : [t('ファイルに書き込む（F5）'), t('F5 でブックのファイルにリボンを書き込みます。見た目は Excel のある PC で確かめてください。')],
   ];
   const details = h('details', { class: 'card onboarding', open: !onboardingCollapsed() },
     h('summary', { class: 'card-head' }, h('h2', null, t('はじめての方へ'))),

@@ -15,6 +15,9 @@ export function parseXml(xml: string): ParseResult {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const error = doc.getElementsByTagName('parsererror')[0];
   if (error) {
+    // 閉じ忘れは、解析器が気づく行（多くはファイルの末尾近く）ではなく、開いた行を示す
+    const open = findUnclosedTag(xml);
+    if (open) return { ok: false, message: tr('{line}行目：<{tag}> が閉じられていません', { line: open.line, tag: open.tag }), line: open.line };
     // Chromium のエラー文（"error on line 3 at column 5: ..."）から、行・列・内容だけを取り出す
     const text = (error.textContent ?? '').replace(/\s+/g, ' ');
     const m = /line (\d+) at column (\d+):\s*(.*?)(?:\s*Below is a rendering.*)?$/i.exec(text);
@@ -23,6 +26,25 @@ export function parseXml(xml: string): ParseResult {
     return { ok: false, message: text.trim() || tr('XML の構文エラー'), line: line ? Number(line[1]) : undefined };
   }
   return { ok: true, doc };
+}
+
+/**
+ * 閉じ忘れたタグを探す。閉じタグが外側のタグに対応したとき（または末尾まで閉じなかったとき）の、内側に残ったタグを原因とする。
+ * 余分な閉じタグや綴り違いのように原因が一つに決まらないときは null（解析器の行をそのまま使う）。
+ */
+export function findUnclosedTag(xml: string): { tag: string; line: number } | null {
+  const token = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)|<![^>]*>|<(\/?)([^\s/>"'=<!?]+)((?:"[^"<]*"|'[^'<]*'|[^'"<>])*)>/g;
+  const stack: { tag: string; at: number }[] = [];
+  const at = (i: number) => ({ tag: stack.at(-1)!.tag, line: xml.slice(0, i).split('\n').length });
+  for (let m = token.exec(xml); m; m = token.exec(xml)) {
+    const [, close, tag, rest] = m;
+    if (!tag) continue;
+    if (close) {
+      if (stack.at(-1)?.tag === tag) stack.pop();
+      else return stack.some((x) => x.tag === tag) ? at(stack.at(-1)!.at) : null;
+    } else if (!rest!.endsWith('/')) stack.push({ tag, at: m.index });
+  }
+  return stack.length > 0 ? at(stack.at(-1)!.at) : null;
 }
 
 export function childElements(el: Element): Element[] {

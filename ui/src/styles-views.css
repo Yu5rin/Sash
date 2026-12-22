@@ -45,7 +45,10 @@
 .empty-card-title { margin: 0; padding: 0; font-size: var(--fs-md); font-weight: 600; color: var(--text); }
 .empty-card-text { margin: 0; max-width: 360px; font-size: var(--fs-xs); line-height: 1.6; color: var(--text-subtle); }
 .empty-card button { margin-top: var(--sp-1); }
-.empty-card.floating { position: absolute; right: var(--sp-3); bottom: var(--sp-2); max-width: 320px; padding: var(--sp-3); }
+/* 自作のタブがないときの案内。リボンに重ねず、下に横並びの帯で置く */
+.empty-card.floating { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: var(--sp-1) var(--sp-3); margin: 0 var(--sp-3); padding: var(--sp-1) var(--sp-3); text-align: left; }
+.empty-card.floating .empty-card-text { max-width: none; margin: 0; }
+.empty-card.floating .empty-card-title { margin: 0; }
 
 /* 挿入した直後の要素を一瞬だけ目立たせる（A3） */
 @keyframes sash-flash {
@@ -303,7 +306,8 @@
 .insp-label-raw { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--text-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-value input[type="text"], .insp-value select { height: var(--ctl-h-sm); }
 .insp-field { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.insp-inline { min-width: 0; }
+/* 狭い幅では、ボタンを次の行に回す（横スクロールを出さない） */
+.insp-inline { min-width: 0; flex-wrap: wrap; }
 .insp-inline.wrap { flex-wrap: wrap; margin-top: var(--sp-1); }
 .insp-image { display: flex; flex-direction: column; gap: 2px; }
 .field-error { margin-top: 2px; font-size: var(--fs-xs); color: var(--error-text); line-height: 1.4; }
@@ -633,6 +637,10 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
   .tree-row.selected, .tree-row.multi-selected, .catalog-item.selected, .history-row.current, .menu-item.active, .ctx-item:focus, .ctx-item:focus-visible, .segmented button.active { outline: 2px solid Highlight; outline-offset: -2px; }
   .rb-ctl.selected, .rb-tab.selected, .rb-group.selected, .ctx-card.selected, .bs-item.selected, .bs-group.selected, .bs-category.selected, .bs-column.selected { outline: 2px solid Highlight; outline-offset: -2px; }
   .multi-selected { outline: 2px dashed Highlight; outline-offset: -2px; }
+  /* 落とす位置を示す透明な枠は、システムの色で塗られて全行が囲まれるので、地の色にする */
+  .tree-row { border-color: Canvas; }
+  .tree-row.drop-before { border-top-color: Highlight; }
+  .tree-row.drop-after { border-bottom-color: Highlight; }
   .modal, .toast, .menu-popup, .ctx-menu, .command-palette { border: 1px solid CanvasText; }
   .segmented, .segmented button + button { border-color: CanvasText; }
   button:disabled { color: GrayText; border-color: GrayText; }
