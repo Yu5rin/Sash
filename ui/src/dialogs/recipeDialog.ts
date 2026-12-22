@@ -3,7 +3,7 @@
 import { app } from '../app';
 import { invoke } from '../bridge';
 import { notifyIfSlow } from '../shell/slowCall';
-import { defaultCallbackName, vba } from '../callbacks';
+import { defaultCallbackName, vba, queueVbaWrite } from '../callbacks';
 import { allElements, pathOf, serialize } from '../model';
 import { builtinRecipes, insertInstance, instantiate, recipeFromElement, type Recipe } from '../recipes';
 import { generateStub, parseProcedures, procedureCode, RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME } from '../vba';
@@ -199,12 +199,20 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
       { value: 'copy', label: t('コピーだけ') },
     ]);
     if (r === 'insert') {
-      const needsCore = recipe.needsRibbon && !vba.modules!.some((m) => m.name === RIBBON_HOLDER_MODULE_NAME);
-      if (needsCore) await vbaInvoke('vba.insert', { path: s.path, module: RIBBON_HOLDER_MODULE_NAME, code: RIBBON_HOLDER_MODULE, documentModule: false });
-      if (code) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
-      if (inst.workbookVba) await vbaInvoke('vba.insert', { path: s.path, module: 'ThisWorkbook', code: inst.workbookVba, documentModule: true });
-      await vba.refresh();
-      return t('レシピ「{title}」を XML と VBA に挿入しました{note}。Excel でブックを保存してください', { title: t(recipe.title), note: renamedNote });
+      const added = await queueVbaWrite(async () => {
+        // 同じレシピを続けて入れたときなどに、同じ名前の Sub が 2 つ入らないよう、書く直前に読み直す
+        await vba.refresh();
+        if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+        const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
+        if (parseProcedures({ name: '', type: 1, code }).some((p) => present.has(p.name.toLowerCase()))) return false;
+        const needsCore = recipe.needsRibbon && !vba.modules!.some((m) => m.name === RIBBON_HOLDER_MODULE_NAME);
+        if (needsCore) await vbaInvoke('vba.insert', { path: s.path, module: RIBBON_HOLDER_MODULE_NAME, code: RIBBON_HOLDER_MODULE, documentModule: false });
+        if (code) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
+        if (inst.workbookVba) await vbaInvoke('vba.insert', { path: s.path, module: 'ThisWorkbook', code: inst.workbookVba, documentModule: true });
+        await vba.refresh();
+        return true;
+      });
+      if (added) return t('レシピ「{title}」を XML と VBA に挿入しました{note}。Excel でブックを保存してください', { title: t(recipe.title), note: renamedNote });
     }
   }
   // モジュールごとに分けて持つ（コピー失敗時の画面で、貼り付け先ごとに［コピー］を出すため）

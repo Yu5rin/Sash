@@ -142,18 +142,23 @@ export function stubTargets(statuses: CallbackStatus[]): { targets: CallbackStat
   return { targets, skipped: all.length - targets.length };
 }
 
-/** 雛形の挿入の順番待ち。 */
-let stubQueue: Promise<unknown> = Promise.resolve();
+/** VBA にコードを足す操作の順番待ち。 */
+let vbaQueue: Promise<unknown> = Promise.resolve();
 
 /**
- * 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。
- * 「読み直す→書く」は 1 件ずつ行う。ホストが順番に処理するのは要求ごとなので、重なると両方が「まだない」と読んで二重に入る。
+ * VBA にコードを足す操作は、この順番待ちに入れて 1 件ずつ行う。ホストが順番に処理するのは要求ごとなので、
+ * 「読み直す→書く」が重なると、両方が「まだない」と読んで同じ Sub が 2 つ入る。job の中から、もう一度ここに入らないこと（終わらなくなる）。
  */
+export function queueVbaWrite<T>(job: () => Promise<T>): Promise<T> {
+  const next = vbaQueue.then(job);
+  vbaQueue = next.catch(() => undefined);
+  return next;
+}
+
+/** 未実装のコールバックの雛形を、まとめてモジュールに挿入する。onLoad があれば共通コードも入れる。 */
 export function insertStubs(statuses: CallbackStatus[], options: { core?: boolean } = {}): Promise<string> {
   const s = app.session;
-  const next = stubQueue.then(() => insertStubsNow(s, statuses, options));
-  stubQueue = next.catch(() => undefined);
-  return next;
+  return queueVbaWrite(() => insertStubsNow(s, statuses, options));
 }
 
 async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[], options: { core?: boolean }): Promise<string> {
@@ -384,38 +389,53 @@ export async function assignMacro(targets: readonly { path: Path; attr: string }
   if (store.syncError) throw new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
   const elements = targets.map((x) => ({ ...x, el: elementAt(store.doc, x.path) }));
   if (elements.some((x) => !x.el)) throw new Error(t('割り当てる先の要素が見つかりません。選び直してください'));
-  const replacing = new Set(elements.map((x) => x.el!.getAttribute(x.attr) ?? '').filter(Boolean));
-  const plan = planWrappers(
-    elements.map((x): AssignTarget => ({ path: x.path, attr: x.attr, tag: x.el!.localName, baseName: defaultCallbackName(x.el!, x.attr) })),
-    macro,
-    takenNames(replacing),
-  );
-  const code = plan.wrappers.map((w) => w.code).join('\r\n');
-  const names = plan.wrappers.map((w) => w.name).join(t('、'));
   const viaVba = vba.canWrite;
-  // 選んだ要素の目印（種類・id・いまの属性の値）。VBA への挿入を待つ間に、文書が書き換わる・並べ替わると、同じパスが別の要素を指す
+  // 選んだ要素の目印（種類・id・いまの属性の値）。順番や VBA への挿入を待つ間に、文書が書き換わる・並べ替わると、同じパスが別の要素を指す
   const signature = (el: Element | null | undefined, attr: string) => (el ? `${el.localName}|${el.getAttribute('id') ?? ''}|${el.getAttribute('idMso') ?? ''}|${el.getAttribute(attr) ?? ''}` : null);
   const before = elements.map((x) => signature(x.el, x.attr));
-  if (viaVba) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
   const sameElements = () => app.store === store && elements.every((x, i) => signature(elementAt(store.doc, x.path), x.attr) === before[i]);
-  if (!sameElements()) {
+  const changed = () => new Error(t('その間に文書が変わったため、属性は付けませんでした。もう一度選び直してください'));
+
+  const write = async () => {
+    if (viaVba) {
+      // 先の挿入で入った名前を避けるため、書く直前に読み直す
+      await vba.refresh();
+      if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+      if (!sameElements()) throw changed();
+    }
+    const replacing = new Set(elements.map((x) => x.el!.getAttribute(x.attr) ?? '').filter(Boolean));
+    const plan = planWrappers(
+      elements.map((x): AssignTarget => ({ path: x.path, attr: x.attr, tag: x.el!.localName, baseName: defaultCallbackName(x.el!, x.attr) })),
+      macro,
+      takenNames(replacing),
+    );
+    const code = plan.wrappers.map((w) => w.code).join('\r\n');
+    if (viaVba) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
+    if (!sameElements()) {
+      if (!viaVba) throw changed();
+      await vba.refresh();
+      throw new Error(t('呼び出し用の Sub は {module} に追加しましたが、その間に文書が変わったため、属性は付けませんでした。もう一度選び直してください', { module: app.settings.callbackModule }));
+    }
+    return finish(plan, code);
+  };
+
+  // 属性の書き換えまでを順番待ちの中で行う（次の割り当てが、書き換え前の文書を見ないように）
+  const finish = async (plan: ReturnType<typeof planWrappers>, code: string): Promise<string> => {
+    const names = plan.wrappers.map((w) => w.name).join(t('、'));
+    const ok = store.edit('inspector', (doc) => {
+      for (const a of plan.assignments) elementAt(doc, a.path)?.setAttribute(a.attr, a.name);
+      return undefined;
+    }, t('マクロ「{macro}」を割り当て', { macro: macro.name }));
     if (viaVba) await vba.refresh();
-    throw new Error(viaVba
-      ? t('呼び出し用の Sub は {module} に追加しましたが、その間に文書が変わったため、属性は付けませんでした。もう一度選び直してください', { module: app.settings.callbackModule })
-      : t('その間に文書が変わったため、属性は付けませんでした。もう一度選び直してください'));
-  }
-  const ok = store.edit('inspector', (doc) => {
-    for (const a of plan.assignments) elementAt(doc, a.path)?.setAttribute(a.attr, a.name);
-    return undefined;
-  }, t('マクロ「{macro}」を割り当て', { macro: macro.name }));
-  if (viaVba) await vba.refresh();
-  // 属性がすでに同じ名前だった（追加で名前だけ入れてあった）ときは、XML は変わらなくてよい
-  const unchanged = plan.assignments.every((a) => elementAt(store.doc, a.path)?.getAttribute(a.attr) === a.name);
-  if (!ok && !unchanged) throw new Error(viaVba ? t('呼び出し用の Sub は {module} に追加しましたが、XML を書き換えられませんでした', { module: app.settings.callbackModule }) : t('XML を書き換えられませんでした'));
-  const renamed = plan.renamed.length ? t('（名前が重なったため {list} にしました）', { list: plan.renamed.map(([a, b]) => `${a} → ${b}`).join(t('、')) }) : '';
-  if (viaVba) return t('「{macro}」を呼ぶ Sub（{names}）を {module} に追加して割り当てました{renamed}。Excel でブックを保存してください', { macro: macro.name, names, module: app.settings.callbackModule, renamed });
-  await navigator.clipboard.writeText(code).catch(() => undefined);
-  return t('呼び出し用の Sub（{names}）を割り当て、コードをクリップボードにコピーしました{renamed}。VBA の標準モジュールに貼り付けてください（{macro} が見つかる名前のとき）', { macro: macro.name, names, renamed });
+    // 属性がすでに同じ名前だった（追加で名前だけ入れてあった）ときは、XML は変わらなくてよい
+    const unchanged = plan.assignments.every((a) => elementAt(store.doc, a.path)?.getAttribute(a.attr) === a.name);
+    if (!ok && !unchanged) throw new Error(viaVba ? t('呼び出し用の Sub は {module} に追加しましたが、XML を書き換えられませんでした', { module: app.settings.callbackModule }) : t('XML を書き換えられませんでした'));
+    const renamed = plan.renamed.length ? t('（名前が重なったため {list} にしました）', { list: plan.renamed.map(([a, b]) => `${a} → ${b}`).join(t('、')) }) : '';
+    if (viaVba) return t('「{macro}」を呼ぶ Sub（{names}）を {module} に追加して割り当てました{renamed}。Excel でブックを保存してください', { macro: macro.name, names, module: app.settings.callbackModule, renamed });
+    await navigator.clipboard.writeText(code).catch(() => undefined);
+    return t('呼び出し用の Sub（{names}）を割り当て、コードをクリップボードにコピーしました{renamed}。VBA の標準モジュールに貼り付けてください（{macro} が見つかる名前のとき）', { macro: macro.name, names, renamed });
+  };
+  return viaVba ? queueVbaWrite(write) : write();
 }
 
 /** コールバックの状態から、呼び出し用の Sub を作って直せる候補を返す（直せなければ null）。 */

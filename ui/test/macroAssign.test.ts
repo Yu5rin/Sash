@@ -204,7 +204,10 @@ describe('assignMacro', () => {
   });
 
   it('VBA に同じ名前の Sub がすでにあれば、番号を付けて避ける', async () => {
-    cb.vba.modules = [MAIN, { name: 'modRibbon', type: 1, code: 'Public Sub Ribbon_btnCsv_onAction(control As IRibbonControl)\r\nEnd Sub\r\n' }];
+    const modules = [MAIN, { name: 'modRibbon', type: 1, code: 'Public Sub Ribbon_btnCsv_onAction(control As IRibbonControl)\r\nEnd Sub\r\n' }];
+    // 書く直前に読み直すので、読み取りも同じ中身を返す
+    invoke.mockImplementation(async (type: string) => (type === 'vba.read' ? { status: 'ok', modules } : true));
+    cb.vba.modules = modules;
     const macro = listMacros([MAIN]).find((m) => m.name === 'CSV出力')!;
     await cb.assignMacro([{ path: [0, 0, 0, 0, 0], attr: 'onAction' }], macro);
     expect(app.store!.doc.querySelector('[id="btnCsv"]')!.getAttribute('onAction')).toBe('Ribbon_btnCsv_onAction2');
