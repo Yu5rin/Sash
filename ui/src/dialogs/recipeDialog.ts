@@ -170,7 +170,30 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
   const store = app.store;
   const s = app.session;
   if (!store || !s) return '';
-  const inst = instantiate(recipe, store.doc, existingVbaNames());
+  // VBA を入れるかは、XML を書き換える前に聞く。順番待ちの中で「読み直す → 名前を決める → XML → VBA」を続けて行うため
+  let insertVba = false;
+  if (vba.canWrite && (recipe.vba.trim() || recipe.workbookVba || recipe.needsRibbon)) {
+    const r = await ask(t('VBA も挿入しますか？'), t(recipe.workbookVba ? 'レシピの VBA を {module} と ThisWorkbook の末尾に追加します。既存のコードは書き換えません。' : 'レシピの VBA を {module} の末尾に追加します。既存のコードは書き換えません。', { module: app.settings.callbackModule }), [
+      { value: 'insert', label: t('挿入する'), primary: true },
+      { value: 'copy', label: t('コピーだけ') },
+    ]);
+    insertVba = r === 'insert';
+  }
+  return insertVba ? queueVbaWrite(() => insertRecipe(recipe, store, s, true)) : insertRecipe(recipe, store, s, false);
+}
+
+async function insertRecipe(recipe: Recipe, store: NonNullable<typeof app.store>, s: NonNullable<typeof app.session>, insertVba: boolean): Promise<string> {
+  const switched = () => new Error(t('その間にファイルが切り替わったため、レシピは挿入しませんでした'));
+  if (app.store !== store || app.session !== s) throw switched();
+  let unreadable = '';
+  if (insertVba) {
+    // 同じ名前の Sub が 2 つ入らないよう、名前を決める直前に読み直す
+    await vba.refresh();
+    if (app.store !== store || app.session !== s) throw switched();
+    if (!vba.canWrite) unreadable = t('（VBA を読めなくなったので、VBA は入れていません）');
+  }
+  const existing = existingVbaNames();
+  const inst = instantiate(recipe, store.doc, existing);
 
   let onLoadName: string | null = null;
   const inserted = store.edit('canvas', (doc) => {
@@ -188,31 +211,24 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
   if (inst.workbookVbaConflicts.length) showConflicts(inst);
 
   let code = inst.vba;
-  if (onLoadName) code = generateStub({ name: onLoadName, expected: '', uses: [{ attr: 'onLoad', tag: 'customUI', id: 'customUI', path: [] }] }) + '\r\n' + code;
+  // onLoad の Sub が VBA にもうあれば（元に戻して入れ直したときなど）、雛形は足さずにそれを使う
+  const hasOnLoad = onLoadName !== null && [...existing].some((n) => n.toLowerCase() === onLoadName!.toLowerCase());
+  if (onLoadName && !hasOnLoad) code = generateStub({ name: onLoadName, expected: '', uses: [{ attr: 'onLoad', tag: 'customUI', id: 'customUI', path: [] }] }) + '\r\n' + code;
   const renamedAll = [...inst.renamed, ...inst.renamedProcedures];
   const renamedNote = renamedAll.length ? t('（重なる名前を {list} に変えました）', { list: renamedAll.map(([a, b]) => `${a}→${b}`).join(t('、')) }) : '';
   if (!code && !inst.workbookVba) return t('レシピ「{title}」を挿入しました{note}', { title: t(recipe.title), note: renamedNote });
 
-  if (vba.canWrite) {
-    const r = await ask(t('VBA も挿入しますか？'), t(inst.workbookVba ? 'レシピの VBA を {module} と ThisWorkbook の末尾に追加します。既存のコードは書き換えません。' : 'レシピの VBA を {module} の末尾に追加します。既存のコードは書き換えません。', { module: app.settings.callbackModule }), [
-      { value: 'insert', label: t('挿入する'), primary: true },
-      { value: 'copy', label: t('コピーだけ') },
-    ]);
-    if (r === 'insert') {
-      const added = await queueVbaWrite(async () => {
-        // 同じレシピを続けて入れたときなどに、同じ名前の Sub が 2 つ入らないよう、書く直前に読み直す
-        await vba.refresh();
-        if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
-        const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
-        if (parseProcedures({ name: '', type: 1, code }).some((p) => present.has(p.name.toLowerCase()))) return false;
-        const needsCore = recipe.needsRibbon && !vba.modules!.some((m) => m.name === RIBBON_HOLDER_MODULE_NAME);
-        if (needsCore) await vbaInvoke('vba.insert', { path: s.path, module: RIBBON_HOLDER_MODULE_NAME, code: RIBBON_HOLDER_MODULE, documentModule: false });
-        if (code) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
-        if (inst.workbookVba) await vbaInvoke('vba.insert', { path: s.path, module: 'ThisWorkbook', code: inst.workbookVba, documentModule: true });
-        await vba.refresh();
-        return true;
-      });
-      if (added) return t('レシピ「{title}」を XML と VBA に挿入しました{note}。Excel でブックを保存してください', { title: t(recipe.title), note: renamedNote });
+  if (insertVba && !unreadable) {
+    try {
+      const needsCore = recipe.needsRibbon && !vba.modules!.some((m) => m.name === RIBBON_HOLDER_MODULE_NAME);
+      if (needsCore) await vbaInvoke('vba.insert', { path: s.path, module: RIBBON_HOLDER_MODULE_NAME, code: RIBBON_HOLDER_MODULE, documentModule: false });
+      if (code) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
+      if (inst.workbookVba) await vbaInvoke('vba.insert', { path: s.path, module: 'ThisWorkbook', code: inst.workbookVba, documentModule: true });
+      await vba.refresh();
+      return t('レシピ「{title}」を XML と VBA に挿入しました{note}。Excel でブックを保存してください', { title: t(recipe.title), note: renamedNote });
+    } catch (e) {
+      // XML は入っているので、コードを見せて、足りない分を貼り付けられるようにする
+      unreadable = t('（VBA に入れられませんでした：{message}。一部が入っていないか確かめてから貼り付けてください）', { message: (e as Error).message });
     }
   }
   // モジュールごとに分けて持つ（コピー失敗時の画面で、貼り付け先ごとに［コピー］を出すため）
@@ -227,9 +243,9 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
   } catch {
     // コピーできなくても XML は入っているので、VBA は画面で見せる
     showCode(modules);
-    return t('レシピ「{title}」を挿入しました。VBA はコピーできなかったので、表示した内容を貼り付けてください', { title: t(recipe.title) });
+    return t('レシピ「{title}」を挿入しました。VBA はコピーできなかったので、表示した内容を貼り付けてください', { title: t(recipe.title) }) + unreadable;
   }
-  return t('レシピ「{title}」を挿入し、VBA をクリップボードにコピーしました{note}', { title: t(recipe.title), note: renamedNote });
+  return t('レシピ「{title}」を挿入し、VBA をクリップボードにコピーしました{note}', { title: t(recipe.title), note: renamedNote }) + unreadable;
 }
 
 function samePathOf(el: Element, path: readonly number[]): boolean {

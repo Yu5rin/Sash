@@ -165,7 +165,8 @@ async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[],
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
   // 先の挿入で入ったものを二重に入れないよう、書く直前に読み直す
   await vba.refresh();
-  if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  if (app.session !== s) throw new Error(t('その間にファイルが切り替わったため、VBA には書き込みませんでした'));
+  if (!vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
   const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
   const { targets, skipped } = stubTargets(statuses);
   // 作れない名前を黙って落とすと「挿入しました」と読めるので、数を伝える
@@ -400,7 +401,9 @@ export async function assignMacro(targets: readonly { path: Path; attr: string }
     if (viaVba) {
       // 先の挿入で入った名前を避けるため、書く直前に読み直す
       await vba.refresh();
-      if (app.session !== s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+      if (app.session !== s) throw new Error(t('その間にファイルが切り替わったため、VBA には書き込みませんでした'));
+      if (!vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+      if (store.syncError) throw new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
       if (!sameElements()) throw changed();
     }
     const replacing = new Set(elements.map((x) => x.el!.getAttribute(x.attr) ?? '').filter(Boolean));
