@@ -11,6 +11,7 @@ import { uiIcons } from '../icons';
 import { fuzzyScore } from '../catalog/catalog';
 import { ask, openModal } from './modal';
 import { t as tr } from '../i18n';
+import { chooseLibraryFolder } from '../libraryCount';
 
 export type LibraryPick = (icon: LibraryIconDetail) => void;
 
@@ -67,11 +68,25 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   opening = true;
   let data: { root: string; icons: LibraryIconDto[] };
   try {
-    data = await invoke('library.list');
-  } catch (e) {
-    toast?.((e as Error).message, 'error');
-    opts.onClose?.(false);
-    return;
+    for (;;) {
+      try {
+        data = await invoke('library.list');
+        break;
+      } catch (e) {
+        // 共有フォルダにつながらないときは、その場でやり直すか、保存先を選び直せるようにする
+        const answer = await ask<'retry' | 'folder' | 'close'>(tr('アイコンライブラリを開けません'), (e as Error).message, [
+          { value: 'retry', label: tr('再試行'), primary: true },
+          { value: 'folder', label: tr('保存先を変更') },
+          { value: 'close', label: tr('閉じる') },
+        ]);
+        if (answer === 'folder') {
+          await chooseLibraryFolder().catch((err: Error) => toast?.(err.message, 'error'));
+        } else if (answer !== 'retry') {
+          opts.onClose?.(false);
+          return;
+        }
+      }
+    }
   } finally {
     opening = false;
   }

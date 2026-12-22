@@ -158,20 +158,20 @@ describe('画像の画素の集計', () => {
 });
 
 describe('テーマで見えにくいアイコンと、大きすぎる画像', () => {
-  const stats = (over: Partial<PixelStats>): PixelStats => ({ width: 32, height: 32, opaque: 400, total: 1024, meanLuma: 128, darkShare: 0.2, lightShare: 0.2, hasTransparency: true, solidBackground: null, ...over });
+  const stats = (over: Partial<PixelStats>): PixelStats => ({ width: 32, height: 32, opaque: 400, total: 1024, meanLuma: 128, meanLuminance: 0.22, darkShare: 0.2, lightShare: 0.2, hasTransparency: true, solidBackground: null, ...over });
   const info = (over: Partial<ImageInfo> = {}, st?: Partial<PixelStats>): ImageInfo => ({ bytes: 1000, width: 32, height: 32, ...(st ? { stats: stats(st) } : {}), ...over });
   const btn = (img: string) => `<tab id="t" label="T"><group id="g" label="G"><button id="b${img}" label="${img}" image="${img}"/></group></tab>`;
   const d = doc(`<tab id="t" label="T"><group id="g" label="G">${['dark', 'light', 'whiteBg', 'colorful', 'big', 'heavy'].map((img) => `<button id="b${img}" label="${img}" image="${img}"/>`).join('')}</group></tab>`);
   const ids = ['dark', 'light', 'whiteBg', 'colorful', 'big', 'heavy', 'unused'];
   const images = new Map<string, ImageInfo>([
-    ['dark', info({}, { meanLuma: 10, darkShare: 0.98 })],
+    ['dark', info({}, { meanLuma: 10, meanLuminance: 0.003, darkShare: 0.98 })],
     ['light', info({}, { meanLuma: 245, lightShare: 0.97 })],
     ['whiteBg', info({}, { solidBackground: 'light', hasTransparency: false })],
     ['colorful', info({}, { meanLuma: 110 })],
     ['big', info({ width: 128, height: 128 })],
     ['heavy', info({ bytes: 80 * 1024 })],
     // 使っていない画像は、ここでは見ない（「使っていない画像」の分類に出る）
-    ['unused', info({ width: 512, height: 512 }, { meanLuma: 0, darkShare: 1 })],
+    ['unused', info({ width: 512, height: 512 }, { meanLuma: 0, meanLuminance: 0, darkShare: 1 })],
   ]);
   const s = collectChecks(input(d, { images, imageIds: ids }));
 

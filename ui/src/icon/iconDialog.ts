@@ -371,8 +371,10 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       row('タグ', libraryTags)),
   );
 
+  const noSource = h('p', { class: 'muted small icon-no-source' }, tr('画像を選ぶと、ここに加工の設定が出ます。'));
+
   // 左の列は、結果（プレビュー）を一番上に置く。設定を変える右の列から目が離れないように
-  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right', tabindex: 0, role: 'group', 'aria-label': tr('加工の設定') }, controls));
+  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right', tabindex: 0, role: 'group', 'aria-label': tr('加工の設定') }, noSource, controls));
   const title = target ? tr('アイコンを作る：{name}', { name: el!.getAttribute('id') ?? el!.localName }) : tr('アイコンを作る');
   const modal = openModal(title, content, {
     wide: true,
@@ -649,6 +651,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
       const { openPaintDialog } = await import('./paint/paintDialog');
       openPaintDialog({
         controlLabel: el?.getAttribute('label') ?? undefined,
+        title: el?.getAttribute('label') || undefined,
         canvas,
         pixels,
         ...(layers ? { layers } : {}),
@@ -815,12 +818,12 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
     );
   }
 
-  /** 画像を読み込むまでは、右の設定を薄くして触れないようにする（読み込む前に動かしても何も起きないため）。 */
+  /** 画像を選ぶまでは、右の設定を出さない（動かしても何も起きないものを並べない）。 */
   function updateEnabled(): void {
     const on = source !== null;
-    controls.classList.toggle('disabled', !on);
-    controls.inert = !on;
-    controls.setAttribute('aria-disabled', String(!on));
+    controls.hidden = !on;
+    noSource.hidden = on;
+    keySwatch.hidden = !on || !opts.transparent;
     // 切り抜きを解除は、切り抜いたときだけ使える
     cropReset.disabled = !opts.crop;
   }

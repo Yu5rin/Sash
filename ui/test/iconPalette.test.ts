@@ -1,7 +1,7 @@
 // アイコンの色のパレット（0.3.1）：データ（色相ごとの 5 段と Office の標準の色）・入力のそろえ方・沈む色の判定・画面部品とキーボード。
 import { describe, expect, it } from 'vitest';
 import { missingKeys } from '../src/i18n';
-import { analyzePixels, lumaOf, SINK_DARK_LUMA, SINK_LIGHT_LUMA, sinkOfColor } from '../src/imageStats';
+import { analyzePixels, lumaOf, sinksOnDark, SINK_LIGHT_LUMA, sinkOfColor } from '../src/imageStats';
 import { buildColorPalette, colorLabel } from '../src/fluent/colorPalette';
 import {
   allPaletteColors, legibility, normalizeHex, paletteGrid, paletteName, PALETTE_COLUMNS, PALETTE_HUES, pushRecent,
@@ -76,25 +76,25 @@ describe('色の入力', () => {
 });
 
 describe('リボンの上での見え方（配布前チェックと同じ基準）', () => {
-  it('暗い色は黒いテーマで、淡い色は白いテーマで沈む。既定のグレーと中間色は沈まない', () => {
+  it('暗い色は黒いテーマで、淡い色は白いテーマで沈む。#424242 は黒いテーマで沈み、中間色は沈まない', () => {
     expect(legibility('#000000')).toBe('dark');
     expect(legibility('#691411')).toBe('dark');
     expect(legibility('#ffff00')).toBe('light');
     expect(legibility('#fbe3a7')).toBe('light');
-    expect(legibility('#424242')).toBe('ok');
+    expect(legibility('#424242')).toBe('dark');
+    expect(legibility('#ff0000')).toBe('ok');
     expect(legibility('#217346')).toBe('ok');
     expect(legibility('#0f6cbd')).toBe('ok');
     expect(sinkOfColor('nope')).toBeNull();
   });
 
-  it('判定は、画像の画素を集計する配布前チェックの基準（平均の明るさ 60 未満・215 超）と、パレットの全色で一致する', () => {
-    expect(SINK_DARK_LUMA).toBe(60);
+  it('判定は、画像の画素を集計する配布前チェックの基準（暗い背景とのコントラスト 2:1 未満・明るさ 215 超）と、パレットの全色で一致する', () => {
     expect(SINK_LIGHT_LUMA).toBe(215);
     for (const c of allPaletteColors()) {
       const px = new Uint8ClampedArray(8 * 8 * 4);
       for (let i = 0; i < 64; i++) px.set([parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16), 255], i * 4);
       const st = analyzePixels(px, 8, 8);
-      const checkDark = st.meanLuma < SINK_DARK_LUMA && st.darkShare >= 0.85;
+      const checkDark = sinksOnDark(st.meanLuminance) && st.darkShare >= 0.85;
       const checkLight = st.meanLuma > SINK_LIGHT_LUMA && st.lightShare >= 0.85;
       expect(legibility(c) === 'dark', `${c} 暗`).toBe(checkDark);
       expect(legibility(c) === 'light', `${c} 明`).toBe(checkLight);
@@ -193,7 +193,7 @@ describe('パレットの画面部品', () => {
   });
 
   it('沈む色を選ぶと、その旨のメモを出す。見える色なら見えると出す', () => {
-    const p = make('#424242');
+    const p = make('#217346');
     const note = p.el.querySelector<HTMLElement>('.cp-note')!;
     expect(note.textContent).toContain('どちらの Office のテーマでも見えます');
     expect(note.dataset['sink']).toBeUndefined();

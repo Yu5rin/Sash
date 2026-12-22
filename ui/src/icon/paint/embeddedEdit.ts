@@ -178,7 +178,7 @@ export function freeImageName(base: string, taken: ReadonlySet<string>): string 
 let open = false;
 
 /** ペイント画面を開く。onDone が false を返すと、画面は閉じずに残る（確認で「戻る」を選んだとき）。 */
-function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; layers?: ChunkLayers; name: string; onDone: (px: Pixels, canvas: CanvasSize, layers: ChunkLayers | null, untouched: boolean) => Promise<boolean> }): void {
+function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; layers?: ChunkLayers; name: string; title?: string; onDone: (px: Pixels, canvas: CanvasSize, layers: ChunkLayers | null, untouched: boolean) => Promise<boolean> }): void {
   open = true;
   openPaintDialog({
     canvas: opts.canvas,
@@ -186,11 +186,20 @@ function openPaint(opts: { pixels: Pixels; canvas: CanvasSize; layers?: ChunkLay
     ...(opts.layers ? { layers: opts.layers } : {}),
     // 埋め込み画像の編集では、保存するのはキャンバスと同じ大きさの PNG なので、「出力」の大きさは出さない
     name: opts.name,
+    ...(opts.title ? { title: opts.title } : {}),
     onDone: (r) => opts.onDone(r.pixels, r.canvas, r.layers, r.untouched),
     onClose: () => {
       open = false;
     },
   });
+}
+
+/** ペイントの題に出す名前。入口の要素、なければこの画像を使う唯一の要素のラベル。決められなければ画像の id。 */
+function shownTitle(doc: Document, id: string, target: Path | null): string {
+  const el = target ? elementAt(doc, target) : null;
+  if (el?.getAttribute('image') === id) return el.getAttribute('label') || id;
+  const users = [...doc.getElementsByTagName('*')].filter((e) => e.getAttribute('image') === id);
+  return (users.length === 1 && users[0]!.getAttribute('label')) || id;
 }
 
 /** 大きさや形が変わるときの確認。続けてよければ true。 */
@@ -250,6 +259,7 @@ export async function editEmbeddedImage(id: string, target: Path | null): Promis
     canvas: fit.canvas,
     ...(layers ? { layers } : {}),
     name: id,
+    title: shownTitle(store.doc, id, target),
     onDone: async (px, canvas, doneLayers, untouched) => {
       const live = app.store;
       if (!live) return true;

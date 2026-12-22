@@ -13,7 +13,8 @@ import {
   type FluentIcon, type FluentVariant, type IconSet,
 } from './fluent';
 import { CATEGORIES } from './iconCategories';
-import { buildColorPalette } from './colorPalette';
+import { buildColorPalette, sinkText } from './colorPalette';
+import { legibility } from './iconPalette';
 import { normalizeHex, pushRecent } from './iconPalette';
 import { buildIndex, relatedConcepts, searchIconSet, type IconHit, type SearchResult } from './iconSearch';
 
@@ -81,6 +82,9 @@ export function openFluentPicker(onPick: (pick: FluentPick) => void, opts: Fluen
   return openOnce('fluent-icons', () => build(onPick, opts)).then(() => undefined);
 }
 
+/** 畳んだときに出すカテゴリのチップの数（「すべて」を含む）。 */
+export const CHIPS_SHOWN = 7;
+
 function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): void {
   const state = loadRemembered();
   let category = 'all';
@@ -103,13 +107,28 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
   // 色：右の欄にパレット（色相ごと・Office の標準の色・最近使った色・#RRGGBB の入力）を常に出す。以前の 6 色（既定のグレー・Excel の緑・青・赤・オレンジ・黒）もパレットの中にある
   const palette = buildColorPalette({ value: state.color, recent: state.recent, onPick: (c) => setColor(c) });
 
+  // 色は 75 色あるので、初めは畳み、今の色だけを見せる
+  const colorNow = h('span', { class: 'swatch fluent-color-now' });
+  colorNow.style.background = state.color;
+  // 畳んだままでも、沈む色は分かるようにする
+  const colorSink = h('span', { class: 'fluent-color-sink' });
+  const showColorSink = (c: string): void => {
+    const sink = legibility(c);
+    colorSink.textContent = sink === 'ok' ? '' : t(sinkText(sink));
+  };
+  showColorSink(state.color);
+  const colorBox = h('details', { class: 'fluent-color' }, h('summary', null, t('色を選ぶ'), colorNow, colorSink), palette.el);
+
   // カテゴリのチップ。件数は、今の検索語・出どころ・スタイルで絞った結果の中の数（チップを押す前に、どこに何があるか分かるように）
   const chipDefs = [{ id: 'all', ja: 'すべて' }, ...CATEGORIES];
   const chips = chipDefs.map((c) =>
     h('button', { type: 'button', class: 'fluent-chip', dataset: { category: c.id }, 'aria-pressed': String(c.id === category), onclick: () => setCategory(c.id) },
       h('span', null, t(c.ja)), h('span', { class: 'fluent-chip-count' })),
   );
-  const chipRow = h('div', { class: 'fluent-chips', role: 'group', 'aria-label': t('カテゴリで絞り込む') }, chips);
+  // カテゴリは多いので、初めは一部だけ出す（選んでいるものは、畳んでも残す）
+  let allChips = false;
+  const moreChips = h('button', { type: 'button', class: 'fluent-chip fluent-chip-more', 'aria-expanded': 'false', onclick: () => { allChips = !allChips; renderChips(); } });
+  const chipRow = h('div', { class: 'fluent-chips', role: 'group', 'aria-label': t('カテゴリで絞り込む') }, chips, moreChips);
 
   const grid = h('div', { class: 'fluent-grid', role: 'listbox', 'aria-label': t('アイコンの一覧'), tabIndex: -1 });
   const more = h('button', { type: 'button', class: 'small fluent-more', hidden: true, onclick: () => renderMore() });
@@ -125,7 +144,7 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
     previewName,
     previewRow,
     h('p', { class: 'muted small' }, opts.note ?? t('「使う」を押すとアイコンエディタが開き、出力サイズの PNG にして設定します。バッジなどの加工もそこでできます。')),
-    palette.el,
+    colorBox,
   );
 
   const useButton = h('button', { type: 'button', class: 'primary', disabled: true, onclick: () => confirm() }, opts.useLabel ?? t('使う'));
@@ -190,7 +209,8 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
 
   /** チップの件数と押された状態を、今の結果に合わせる。 */
   function renderChips(): void {
-    for (const chip of chips) {
+    let folded = 0;
+    for (const [i, chip] of chips.entries()) {
       const id = chip.dataset['category']!;
       const n = id === 'all' ? (result?.total ?? 0) : (result?.counts[id] ?? 0);
       const countEl = chip.querySelector<HTMLElement>('.fluent-chip-count')!;
@@ -199,8 +219,14 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
       chip.setAttribute('aria-pressed', String(on));
       chip.classList.toggle('active', on);
       // 件数が 0 のチップは隠す（選んでいるものは、外せるよう残す）。検索語に関係のないカテゴリが並んで、場所を取らないように
-      chip.hidden = !on && result !== null && n === 0;
+      const empty = !on && result !== null && n === 0;
+      const extra = !on && !empty && i >= CHIPS_SHOWN;
+      if (extra) folded++;
+      chip.hidden = empty || (extra && !allChips);
     }
+    moreChips.hidden = folded === 0;
+    moreChips.setAttribute('aria-expanded', String(allChips));
+    moreChips.textContent = allChips ? t('カテゴリを畳む') : t('ほか {n} 件', { n: folded });
   }
 
   function render(): void {
@@ -317,6 +343,8 @@ function build(onPick: (pick: FluentPick) => void, opts: FluentPickerOptions): v
   }
 
   function setColor(c: string): void {
+    colorNow.style.background = c;
+    showColorSink(c);
     state.color = safeColor(c);
     saveRemembered(state);
     palette.setValue(state.color);

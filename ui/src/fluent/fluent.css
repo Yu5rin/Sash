@@ -47,3 +47,12 @@
   .fluent-main { flex-direction: column; }
   .fluent-preview { width: auto; }
 }
+
+/* 色の欄は畳み、今の色だけを見出しに出す */
+.fluent-color > summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; font-size: var(--fs-sm); padding: 2px 0; }
+.fluent-color[open] > summary { margin-bottom: var(--sp-2); }
+.fluent-color-now { forced-color-adjust: none; }
+.fluent-chips button.fluent-chip-more { border-style: dashed; }
+.fluent-chips button.fluent-chip[hidden] { display: none; }
+.fluent-color > summary { flex-wrap: wrap; }
+.fluent-color-sink { color: var(--warning-text); font-size: var(--fs-xs); }

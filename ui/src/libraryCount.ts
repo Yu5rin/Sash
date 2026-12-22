@@ -4,6 +4,7 @@
 // 保存・削除・保存先の変更のあとは invalidateLibraryCount() で捨てて取り直す。
 // 取れなかったとき（ホストなし・共有フォルダにつながらない）は「分からない」とし、入口は無効にしない（0 件と確定したときだけ無効）。
 
+import { app } from './app';
 import { invoke } from './bridge';
 import { notify } from './clipboard';
 import { t } from './i18n';
@@ -127,4 +128,12 @@ export function bindLibraryChoice(btn: HTMLButtonElement, enabledTitle: string, 
     if (!btn.isConnected) off();
   });
   void refreshLibraryCount();
+}
+
+/** 保存先を選び直す（設定画面と、一覧を開けなかったときの画面で使う）。選ばなければ false。 */
+export async function chooseLibraryFolder(): Promise<boolean> {
+  if (!(await invoke('library.chooseFolder'))) return false;
+  invalidateLibraryCount();
+  app.settings = await invoke('settings.get');
+  return true;
 }

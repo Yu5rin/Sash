@@ -1,7 +1,7 @@
 /* ペイント画面（描いて編集）。色・大きさ・角丸はアプリのトークンだけを使う（SPEC §22.7）。市松模様とグリッド・選択の点線は canvas の中で描く。 */
 
 .paint-editor { display: flex; flex-direction: column; gap: var(--sp-2); height: 100%; min-height: 0; }
-.paint-top { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); min-height: var(--ctl-h-xl); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border); }
+.paint-top { position: sticky; top: 0; z-index: 3; background: var(--surface); display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); min-height: var(--ctl-h-xl); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border); }
 .paint-group { display: flex; align-items: center; gap: var(--sp-1); }
 .paint-group .icon-button { min-width: var(--ctl-h); min-height: var(--ctl-h); font-size: var(--fs-md); }
 .paint-group select { min-width: 64px; }
@@ -64,7 +64,8 @@
 .paint-status { display: flex; align-items: center; gap: var(--sp-3); flex: 1; min-width: 0; }
 .modal footer .paint-status .icon-button { min-width: var(--ctl-h); }
 .paint-coords { min-width: 150px; white-space: nowrap; }
-.paint-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 狭い幅でも読めるよう 2 行まで折り返す。高さは 2 行分を常に取り、道具を替えても下の帯が動かないようにする */
+.paint-hint { min-width: 0; flex: 1; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; min-height: 2.7em; font-size: var(--fs-xs); }
 
 .paint-slider { display: grid; grid-template-columns: 52px minmax(0, 1fr) 54px; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
 .paint-slider-label { color: var(--text-subtle); font-size: var(--fs-xs); }
@@ -104,7 +105,7 @@
 .paint-size-label { font-size: var(--fs-xs); color: var(--text-subtle); }
 .paint-presets { display: flex; flex-wrap: wrap; gap: 2px; }
 .paint-preset { min-width: 26px; height: var(--ctl-h); padding: 0 var(--sp-1); font-size: var(--fs-sm); }
-.paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--text); font-weight: 600; }
 .paint-preset:focus-visible, .paint-smooth-btn:focus-visible, .paint-lock:focus-visible, .paint-step:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .paint-size-fine { display: flex; align-items: center; gap: 2px; }
 .paint-size-fine input[type="range"] { width: 56px; }
@@ -118,6 +119,7 @@
 .paint-axis { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .paint-axis-field { display: inline-flex; align-items: center; gap: 2px; }
 .paint-axis-field input { width: 56px; }
+.paint-axis[hidden], .paint-axis-field[hidden] { display: none; }
 .paint-lock { white-space: nowrap; }
 @media (forced-colors: active) {
   .paint-preset[aria-pressed="true"], .paint-smooth-btn[aria-pressed="true"], .paint-lock[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
@@ -144,7 +146,7 @@
 .paint-place-settings { flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .paint-place-field { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .paint-place-num { width: 56px; }
-.paint-place-btn[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); font-weight: 600; }
+.paint-place-btn[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--text); font-weight: 600; }
 .paint-place-note { color: var(--text-subtle); min-width: 0; }
 .paint-place-note.warn { color: var(--warning-text); }
 .paint-place-note:empty { display: none; }
@@ -188,4 +190,9 @@
   .paint-swatch-fill, .paint-mini-swatch, .paint-used button.paint-used-swatch, .paint-previews .icon-preview { forced-color-adjust: none; }
   .paint-mini-swatch, .paint-used button.paint-used-swatch { border-color: CanvasText; }
   .paint-used button.paint-used-swatch:focus-visible { outline-color: Highlight; }
+}
+
+/* 幅が狭いときは下の帯の横が足りないので、ヒントは 3 行まで出す */
+@media (max-width: 900px) {
+  .paint-hint { -webkit-line-clamp: 3; min-height: 4.05em; }
 }

@@ -1,9 +1,9 @@
 // 設定画面。左に分類、右にその分類の設定を並べる 2 段組みにする。
 // 変えたらすぐに保存し、右上に「保存しました」と小さく出す（保存ボタンを押し忘れて失う、をなくすため）。
 
-import { invalidateLibraryCount } from '../libraryCount';
+import { chooseLibraryFolder } from '../libraryCount';
 import { app } from '../app';
-import { invoke, type Settings } from '../bridge';
+import type { Settings } from '../bridge';
 import { openModal, openOnce } from '../dialogs/modal';
 import { h, svg } from '../dom';
 import { lang, t, type Lang } from '../i18n';
@@ -119,10 +119,7 @@ async function build(start: CategoryId): Promise<void> {
           h('span', { class: 'path-text', title: s.iconLibraryPath }, s.iconLibraryPath),
           h('button', { type: 'button', class: 'small', onclick: async () => {
             try {
-              const p = await invoke('library.chooseFolder');
-              if (!p) return;
-              invalidateLibraryCount();
-              app.settings = await invoke('settings.get');
+              if (!(await chooseLibraryFolder())) return;
               flashSaved();
               show('icons');
             } catch (e) {

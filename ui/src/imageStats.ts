@@ -13,6 +13,8 @@ export interface PixelStats {
   total: number;
   /** 不透明な画素の明るさ（0〜255）の平均。 */
   meanLuma: number;
+  /** 不透明な画素の相対輝度の平均（暗い背景に沈むかの判定に使う）。 */
+  meanLuminance: number;
   /** 不透明な画素のうち、暗い（明るさ 80 未満）ものの割合。 */
   darkShare: number;
   /** 不透明な画素のうち、明るい（明るさ 190 超）ものの割合。 */
@@ -37,8 +39,23 @@ export function lumaOf(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** 単色の画像が「暗いテーマで沈む」と見なす明るさ（平均がこれ未満）。配布前チェック（distributionCheck.ts）と、色の選び方（fluent/iconPalette.ts）が同じ値を使う。 */
-export const SINK_DARK_LUMA = 60;
+/**
+ * 「暗いテーマで沈む」の基準：暗い背景（プレビューの #2b2b2b）とのコントラストが 2:1 未満。
+ * 明るさの閾値では #424242（1.4:1）が通り、純赤（3.5:1）が沈むと出たため、コントラストで決める。
+ * 配布前チェック（distributionCheck.ts）・リボンでの見え方・色の選び方が同じ判定を使う。
+ */
+export const SINK_DARK_CONTRAST = 2;
+const DARK_BACKGROUND_LUMINANCE = 0.0242;
+
+/** sRGB の相対輝度（WCAG）。 */
+export function relativeLuminance(r: number, g: number, b: number): number {
+  const c = (v: number) => (v <= 10.31 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
+}
+
+export function sinksOnDark(luminance: number): boolean {
+  return (luminance + 0.05) / (DARK_BACKGROUND_LUMINANCE + 0.05) < SINK_DARK_CONTRAST;
+}
 /** 単色の画像が「明るいテーマで沈む」と見なす明るさ（平均がこれ超）。 */
 export const SINK_LIGHT_LUMA = 215;
 
@@ -46,8 +63,8 @@ export const SINK_LIGHT_LUMA = 215;
 export function sinkOfColor(hex: string): 'dark' | 'light' | null {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
   if (!m) return null;
-  const l = lumaOf(parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16));
-  return l < SINK_DARK_LUMA ? 'dark' : l > SINK_LIGHT_LUMA ? 'light' : null;
+  const [r, g, b] = [parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16)];
+  return sinksOnDark(relativeLuminance(r, g, b)) ? 'dark' : lumaOf(r, g, b) > SINK_LIGHT_LUMA ? 'light' : null;
 }
 
 /** RGBA の画素列（1 画素 4 つ）から集計する。 */
@@ -55,6 +72,7 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
   const total = width * height;
   let opaque = 0;
   let lumaSum = 0;
+  let luminanceSum = 0;
   let dark = 0;
   let light = 0;
   let transparent = false;
@@ -65,7 +83,9 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
     const l = lumaOf(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
     opaque++;
     lumaSum += l;
-    if (l < 80) dark++;
+    const luminance = relativeLuminance(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
+    luminanceSum += luminance;
+    if (sinksOnDark(luminance)) dark++;
     else if (l > 190) light++;
   }
   const corner = (x: number, y: number) => {
@@ -87,6 +107,7 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
     opaque,
     total,
     meanLuma: opaque ? lumaSum / opaque : 0,
+    meanLuminance: opaque ? luminanceSum / opaque : 0,
     darkShare: opaque ? dark / opaque : 0,
     lightShare: opaque ? light / opaque : 0,
     hasTransparency: transparent,
