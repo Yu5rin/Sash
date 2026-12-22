@@ -69,4 +69,11 @@ describe('レシピの VBA の挿入', () => {
     expect(count(std, 'Ribbon_btnR_onAction')).toBe(1);
     expect(count(std, 'Ribbon_btnR2_onAction')).toBe(1);
   });
+
+  it('確認の画面を閉じたら、XML にも VBA にも入れない', async () => {
+    ask.mockResolvedValue(null);
+    await applyRecipe(RECIPE);
+    expect(app.store!.doc.querySelector('[id="btnR"]')).toBeNull();
+    expect(std).toBe('');
+  });
 });
