@@ -65,7 +65,7 @@
 .modal footer .paint-status .icon-button { min-width: var(--ctl-h); }
 .paint-coords { min-width: 150px; white-space: nowrap; }
 /* 狭い幅でも読めるよう 2 行まで折り返す。高さは 2 行分を常に取り、道具を替えても下の帯が動かないようにする */
-.paint-hint { min-width: 0; flex: 1; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; min-height: 2.7em; font-size: var(--fs-xs); }
+.paint-hint { min-width: 0; flex: 1; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; min-height: 2.5em; font-size: var(--fs-2xs); }
 
 .paint-slider { display: grid; grid-template-columns: 52px minmax(0, 1fr) 54px; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
 .paint-slider-label { color: var(--text-subtle); font-size: var(--fs-xs); }
@@ -194,7 +194,7 @@
 
 /* 幅が狭いときは下の帯の横が足りないので、ヒントは 3 行まで出す */
 @media (max-width: 900px) {
-  .paint-hint { -webkit-line-clamp: 3; min-height: 4.05em; }
+  .paint-hint { -webkit-line-clamp: 3; min-height: 3.75em; }
 }
 
 /* 画面が低い（表示の拡大率が高い）と本体がはみ出すので、マウスでもスクロールできるようにする */
