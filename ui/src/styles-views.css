@@ -582,7 +582,9 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 .rb-tab-more[hidden] { display: none; }
 
 /* C-6：無効のボタンは、押されている（active）印も無効の色にする（幅「自由」のとき、使えない「全体」が選択色のまま見えるため） */
-.segmented button[disabled].active, .segmented button:disabled.active { background: var(--surface); color: var(--text-disabled); font-weight: 400; box-shadow: none; }
+.segmented button[disabled].active, .segmented button:disabled.active { background: var(--surface); color: var(--text-disabled); font-weight: 400; }
+/* 選択の枠を消すのはキャンバスの見出しだけ（ペイントと共通の切り替えの見た目は変えない） */
+.cv-header .segmented button:disabled.active { box-shadow: none; }
 
 /* I-1：1 属性を 1 段（約 32px）にする。「固定 | VBA」は入力欄の右端の小さな切り替えボタン 1 個 */
 .insp-row.has-mode > .insp-value { display: flex; align-items: flex-start; gap: var(--sp-1); }
