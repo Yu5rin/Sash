@@ -12,7 +12,7 @@
 .paint-settings input[type="range"] { width: 120px; }
 .paint-tol-value { min-width: 28px; text-align: right; font-size: var(--fs-xs); color: var(--text-subtle); }
 
-.paint-main { display: grid; grid-template-columns: 84px minmax(0, 1fr) 300px; gap: var(--sp-3); flex: 1; min-height: 0; }
+.paint-main { display: grid; grid-template-columns: 84px minmax(0, 1fr) 324px; gap: var(--sp-3); flex: 1; min-height: 0; }
 
 .paint-tools { display: grid; grid-template-columns: repeat(2, 38px); grid-auto-rows: 38px; gap: var(--sp-1); align-content: start; }
 .paint-tools button.paint-tool { width: 38px; height: 38px; min-width: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border-color: transparent; }
@@ -182,3 +182,10 @@
 
 .paint-layer-switch[hidden] { display: none; }
 .paint-layer-select { max-width: 150px; min-width: 0; height: 22px; min-height: 0; padding-block: 0; }
+
+/* ハイコントラスト：色と実寸の見本は、色を残す */
+@media (forced-colors: active) {
+  .paint-swatch-fill, .paint-mini-swatch, .paint-used button.paint-used-swatch, .paint-previews .icon-preview { forced-color-adjust: none; }
+  .paint-mini-swatch, .paint-used button.paint-used-swatch { border-color: CanvasText; }
+  .paint-used button.paint-used-swatch:focus-visible { outline-color: Highlight; }
+}

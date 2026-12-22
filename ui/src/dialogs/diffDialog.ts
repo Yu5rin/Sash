@@ -132,6 +132,8 @@ export function openDiffViews(opts: DiffOptions): void {
   editor = monaco.editor.createDiffEditor(host, {
     readOnly: true,
     originalEditable: false,
+    originalAriaLabel: t('比べる左側の XML'),
+    modifiedAriaLabel: t('比べる右側の XML'),
     automaticLayout: true,
     renderSideBySide: true,
     // 既定では、幅が足りないと自動で 1 列に切り替わる。ダイアログを広げたので、左右に並べる（1100px 未満の窓では、窓に収めるために 1 列でよい）

@@ -1,7 +1,8 @@
 /* アイコンの色のパレット（アイコン集のダイアログと、アイコンエディタが使う）。色はアプリのテーマの変数だけを使い、明暗どちらでも見分けられるようにする。 */
 
 .cp { display: flex; flex-direction: column; gap: var(--sp-2); }
-.cp-group { display: grid; gap: 4px; }
+/* 見本は 18px なので、中心の間隔が 24px 以上になるようにすき間を取る（WCAG 2.5.8） */
+.cp-group { display: grid; gap: 6px; }
 .cp-hues { grid-template-columns: repeat(13, 18px); }
 .cp-standard { grid-template-columns: repeat(10, 18px); }
 .cp-recent { grid-template-columns: repeat(8, 18px); }
@@ -34,3 +35,11 @@
 .icon-palette { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); overflow-x: auto; }
 .icon-palette[hidden] { display: none; }
 .icon-options button.icon-palette-toggle { min-width: 0; padding: 0 6px; }
+
+/* ハイコントラスト：色見本は色そのものが情報なので、システムの色に置き換えさせない。枠と選択の輪はシステムの色にする */
+@media (forced-colors: active) {
+  .cp button.cp-swatch, .cp-current, .cp-legend i { forced-color-adjust: none; }
+  .cp button.cp-swatch, .cp-current { border-color: CanvasText; }
+  .cp button.cp-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px CanvasText; }
+  .cp button.cp-swatch:focus-visible, .cp button.cp-swatch[aria-pressed="true"]:focus-visible { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px Highlight; }
+}

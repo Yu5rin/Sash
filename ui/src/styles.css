@@ -659,7 +659,7 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .rb-tab { padding: 5px 12px; border: 1px solid transparent; border-bottom: none; border-radius: var(--radius-md) var(--radius-md) 0 0; cursor: pointer; white-space: nowrap; user-select: none; }
 .rb-tab:hover { background: var(--surface-3); }
 .rb-tab.file { color: var(--text-muted); cursor: default; }
-.rb-tab.builtin { color: var(--placeholder); }
+.rb-tab.builtin { color: var(--text-subtle); }
 .rb-tab.active { background: var(--ribbon-surface); border-color: var(--border); color: var(--ribbon-text); font-weight: 600; }
 .rb-tab.selected { outline: 2px solid var(--select); outline-offset: -2px; }
 .rb-body {

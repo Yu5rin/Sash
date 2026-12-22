@@ -64,3 +64,14 @@
 .dist-item.static .dist-detail { flex-basis: 100%; margin-left: 0; padding-left: 22px; max-width: none; white-space: normal; }
 .dist-item.static .dist-text { flex: 1; min-width: 0; }
 .dist-item.static { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+
+/* 透過色の見本と、明るい地・暗い地の見本は、色を残す */
+@media (forced-colors: active) {
+  .swatch, .icon-preview { forced-color-adjust: none; }
+}
+
+/* XML エディタでは Tab が字下げになるので、抜け方を焦点がある間だけ示す */
+.xml-leave-hint { display: none; position: absolute; right: var(--sp-4); bottom: var(--sp-3); z-index: 5; pointer-events: none; padding: 2px var(--sp-2); font-size: var(--fs-2xs); color: var(--text-subtle); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.xml-pane:focus-within .xml-leave-hint { display: block; }
+/* 英語では長いので、折り返す */
+.insp-quick button { white-space: normal; padding-block: 2px; }

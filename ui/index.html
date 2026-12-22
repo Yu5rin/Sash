@@ -12,6 +12,7 @@
     <div id="app">
       <header class="titlebar">
         <!-- アイコンと「Sash」は Windows のタイトルバーに出るので、ここには置かない（二重に並ぶため） -->
+        <h1 class="sr-only">Sash</h1>
         <div id="menubar"></div>
         <div class="title-center">
           <span id="file-chip" class="file-chip" hidden>
@@ -52,13 +53,14 @@
       <div class="splitter v" data-splitter="left" style="grid-area: sl" aria-label="パレットとツリーの幅" title="ドラッグで幅を変更、ダブルクリックで畳む" data-i18n-title="ドラッグで幅を変更、ダブルクリックで畳む"></div>
 
       <main class="pane center">
-        <section class="canvas-pane" aria-label="キャンバス">
+        <section class="canvas-pane">
           <div id="canvas" tabindex="0" data-pane="canvas" aria-label="キャンバス"></div>
         </section>
         <div class="splitter h" data-splitter="top" aria-label="キャンバスの高さ" title="ドラッグで高さを変更、ダブルクリックで畳む" data-i18n-title="ドラッグで高さを変更、ダブルクリックで畳む"></div>
         <section class="xml-pane" aria-label="XML エディタ（F6 で次のペインへ）" data-pane="xml">
           <div class="xml-status" id="xml-status" hidden></div>
           <div id="xml-editor"></div>
+          <div class="xml-leave-hint" aria-hidden="true" data-i18n="Esc でキャンバスへ、F6 で次のペインへ">Esc でキャンバスへ、F6 で次のペインへ</div>
         </section>
       </main>
 

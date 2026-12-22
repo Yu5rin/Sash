@@ -23,6 +23,10 @@ export const en: Readonly<Record<string, string>> = {
   'キャンバス': 'Canvas',
   'XML エディタ': 'XML editor',
   'インスペクタ': 'Inspector',
+  '比べる左側の XML': 'XML on the left side',
+  '比べる右側の XML': 'XML on the right side',
+  'Esc でキャンバスへ、F6 で次のペインへ': 'Esc: canvas, F6: next pane',
+  '加工の設定': 'Adjustments',
 
   // main.ts：ツールバー
   '開く': 'Open',

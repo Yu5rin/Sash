@@ -1410,11 +1410,11 @@ function renderRibbon(host: HTMLElement, doc: Document, errorPaths: Set<string>,
 
   const tabBar = h(
     'div',
-    { class: 'rb-tabs', role: 'tablist' },
+    { class: 'rb-tabs' },
     // タブが多くて横にあふれても「＋」が隠れないよう、タブだけを横スクロールの欄に入れ、「＋」はその外の右端に置く
     h(
       'div',
-      { class: 'rb-tabs-scroll' },
+      { class: 'rb-tabs-scroll', role: 'tablist' },
       h('span', {
         class: 'rb-tab file',
         role: 'tab',
