@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sinkOfColor } from '../src/imageStats';
+import { analyzePixels, sinkOfColor } from '../src/imageStats';
 
 // 画面の批評の 3 本目：暗いテーマの判定と、ライブラリを開けないときのやり直し
 const { invoke, ask } = vi.hoisted(() => ({ invoke: vi.fn(), ask: vi.fn() }));
@@ -13,6 +13,12 @@ describe('暗いテーマで沈む色', () => {
     expect(sinkOfColor('#424242')).toBe('dark');
     expect(sinkOfColor('#217346')).toBeNull();
     expect(sinkOfColor('#ff0000')).toBeNull();
+  });
+
+  it('暗い画素が多い画像は、少し白が混じっても沈むと数える', () => {
+    const px = new Uint8ClampedArray(100 * 4);
+    for (let i = 0; i < 100; i++) px.set(i < 90 ? [0, 0, 0, 255] : [255, 255, 255, 255], i * 4);
+    expect(analyzePixels(px, 10, 10).darkShare).toBeGreaterThanOrEqual(0.85);
   });
 });
 

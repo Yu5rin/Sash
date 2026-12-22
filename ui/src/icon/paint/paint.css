@@ -196,3 +196,6 @@
 @media (max-width: 900px) {
   .paint-hint { -webkit-line-clamp: 3; min-height: 4.05em; }
 }
+
+/* 画面が低い（表示の拡大率が高い）と本体がはみ出すので、マウスでもスクロールできるようにする */
+.modal.size-xl .modal-body:has(> .paint-editor) { overflow-y: auto; scroll-padding-top: 120px; }

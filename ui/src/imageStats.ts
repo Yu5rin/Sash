@@ -13,8 +13,6 @@ export interface PixelStats {
   total: number;
   /** 不透明な画素の明るさ（0〜255）の平均。 */
   meanLuma: number;
-  /** 不透明な画素の相対輝度の平均（暗い背景に沈むかの判定に使う）。 */
-  meanLuminance: number;
   /** 不透明な画素のうち、暗い（明るさ 80 未満）ものの割合。 */
   darkShare: number;
   /** 不透明な画素のうち、明るい（明るさ 190 超）ものの割合。 */
@@ -43,6 +41,7 @@ export function lumaOf(r: number, g: number, b: number): number {
  * 「暗いテーマで沈む」の基準：暗い背景（プレビューの #2b2b2b）とのコントラストが 2:1 未満。
  * 明るさの閾値では #424242（1.4:1）が通り、純赤（3.5:1）が沈むと出たため、コントラストで決める。
  * 配布前チェック（distributionCheck.ts）・リボンでの見え方・色の選び方が同じ判定を使う。
+ * 画像は、沈む画素が 85% 以上なら沈むとする（平均で見ると、少しの白で外れる）。
  */
 export const SINK_DARK_CONTRAST = 2;
 const DARK_BACKGROUND_LUMINANCE = 0.0242;
@@ -72,7 +71,6 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
   const total = width * height;
   let opaque = 0;
   let lumaSum = 0;
-  let luminanceSum = 0;
   let dark = 0;
   let light = 0;
   let transparent = false;
@@ -84,7 +82,6 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
     opaque++;
     lumaSum += l;
     const luminance = relativeLuminance(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
-    luminanceSum += luminance;
     if (sinksOnDark(luminance)) dark++;
     else if (l > 190) light++;
   }
@@ -107,7 +104,6 @@ export function analyzePixels(data: ArrayLike<number>, width: number, height: nu
     opaque,
     total,
     meanLuma: opaque ? lumaSum / opaque : 0,
-    meanLuminance: opaque ? luminanceSum / opaque : 0,
     darkShare: opaque ? dark / opaque : 0,
     lightShare: opaque ? light / opaque : 0,
     hasTransparency: transparent,

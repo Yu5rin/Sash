@@ -1,7 +1,7 @@
 // アイコンの色のパレット（0.3.1）：データ（色相ごとの 5 段と Office の標準の色）・入力のそろえ方・沈む色の判定・画面部品とキーボード。
 import { describe, expect, it } from 'vitest';
 import { missingKeys } from '../src/i18n';
-import { analyzePixels, lumaOf, sinksOnDark, SINK_LIGHT_LUMA, sinkOfColor } from '../src/imageStats';
+import { analyzePixels, lumaOf, SINK_LIGHT_LUMA, sinkOfColor } from '../src/imageStats';
 import { buildColorPalette, colorLabel } from '../src/fluent/colorPalette';
 import {
   allPaletteColors, legibility, normalizeHex, paletteGrid, paletteName, PALETTE_COLUMNS, PALETTE_HUES, pushRecent,
@@ -94,7 +94,7 @@ describe('リボンの上での見え方（配布前チェックと同じ基準�
       const px = new Uint8ClampedArray(8 * 8 * 4);
       for (let i = 0; i < 64; i++) px.set([parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16), 255], i * 4);
       const st = analyzePixels(px, 8, 8);
-      const checkDark = sinksOnDark(st.meanLuminance) && st.darkShare >= 0.85;
+      const checkDark = st.darkShare >= 0.85;
       const checkLight = st.meanLuma > SINK_LIGHT_LUMA && st.lightShare >= 0.85;
       expect(legibility(c) === 'dark', `${c} 暗`).toBe(checkDark);
       expect(legibility(c) === 'light', `${c} 明`).toBe(checkLight);
