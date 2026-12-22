@@ -82,6 +82,17 @@ export function showBuiltinGroup(id: string, anchored: boolean): boolean {
   return anchored || lang !== 'ja' || labels.has(id) || id in BUILTIN_GROUP_JA;
 }
 
+/** ラベルを持たない組み込みのタブ・グループの表示名（分からなければ undefined）。ツリーで内部の名前を出さないために使う。 */
+export function builtinElementName(tag: string, idMso: string): string | undefined {
+  const fromExcel = labels.get(idMso);
+  if (fromExcel) return fromExcel;
+  if (tag === 'tab') {
+    const hit = BUILTIN_TABS.find((x) => x[0] === idMso);
+    return hit ? hit[lang === 'ja' ? 1 : 2] : undefined;
+  }
+  return tag === 'group' && lang === 'ja' ? BUILTIN_GROUP_JA[idMso] : undefined;
+}
+
 /** 組み込みグループの表示名。Excel から届いた名前、日本語の対応表、ID の順。 */
 export function builtinGroupName(id: string): string {
   return labels.get(id) ?? (lang === 'ja' ? BUILTIN_GROUP_JA[id] : undefined) ?? id.replace(/^Group/, '');

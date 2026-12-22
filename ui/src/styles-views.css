@@ -222,7 +222,7 @@
 #tree:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .tree-row { height: var(--ctl-h-sm); padding-right: var(--sp-2); border-radius: 0; min-width: 0; }
 .tree-row:hover { background: var(--hover-bg); }
-.tree-row.selected { background: var(--sel-bg); box-shadow: inset 2px 0 0 var(--sel-border); }
+.tree-row.selected { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--sel-border); }
 #tree:focus .tree-row.selected, #tree:focus-visible .tree-row.selected { outline: 1px solid var(--focus); outline-offset: -1px; }
 .tree-row.hidden-el .tree-label { color: var(--text-subtle); font-style: italic; }
 .tree-label { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -548,7 +548,7 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 .multi-selected { outline: 2px dashed var(--sel-border); outline-offset: -2px; background: var(--sel-bg); }
 .rb-menu-item.multi-selected { outline-width: 1px; outline-offset: -1px; }
 .rb-sep.multi-selected { outline-offset: 2px; }
-.tree-row.multi-selected { background: var(--sel-bg); box-shadow: inset 2px 0 0 var(--sel-border); outline: none; }
+.tree-row.multi-selected { background: var(--sel-bg); outline: none; }
 .tree-row.multi-selected .tree-label { font-style: normal; }
 /* 見出しのほかの欄と同じ高さにする（ボタンの既定の min-height のままだと、見出しが 2px 高くなるため）。縮めない */
 .cv-header > .cv-multi { flex-shrink: 0; }
@@ -634,7 +634,7 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
  * forced-colors では、地の色（--sel-bg）と内側の影（box-shadow）が消える。選んでいるものは outline（システムの色 Highlight）で見せる。
  * 実機のコントラストテーマでの見え方は未確認（Windows の設定で確かめる必要がある） */
 @media (forced-colors: active) {
-  .tree-row.selected, #tree:focus .tree-row.selected, #tree:focus-visible .tree-row.selected, .tree-row.multi-selected, .catalog-item.selected, .history-row.current, .menu-item.active, .ctx-item:focus, .ctx-item:focus-visible, .segmented button.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tree-row.selected, #tree:focus .tree-row.selected, #tree:focus-visible .tree-row.selected, .tree-row.multi-selected, .catalog-item.selected, .history-row.current, .menu-item.active, .ctx-item:focus, .ctx-item:focus-visible, .segmented button.active, .settings-nav button[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .rb-ctl.selected, .rb-tab.selected, .rb-group.selected, .ctx-card.selected, .bs-item.selected, .bs-group.selected, .bs-category.selected, .bs-column.selected { outline: 2px solid Highlight; outline-offset: -2px; }
   .multi-selected { outline: 2px dashed Highlight; outline-offset: -2px; }
   /* 落とす位置を示す透明な枠は、システムの色で塗られて全行が囲まれるので、地の色にする */

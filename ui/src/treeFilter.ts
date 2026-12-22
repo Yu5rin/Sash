@@ -29,10 +29,10 @@ export function searchableValues(el: Element): string[] {
 }
 
 /** 要素が検索語に合うか。空白で区切った語は、すべてがどれかの値に含まれるもの（AND）だけを合うとする。 */
-export function elementMatches(el: Element, query: string): boolean {
+export function elementMatches(el: Element, query: string, shown: readonly string[] = []): boolean {
   const tokens = normalizeQuery(query).split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
-  const values = searchableValues(el).map(normalizeQuery);
+  const values = [...searchableValues(el), ...shown].map(normalizeQuery);
   return tokens.every((tok) => values.some((v) => v.includes(tok)));
 }
 
@@ -44,12 +44,14 @@ export interface TreeFilterResult {
 }
 
 /** 文書全体を絞り込む。query が空なら null（絞り込まない）。 */
-export function filterTree(doc: Document, query: string): TreeFilterResult | null {
+/** shown は、属性にはないがツリーに出している名前（組み込みタブの「ホーム」など）。見えている名前でも探せるようにする。 */
+export function filterTree(doc: Document, query: string, shown: (el: Element) => string[] = () => []): TreeFilterResult | null {
   if (!normalizeQuery(query)) return null;
   const matches = new Set<Element>();
   const visible = new Set<Element>();
   for (const el of allElements(doc)) {
-    if (!elementMatches(el, query)) continue;
+    // ラベルのある要素の種類名は画面に出ないので、足さない
+    if (!elementMatches(el, query, el.hasAttribute('label') ? [] : shown(el))) continue;
     matches.add(el);
     for (let cur: Element | null = el; cur && !visible.has(cur); cur = cur.parentElement) visible.add(cur);
   }
