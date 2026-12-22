@@ -1,11 +1,12 @@
 // 配布前チェックのダイアログ（ツール メニュー。仕様書 §18.2）。集計は distributionCheck.ts、ここは表示と移動だけ。
 // 開いている間に問題・VBA の照合・キャンバスの見積もりが変わったら、描き直す（直しながら見られるように）。
 
+import { matchCallbacks } from '../vba';
 import { allStatuses, insertStubs, stubTargets } from '../callbacks';
 import { notify } from '../clipboard';
 import { app } from '../app';
 import { vba } from '../callbacks';
-import { breakdownText, collectChecks, syntaxSection, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
+import { breakdownText, collectChecks, otherPartItems, syntaxSection, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
 import { h, svg } from '../dom';
 import { t } from '../i18n';
 import { ensurePixelStats, imageInfoMap } from '../imageStats';
@@ -26,11 +27,13 @@ export function currentFitInput(): FitInput | null {
   return { entries: r.overflowing, widthLabel: label, widths: r.checkedWidths.map(label).join(t('、')) };
 }
 
+const partFile = (v: string): string => (v === 'office2007' ? 'customUI.xml' : 'customUI14.xml');
+
 /** いまの状態で集計する。 */
 export function currentChecks(): CheckSection[] {
   const store = app.store;
   if (!store) return [];
-  const broken = [...(app.session?.parts.values() ?? [])].flatMap((p) => (p.syncError ? [{ part: p.version === 'office2007' ? 'customUI.xml' : 'customUI14.xml', ...p.syncError }] : []));
+  const broken = [...(app.session?.parts.values() ?? [])].flatMap((p) => (p.syncError ? [{ part: partFile(p.version), ...p.syncError }] : []));
   const sections = collectChecks({
     doc: store.doc,
     problems: app.problems,
@@ -43,6 +46,11 @@ export function currentChecks(): CheckSection[] {
     images: imageInfoMap([...store.images.values()]),
     webMark: app.session?.webMark ?? false,
   });
+  if (vba.status === 'ok') {
+    const others = [...(app.session?.parts.values() ?? [])].filter((p) => p !== store)
+      .map((p) => ({ part: partFile(p.version), statuses: matchCallbacks(p.doc, vba.modules) }));
+    sections.find((s) => s.id === 'callbacks')?.items.push(...otherPartItems(others));
+  }
   return broken.length ? [syntaxSection(broken), ...sections] : sections;
 }
 

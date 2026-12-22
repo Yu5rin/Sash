@@ -168,10 +168,15 @@ export function insertStubs(statuses: CallbackStatus[], options: { core?: boolea
 
 async function insertStubsNow(s: typeof app.session, statuses: CallbackStatus[], options: { core?: boolean }): Promise<string> {
   if (!s || !vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  // 構文エラー中は、画面の XML と違う名前の Sub を書いてしまうので、どの入口からでも断る
+  const broken = () => [...s.parts.values()].some((p) => p.syncError);
+  const refuse = () => new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
+  if (broken()) throw refuse();
   // 先の挿入で入ったものを二重に入れないよう、書く直前に読み直す
   await vba.refresh();
   if (app.session !== s) throw new Error(t('その間にファイルが切り替わったため、VBA には書き込みませんでした'));
   if (!vba.canWrite) throw new Error(vba.statusMessage() || t('VBA に書き込めません'));
+  if (broken()) throw refuse();
   const present = new Set(vba.modules!.flatMap(parseProcedures).map((p) => p.name.toLowerCase()));
   const { targets, skipped } = stubTargets(statuses);
   // 作れない名前を黙って落とすと「挿入しました」と読めるので、数を伝える

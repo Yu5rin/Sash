@@ -505,3 +505,18 @@ export function syntaxSection(errors: readonly { part: string; message: string; 
     items: errors.map((e) => ({ level: 'must' as const, severity: 'error' as const, text: e.message, detail: e.line ? `${e.part}:${e.line}` : e.part, target: 'none' as const })),
   };
 }
+
+/**
+ * 編集していないほうのパーツのコールバックの不足。一覧と件数に入れないと、「配ってよい」と出ながら挿入のボタンが出る。
+ * 移る先は編集中の文書の中にないので、行からは移らない。
+ */
+export function otherPartItems(parts: readonly { part: string; statuses: readonly CallbackStatus[] }[]): CheckItem[] {
+  return parts.flatMap(({ part, statuses }) =>
+    statuses.filter((s) => (s.state === 'missing' || s.state === 'mismatch') && s.uses.length > 0).map((s): CheckItem => ({
+      level: 'must',
+      text: s.state === 'missing' ? t('{name} が VBA にありません', { name: s.name }) : t('{name} の引数が合いません：{reason}', { name: s.name, reason: s.reason ?? '' }),
+      detail: `${part}: ${s.uses.map((u) => `${u.id}.${u.attr}`).join(', ')}`,
+      target: 'none',
+    })),
+  );
+}

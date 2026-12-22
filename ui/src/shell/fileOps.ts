@@ -361,10 +361,12 @@ async function confirmMissingCallbacks(s: NonNullable<typeof app.session>): Prom
   const count = found.targets.length + found.skipped;
   if (count === 0) return [];
   const lines = [t('{n} 件のコールバックが VBA にありません。このまま反映すると、そのボタンなどは押しても動きません。', { n: count })];
-  if (found.targets.length > 0) lines.push(t('［挿入してから反映］は、{module} に空の雛形を追加してから反映します（Excel のブックの保存を確認します）。', { module: app.settings.callbackModule }));
+  // 構文エラーのまま反映するときは、雛形の追加は選ばせない
+  const canInsert = found.targets.length > 0 && ![...s.parts.values()].some((p) => p.syncError);
+  if (canInsert) lines.push(t('［挿入してから反映］は、{module} に空の雛形を追加してから反映します（Excel のブックの保存を確認します）。', { module: app.settings.callbackModule }));
   if (found.skipped > 0) lines.push(t('{n} 件は、名前や引数の形のため雛形を作れません。', { n: found.skipped }));
   const r = await ask(t('VBA にないコールバックがあります'), lines.join('\n'), [
-    ...(found.targets.length > 0 ? [{ value: 'insert', label: t('挿入してから反映') }] : []),
+    ...(canInsert ? [{ value: 'insert', label: t('挿入してから反映') }] : []),
     { value: 'go', label: t('このまま反映') },
     // 書き込むほうを主ボタンにしない（Enter で VBA を書き換えないように）
     { value: 'cancel', label: t('キャンセル'), primary: true },

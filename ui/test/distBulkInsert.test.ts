@@ -9,6 +9,7 @@ vi.mock('../src/callbacks', async (o) => {
 });
 
 import { app } from '../src/app';
+import { vba } from '../src/callbacks';
 import { openDistributionCheck } from '../src/dialogs/distributionDialog';
 
 const bulk = () => document.querySelector<HTMLButtonElement>('.dist-bulk')!;
@@ -61,5 +62,19 @@ describe('配布前チェックからのまとめて挿入', () => {
     expect(document.querySelector('.dist-check')!.textContent).toContain('閉じタグがありません');
     expect(document.querySelector('.dist-check')!.textContent).not.toContain('配ってよい状態です');
     expect(bulk().hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>('.modal-close')!.click();
+  });
+
+  it('編集していないパーツの不足も、一覧と見出しに出す', () => {
+    const xml = (a: string) => `<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui"><ribbon><tabs><tab id="t" label="T"><group id="g" label="G"><button id="b" label="B"${a}/></group></tab></tabs></ribbon></customUI>`;
+    app.open({ path: 'C:\\two.xlsm', parts: [{ version: 'office2010', xml: xml(''), images: [] }, { version: 'office2007', xml: xml(' onAction="OnlyOld"'), images: [] }], fingerprint: null } as never);
+    vba.status = 'ok';
+    vba.modules = [];
+    open();
+    const text = document.querySelector('.dist-check')!.textContent!;
+    expect(text).toContain('OnlyOld');
+    expect(text).toContain('customUI.xml');
+    expect(text).not.toContain('配ってよい状態です');
+    document.querySelector<HTMLButtonElement>('.modal-close')!.click();
   });
 });
