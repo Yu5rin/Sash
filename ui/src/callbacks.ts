@@ -319,6 +319,8 @@ export async function renameVbaSubs(renames: readonly { oldName: string; newName
 export async function setupRibbonHolder(): Promise<string> {
   const store = app.store;
   if (!store) return '';
+  // VBA への挿入が断られるのに、XML に onLoad だけが残らないようにする
+  if (vba.canWrite && [...(app.session?.parts.values() ?? [])].some((p) => p.syncError)) throw new Error(t('XML に構文エラーがあるため、この操作はできません。先に XML エディタでエラーを直してください'));
   if (!store.doc.documentElement.getAttribute('onLoad')) {
     const ok = store.edit('inspector', (doc) => {
       doc.documentElement.setAttribute('onLoad', defaultCallbackName(doc.documentElement, 'onLoad'));

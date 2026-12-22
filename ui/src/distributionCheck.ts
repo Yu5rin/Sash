@@ -70,6 +70,8 @@ export interface CheckInput {
   doc: Document;
   problems: readonly Problem[];
   statuses: readonly CallbackStatus[];
+  /** 編集していないほうのパーツ（Excel は使う）。移る先は編集中の文書の中にないので、行からは移らない。 */
+  others?: readonly { part: string; doc: Document; statuses: readonly CallbackStatus[] }[];
   /** VBA と照合できたか（vba.status === 'ok'）。照合していなければコールバックは数えない。 */
   vbaChecked: boolean;
   /** 照合できなかった理由（vba.statusMessage()）。 */
@@ -219,20 +221,26 @@ export function collectChecks(input: CheckInput): CheckSection[] {
   // 照合できていないのにコールバックがあるなら「配ってよい」とは言えない（押すと「マクロが見つかりません」になりうる）ので、
   // 確かめていない数を持たせ、見出しと並びで一番上に出す
   const callbackNames = new Set<string>();
-  for (const el of elements) for (const a of Array.from(el.attributes)) if (isCallbackAttr(a.localName) && a.value) callbackNames.add(a.value);
+  const others = input.others ?? [];
+  for (const el of [...elements, ...others.flatMap((o) => allElements(o.doc))]) for (const a of Array.from(el.attributes)) if (isCallbackAttr(a.localName) && a.value) callbackNames.add(a.value);
+  const callbackText = (s: CallbackStatus) => (s.state === 'missing' ? t('{name} が VBA にありません', { name: s.name }) : t('{name} の引数が合いません：{reason}', { name: s.name, reason: s.reason ?? '' }));
+  const otherItems = others.flatMap((o) =>
+    o.statuses.filter((s) => (s.state === 'missing' || s.state === 'mismatch') && s.uses.length > 0)
+      .map((s): CheckItem => ({ level: 'must', text: callbackText(s), detail: `${o.part}: ${s.uses.map((u) => `${u.id}.${u.attr}`).join(', ')}`, target: 'none' })),
+  );
   sections.push({
     id: 'callbacks',
     title: t('VBA にない・引数の合わないコールバック'),
     unverified: input.vbaChecked ? 0 : callbackNames.size,
     note: input.vbaChecked ? undefined : `${t('VBA と照合していないため、数えていません。')}${input.vbaNote ? ` ${input.vbaNote}` : ''}`,
     items: input.vbaChecked
-      ? callbackIssues.filter((s) => s.uses.length > 0).map((s): CheckItem => ({
+      ? [...callbackIssues.filter((s) => s.uses.length > 0).map((s): CheckItem => ({
           level: 'must',
-          text: s.state === 'missing' ? t('{name} が VBA にありません', { name: s.name }) : t('{name} の引数が合いません：{reason}', { name: s.name, reason: s.reason ?? '' }),
+          text: callbackText(s),
           detail: s.uses.map((u) => `${u.id}.${u.attr}`).join(', '),
           path: s.uses[0]!.path,
           target: 'callbacks',
-        }))
+        })), ...otherItems]
       : [],
   });
 
@@ -504,19 +512,4 @@ export function syntaxSection(errors: readonly { part: string; message: string; 
     note: t('ほかの項目は、エラーになる前の内容を調べています。XML エディタで直してください'),
     items: errors.map((e) => ({ level: 'must' as const, severity: 'error' as const, text: e.message, detail: e.line ? `${e.part}:${e.line}` : e.part, target: 'none' as const })),
   };
-}
-
-/**
- * 編集していないほうのパーツのコールバックの不足。一覧と件数に入れないと、「配ってよい」と出ながら挿入のボタンが出る。
- * 移る先は編集中の文書の中にないので、行からは移らない。
- */
-export function otherPartItems(parts: readonly { part: string; statuses: readonly CallbackStatus[] }[]): CheckItem[] {
-  return parts.flatMap(({ part, statuses }) =>
-    statuses.filter((s) => (s.state === 'missing' || s.state === 'mismatch') && s.uses.length > 0).map((s): CheckItem => ({
-      level: 'must',
-      text: s.state === 'missing' ? t('{name} が VBA にありません', { name: s.name }) : t('{name} の引数が合いません：{reason}', { name: s.name, reason: s.reason ?? '' }),
-      detail: `${part}: ${s.uses.map((u) => `${u.id}.${u.attr}`).join(', ')}`,
-      target: 'none',
-    })),
-  );
 }

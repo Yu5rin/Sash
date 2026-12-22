@@ -6,7 +6,7 @@ import { allStatuses, insertStubs, stubTargets } from '../callbacks';
 import { notify } from '../clipboard';
 import { app } from '../app';
 import { vba } from '../callbacks';
-import { breakdownText, collectChecks, otherPartItems, syntaxSection, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
+import { breakdownText, collectChecks, syntaxSection, summaryLevel, summaryText, type CheckItem, type CheckLevel, type CheckSection, type FitInput } from '../distributionCheck';
 import { h, svg } from '../dom';
 import { t } from '../i18n';
 import { ensurePixelStats, imageInfoMap } from '../imageStats';
@@ -38,6 +38,8 @@ export function currentChecks(): CheckSection[] {
     doc: store.doc,
     problems: app.problems,
     statuses: vba.statuses(),
+    others: [...(app.session?.parts.values() ?? [])].filter((p) => p !== store)
+      .map((p) => ({ part: partFile(p.version), doc: p.doc, statuses: matchCallbacks(p.doc, vba.status === 'ok' ? vba.modules : null) })),
     vbaChecked: vba.status === 'ok',
     vbaNote: vba.statusMessage(),
     imageIds: [...store.images.keys()],
@@ -46,11 +48,6 @@ export function currentChecks(): CheckSection[] {
     images: imageInfoMap([...store.images.values()]),
     webMark: app.session?.webMark ?? false,
   });
-  if (vba.status === 'ok') {
-    const others = [...(app.session?.parts.values() ?? [])].filter((p) => p !== store)
-      .map((p) => ({ part: partFile(p.version), statuses: matchCallbacks(p.doc, vba.modules) }));
-    sections.find((s) => s.id === 'callbacks')?.items.push(...otherPartItems(others));
-  }
   return broken.length ? [syntaxSection(broken), ...sections] : sections;
 }
 

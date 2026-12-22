@@ -77,4 +77,13 @@ describe('配布前チェックからのまとめて挿入', () => {
     expect(text).not.toContain('配ってよい状態です');
     document.querySelector<HTMLButtonElement>('.modal-close')!.click();
   });
+
+  it('照合できていないときも、編集していないパーツのコールバックを未確認に数える', () => {
+    const ns = 'http://schemas.microsoft.com/office/2009/07/customui';
+    app.open({ path: 'C:\\two.xlsm', parts: [{ version: 'office2010', xml: `<customUI xmlns="${ns}"/>`, images: [] }, { version: 'office2007', xml: `<customUI xmlns="${ns}" onLoad="OnlyOld"/>`, images: [] }], fingerprint: null } as never);
+    vba.status = 'notOpen';
+    open();
+    expect(document.querySelector('.dist-check')!.textContent).not.toContain('配ってよい状態です');
+    document.querySelector<HTMLButtonElement>('.modal-close')!.click();
+  });
 });
