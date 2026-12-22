@@ -228,7 +228,7 @@ export function openRibbonLook(o: RibbonLookOptions): ModalHandle {
   };
   const modal = openModal(t('リボンで確かめる：{name}', { name: o.name }), content, {
     size: 'lg',
-    footer: [h('button', { type: 'button', class: 'primary', onclick: () => modal.close() }, t('閉じる'))],
+    footer: [h('button', { type: 'button', 'data-initial-focus': '', onclick: () => modal.close() }, t('閉じる'))],
     // Esc・×・背景のクリックで閉じたときも、後始末をする
     onClose: () => {
       mql?.removeEventListener('change', onDpr);

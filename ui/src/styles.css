@@ -470,7 +470,7 @@ kbd { font-family: inherit; font-size: var(--fs-2xs); color: var(--text-subtle);
 button.home-drop-note.link { display: block; min-height: 0; padding: 0; border: none; background: none; color: var(--text-subtle); text-align: left; cursor: pointer; }
 button.home-drop-note.link:hover { color: var(--text); text-decoration: underline; }
 /* ファイルをドラッグしている間だけ、ホーム全体を落とし先として示す */
-.home.dragging .home-inner { outline: 2px dashed var(--accent); outline-offset: -8px; background: var(--accent-soft); border-radius: var(--radius-lg); }
+.home.dragging .home-inner { outline: 2px dashed var(--select); outline-offset: -8px; background: var(--sel-bg); border-radius: var(--radius-lg); }
 .home h1 { padding: 0; font-size: var(--fs-2xl); margin: 0 0 var(--sp-1); font-weight: 600; letter-spacing: 0; color: var(--text); }
 .home-lead { margin: 0; color: var(--text-subtle); font-size: var(--fs-md); }
 .home-open, .home-sample { min-height: var(--ctl-h-xl); padding: 0 20px; font-size: var(--fs-md); }
@@ -508,6 +508,7 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 .diff-empty { padding: var(--sp-6) var(--sp-4); text-align: center; }
 .diff-layout { margin-left: auto; }
 .modal.size-lg, .modal.wide { width: min(920px, 100%); height: min(660px, calc(100vh - 48px)); }
+.modal.size-lg.fit, .modal.wide.fit { height: auto; max-height: min(660px, calc(100vh - 48px)); }
 .modal.wide.tall { height: min(720px, calc(100vh - 32px)); }
 .modal.size-xl { width: min(1320px, 100%); height: min(760px, calc(100vh - 32px)); max-height: none; }
 .modal.size-xl .modal-body { padding: var(--sp-1) var(--sp-4) var(--sp-2); overflow: hidden; }
@@ -523,9 +524,10 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 
 /* ---- 通知 ---- */
 /* ダイアログを開いている間は、右下のボタン（［閉じる］など）に重ならないよう右上に出す（総点検 G-2） */
-.modal-open .toasts { bottom: auto; top: var(--sp-4); }
+/* ダイアログの間は上の中央に。右上の × や下のボタンに重ねない */
+.modal-open .toasts { bottom: auto; top: var(--sp-2); right: auto; left: 50%; transform: translateX(-50%); align-items: center; width: max-content; max-width: min(420px, calc(100vw - 160px)); }
 
-.toasts { position: fixed; right: var(--sp-4); bottom: calc(var(--bottom-h, 0px) + var(--sp-4)); z-index: 400; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); pointer-events: none; max-width: min(480px, calc(100vw - 32px)); }
+.toasts { position: fixed; right: calc(var(--inspector-w, 0px) + var(--sp-4)); bottom: calc(var(--bottom-h, 0px) + var(--sp-4)); z-index: 400; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); pointer-events: none; max-width: min(480px, calc(100vw - 32px)); }
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: var(--sp-2); width: 100%; padding: 10px 8px 10px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: var(--radius-lg); box-shadow: var(--shadow-toast); line-height: 1.5; animation: toast-in 0.16s ease-out; }
 .toast-icon { display: inline-flex; padding-top: 2px; flex-shrink: 0; color: var(--info); }
 .toast-message { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; padding-top: 1px; }
@@ -1038,3 +1040,6 @@ button.home-drop-note.link:hover { color: var(--text); text-decoration: underlin
 button.looks-disabled { opacity: 0.55; cursor: not-allowed; }
 .insp-signature-box summary { cursor: pointer; font-size: var(--fs-2xs); color: var(--text-muted); }
 .insp-value .segmented button { flex: 1 1 auto; padding-inline: 3px; white-space: nowrap; font-size: var(--fs-2xs); }
+
+/* 入力のたびにダイアログの大きさが変わらないようにする */
+.idr { min-height: min(260px, calc(100vh - 200px)); }

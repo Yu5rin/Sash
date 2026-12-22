@@ -162,7 +162,7 @@
 .paint-layer-list { display: flex; flex-direction: column; gap: 2px; padding: 2px; max-height: 126px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .paint-layer-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; padding: 1px var(--sp-1); border: 1px solid transparent; border-radius: var(--radius-sm); cursor: default; }
 .paint-layer-row:hover { background: var(--surface-3); }
-.paint-layer-row[aria-selected="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--select); }
+.paint-layer-row[aria-selected="true"] { background: var(--sel-bg); border-color: var(--sel-border); color: var(--text); }
 .paint-layer-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .paint-layer-row.hidden-layer .paint-layer-name, .paint-layer-row.hidden-layer .paint-layer-thumb { opacity: 0.5; }
 .paint-layer-eye { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-color: transparent; background: transparent; color: inherit; }

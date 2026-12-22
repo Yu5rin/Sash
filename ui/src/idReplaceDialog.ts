@@ -179,6 +179,7 @@ export function openIdReplaceDialog(initial: { find?: string; replace?: string }
 
   const modal = openModal(t('ID の一括置換'), body, {
     wide: true,
+    fitContent: true,
     key: 'id-replace',
     initialFocus: findInput,
     footer: [h('button', { type: 'button', onclick: () => modal.close() }, t('キャンセル')), applyButton],

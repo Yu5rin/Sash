@@ -449,6 +449,24 @@ export function summaryLevel(sections: readonly CheckSection[]): SummaryLevel {
   return readyToDistribute(sections) ? 'ok' : 'attention';
 }
 
+/** 参考の件数（info）。 */
+export function infoCount(sections: readonly CheckSection[]): number {
+  return sections.reduce((n, s) => n + s.items.filter((i) => i.level === 'info').length, 0);
+}
+
+/** 見出しの下の内訳。見出しの文言の件数と合わせると、各節の件数の合計になる。 */
+export function breakdownText(sections: readonly CheckSection[]): string {
+  const parts: string[] = [];
+  // エラーがあるときの見出しはエラーの件数だけなので、ほかの「確認が必要」をここに出す
+  const others = attentionCount(sections) - errorCount(sections);
+  if (errorCount(sections) > 0 && others > 0) parts.push(t('ほかに確認が必要なもの {n} 件', { n: others }));
+  const m = suggestionCount(sections);
+  parts.push(m ? t('見直すとよいもの {n} 件', { n: m }) : t('見直すとよいものはありません'));
+  const i = infoCount(sections);
+  if (i) parts.push(t('参考 {n} 件', { n: i }));
+  return parts.join(' ・ ');
+}
+
 /** 見直すとよいものの件数（should）。 */
 export function suggestionCount(sections: readonly CheckSection[]): number {
   return sections.reduce((n, s) => n + s.items.filter((i) => i.level === 'should').length, 0);

@@ -175,7 +175,7 @@ Sash は Excel と並べて使う作業台です。画面は Microsoft 365 と�
 外枠と区切りが 3:1 以上の切り替えです。「入」は `sel-bg` に 600 の文字で示します。
 
 ### Lists / Tree
-行は 24px。乗せると `hover-bg`、選択は `sel-bg` と左 2px の青い線（キャンバスでは 2px の枠）です。
+行は 24px。乗せると `hover-bg`、選択は `sel-bg` と全周 1px の青い枠（キャンバスでは 2px の枠）です。
 
 ### Cards / Containers
 `surface` に 1px の線、角丸 8px。空の状態は、太字の一言と、次にできる操作を添えます。

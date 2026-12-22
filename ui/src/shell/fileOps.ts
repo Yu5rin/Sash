@@ -3,6 +3,7 @@
 // - 保存の前に saveSnapshot() を取り、書き込みが終わったら markSaved(snapshot) を呼ぶ。保存中に加えた編集は未保存のまま残る
 // - 未保存の変更があるときは、閉じる・別のファイルを開く・終了の前に「保存する／保存しない／キャンセル」を聞く
 
+import { closeSampleIntro } from '../sample';
 import { app } from '../app';
 import { invoke, type ApplyResult, type Fingerprint, type PartToSave } from '../bridge';
 import { ask, confirmOpenDialogs } from '../dialogs/modal';
@@ -274,11 +275,11 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
 }
 
 /** サンプルは保存できないので、作った内容を持ち出す手段を一緒に示す。 */
-let sampleNotice: ToastHandle | null = null;
 function sampleCannotSave(): void {
-  // 押すたびに同じ通知が積み重ならないようにする
-  sampleNotice?.close();
-  sampleNotice = toast({
+  // 開いたときの案内は同じ内容なので、閉じてから出す
+  closeSampleIntro();
+  toast({
+    once: true,
     kind: 'info',
     timeout: 0,
     message: t('サンプルは保存できません。作った内容は、リボン定義（.sash.json）に書き出して、自分のブックで読み込めます'),

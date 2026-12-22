@@ -2,15 +2,22 @@
 // Excel のファイルがなくても、リボンの編集を試せるようにする。ファイルに結びつかない（パスのない）セッションとして開き、
 // 保存先がないので保存・反映はできない（そのことを知らせる処理は fileOps 側が isSampleSession で判断する）。
 
+import { toast, type ToastHandle } from './shell/toast';
 import { app } from './app';
 import type { OpenedDocument } from './bridge';
-import { notify } from './clipboard';
 import { t } from './i18n';
 import { NAMESPACES } from './schema';
 import { busyState, confirmDiscard } from './shell/fileOps';
 import { focus as focusCanvas } from './views/canvas';
 
 /** サンプルのセッションのパス。空にしておき、ファイルを開いたセッションと区別する。 */
+let intro: ToastHandle | null = null;
+/** 開いたときの案内を閉じる。 */
+export function closeSampleIntro(): void {
+  intro?.close();
+  intro = null;
+}
+
 export const SAMPLE_PATH = '';
 
 /**
@@ -72,6 +79,6 @@ export async function openSample(): Promise<boolean> {
   if (!(await confirmDiscard())) return false;
   app.open(sampleDocument());
   focusCanvas();
-  notify({ kind: 'info', message: t('サンプルを開きました。自由に試せますが、保存はできません。作った内容は［ファイル］の［.sash.json として書き出す］で持ち出せます') });
+  intro = toast({ kind: 'info', message: t('サンプルを開きました。自由に試せますが、保存はできません。作った内容は［ファイル］の［.sash.json として書き出す］で持ち出せます') });
   return true;
 }

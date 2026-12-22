@@ -88,14 +88,26 @@ export function openDiffViews(opts: DiffOptions): void {
   let disposed = false;
   let pendingCleanup: (() => void) | null = null;
 
+  const counts = h('strong', { class: 'diff-counts' });
+  const showCounts = () => {
+    const changes = editor?.getLineChanges();
+    if (!changes) return;
+    // 終わりの行が 0 の側は、その側に行がない（追加か削除だけ）
+    const lines = (start: number, end: number) => (end === 0 ? 0 : end - start + 1);
+    const right = changes.reduce((n, c) => n + lines(c.modifiedStartLineNumber, c.modifiedEndLineNumber), 0);
+    const left = changes.reduce((n, c) => n + lines(c.originalStartLineNumber, c.originalEndLineNumber), 0);
+    counts.textContent = changes.length ? t('違いは {n} か所（左 {left} 行・右 {right} 行）', { n: changes.length, left, right }) : '';
+  };
+
   const show = () => {
+    counts.textContent = '';
     const added = current.addedImages;
     const removed = current.removedImages;
     const same = current.left === current.right && added.length === 0 && removed.length === 0;
     host.hidden = same;
     empty.hidden = !same;
     layout.hidden = same;
-    summary.replaceChildren(h('span', null, same ? opts.sameText : opts.legend));
+    summary.replaceChildren(counts, h('span', null, same ? opts.sameText : opts.legend));
     if (added.length) summary.append(h('span', { class: 'tag' }, (opts.imageLabels?.added ?? t('追加する画像：{list}')).replace('{list}', added.join(t('、')))));
     if (removed.length) summary.append(h('span', { class: 'tag removed' }, (opts.imageLabels?.removed ?? t('削除する画像：{list}')).replace('{list}', removed.join(t('、')))));
     diffReady = false;
@@ -136,6 +148,8 @@ export function openDiffViews(opts: DiffOptions): void {
     modifiedAriaLabel: t('比べる右側の XML'),
     automaticLayout: true,
     renderSideBySide: true,
+    // 空白だけの違いも数え、色を付ける
+    ignoreTrimWhitespace: false,
     // 既定では、幅が足りないと自動で 1 列に切り替わる。ダイアログを広げたので、左右に並べる（1100px 未満の窓では、窓に収めるために 1 列でよい）
     useInlineViewWhenSpaceIsLimited: window.innerWidth < 1100,
     minimap: { enabled: false },
@@ -146,6 +160,7 @@ export function openDiffViews(opts: DiffOptions): void {
   });
   editor.onDidUpdateDiff(() => {
     diffReady = true;
+    showCounts();
     pendingCleanup?.();
   });
   show();

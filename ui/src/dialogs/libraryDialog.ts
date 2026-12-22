@@ -330,6 +330,8 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
     tags.hidden = empty;
     grid.hidden = empty;
     emptyState.hidden = !empty;
+    // 空のときは、高さを中身に合わせる
+    catalog.closest('.modal')?.classList.toggle('fit', empty);
     renderTags();
     const q = search.value.trim();
     const list = data.icons
@@ -402,6 +404,7 @@ export async function openLibrary(onPick?: LibraryPick, toast?: (m: string, k?: 
   render();
   const modal = openModal(onPick ? tr('ライブラリからアイコンを選ぶ') : tr('アイコンライブラリ'), catalog, {
     wide: true,
+    fitContent: data.icons.length === 0,
     // 選ぶモードの間の Esc は、選ぶモードを終えるだけ（ライブラリは閉じない）
     onEscape: () => {
       if (!selecting) return false;

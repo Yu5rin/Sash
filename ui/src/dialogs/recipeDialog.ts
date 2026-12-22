@@ -1,5 +1,6 @@
 // レシピの選択と挿入（仕様書 §9.2）。
 
+import { uiIcons } from '../icons';
 import { app } from '../app';
 import { invoke } from '../bridge';
 import { notifyIfSlow } from '../shell/slowCall';
@@ -10,7 +11,7 @@ import { builtinRecipes, insertInstance, instantiate, recipeFromElement, type Re
 import { generateStub, parseProcedures, procedureCode, RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME } from '../vba';
 import { copyText } from '../clipboard';
 import type { ToastKind } from '../shell/toast';
-import { h } from '../dom';
+import { h, svg } from '../dom';
 import { ask, openModal, type ModalHandle } from './modal';
 import type { Instance } from '../recipes';
 import { t } from '../i18n';
@@ -62,6 +63,27 @@ function existingVbaNames(): Set<string> {
   return new Set((vba.modules ?? []).flatMap(parseProcedures).map((p) => p.name));
 }
 
+const attrLabel = (el: Element): string => el.getAttribute('label') ?? el.getAttribute('idMso') ?? '';
+
+/** レシピの中身の見た目（目安）。編集の操作は持たない静的な絵。 */
+export function ribbonSketch(el: Element): HTMLElement {
+  const kids = (e: Element) => Array.from(e.children).filter((c) => c.localName !== 'dialogBoxLauncher');
+  const control = (e: Element): HTMLElement => {
+    const tag = e.localName;
+    if (tag === 'separator' || tag === 'menuSeparator') return h('span', { class: 'sketch-sep' });
+    if (tag === 'box' || tag === 'buttonGroup') return h('span', { class: 'sketch-box' }, kids(e).map(control));
+    if (tag === 'splitButton') return kids(e)[0] ? control(kids(e)[0]!) : h('span', null);
+    const large = e.getAttribute('size') === 'large';
+    const mark = tag === 'checkBox' ? '☐' : ['menu', 'dynamicMenu', 'gallery', 'dropDown', 'comboBox'].includes(tag) ? '▾' : '';
+    const icon = ['checkBox', 'labelControl', 'editBox', 'comboBox', 'dropDown'].includes(tag) ? null : h('span', { class: 'sketch-icon' }, svg(uiIcons.image));
+    return h('span', { class: `sketch-ctl${large ? ' large' : ''}` }, icon, mark === '☐' ? h('span', null, mark) : null, h('span', null, attrLabel(e)), mark === '▾' ? h('span', null, mark) : null);
+  };
+  const group = (g: Element): HTMLElement => h('span', { class: 'sketch-group' }, h('span', { class: 'sketch-controls' }, kids(g).map(control)), h('span', { class: 'sketch-title' }, attrLabel(g)));
+  const body = el.localName === 'tab' ? [h('span', { class: 'sketch-tab' }, attrLabel(el)), h('span', { class: 'sketch-groups' }, kids(el).map(group))]
+    : [h('span', { class: 'sketch-groups' }, el.localName === 'group' ? group(el) : control(el))];
+  return h('div', { class: 'recipe-sketch', inert: true }, body);
+}
+
 let recipesOpen = false;
 
 export async function openRecipes(toast: Toast): Promise<void> {
@@ -104,6 +126,8 @@ export async function openRecipes(toast: Toast): Promise<void> {
       ...([
         h('p', null, selected.description ? t(selected.description) : t('（説明なし）')),
         error ? h('p', { class: 'field-error' }, error) : null,
+        inst ? h('h3', null, t('リボンの見た目（目安）')) : null,
+        inst ? ribbonSketch(inst.element) : null,
         h('h3', null, t('挿入される XML')),
         h('pre', null, xml),
         code ? h('h3', null, t('VBA（標準モジュール）')) : null,

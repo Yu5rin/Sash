@@ -348,6 +348,7 @@ export async function importMsoAndEdit(name: string, target: Path): Promise<void
   openPaint({
     pixels: fit.pixels,
     canvas: fit.canvas,
+    title: elementAt(store.doc, target)?.getAttribute('label') || undefined,
     name,
     onDone: async (px, canvas, doneLayers) => {
       const live = app.store;

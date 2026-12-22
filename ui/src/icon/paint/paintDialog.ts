@@ -1143,7 +1143,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     ];
     const m = openModal(t('ショートカットの一覧'), h('table', { class: 'paint-help' }, h('tbody', null, rows.map(([k, v]) => h('tr', null, h('th', null, h('kbd', null, k)), h('td', null, v))))), {
       size: 'sm',
-      footer: [h('button', { type: 'button', class: 'primary', onclick: () => m.close() }, t('閉じる'))],
+      footer: [h('button', { type: 'button', 'data-initial-focus': '', onclick: () => m.close() }, t('閉じる'))],
     });
   }
 
