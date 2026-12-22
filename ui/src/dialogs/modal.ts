@@ -39,6 +39,8 @@ export interface ModalOptions {
   /** 同じダイアログを二重に開かないための名前。開いていれば、そのダイアログを前に出して返す。 */
   key?: string;
   /** 最初にフォーカスする要素。省略時は最初の入力欄、なければ［閉じる］（data-initial-focus）、主ボタンの順。 */
+  /** 開いたときのフォーカスで、本体をスクロールさせない（上の帯が隠れる画面で使う）。 */
+  preventScroll?: boolean;
   initialFocus?: HTMLElement;
 }
 
@@ -248,7 +250,7 @@ export function openModal(title: string, content: HTMLElement, opts: ModalOption
     primary.click();
   });
   const handle = pushLayer({ element: backdrop, dialog, closable, key: opts.key, onClose: opts.onClose, onEscape: opts.onEscape, beforeClose: opts.beforeClose });
-  (opts.initialFocus ?? initialFocusTarget(dialog)).focus();
+  (opts.initialFocus ?? initialFocusTarget(dialog)).focus(opts.preventScroll ? { preventScroll: true } : undefined);
   return handle;
 }
 

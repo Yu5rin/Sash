@@ -7,7 +7,7 @@ import { h, svg } from '../dom';
 import { openModal, type ModalHandle } from '../dialogs/modal';
 import { addDictionary, t } from '../i18n';
 import { en as enRibbon } from '../i18n/en/ribbon';
-import { analyzePixels, SINK_DARK_LUMA, SINK_LIGHT_LUMA, type PixelStats } from '../imageStats';
+import { analyzePixels, SINK_LIGHT_LUMA, type PixelStats } from '../imageStats';
 
 // この画面の英語の訳は、この塊の中で足す（開くだけでは、読み込まない）
 addDictionary(enRibbon);
@@ -77,7 +77,7 @@ export function alignOffset(coord: number, dpr: number): number {
  */
 export function themeSinks(stats: PixelStats | null, theme: Pick<RibbonTheme, 'dark'>): boolean {
   if (!stats || stats.opaque < 16 || stats.solidBackground) return false;
-  return theme.dark ? stats.meanLuma < SINK_DARK_LUMA && stats.darkShare >= 0.85 : stats.meanLuma > SINK_LIGHT_LUMA && stats.lightShare >= 0.85;
+  return theme.dark ? stats.darkShare >= 0.85 : stats.meanLuma > SINK_LIGHT_LUMA && stats.lightShare >= 0.85;
 }
 
 export interface RibbonLookOptions {

@@ -44,6 +44,8 @@ export interface PaintDialogOptions {
   outputSize?: number;
   /** 画像の名前（見出しに出す）。 */
   name: string;
+  /** 題に出す名前（利用者に見える名前）。なければ name。保存先などには使わない。 */
+  title?: string;
   /** コントロールの表示名（リボンでの見え方に出す）。 */
   controlLabel?: string;
   /**
@@ -349,7 +351,7 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
     pickFromCanvas: (cb) => {
       pickingHandler = cb;
       stage.classList.add('picking');
-      stage.focus();
+      stage.focus({ preventScroll: true });
       session.onAnnounce(t('絵の中の色をクリックしてください'));
     },
   });
@@ -463,11 +465,12 @@ export function openPaintDialog(o: PaintDialogOptions): ModalHandle {
   // 表示の部品は、ほかの部品がそろってから作る（作った直後に拡大率の表示を更新するため）
   const view = new PaintView(stage, () => session.doc, () => session.displayPixels(), () => updateZoomUi());
 
-  const modal = openModal(t('描いて編集：{name}', { name: o.name }), root, {
+  const modal = openModal(t('描いて編集：{name}', { name: o.title ?? o.name }), root, {
     size: 'xl',
     // 入力欄・チェックボックス・スライダーの上の Enter で、［完了］が押されて描いた内容が確定しないようにする
     submitOnEnter: false,
     initialFocus: stage,
+    preventScroll: true,
     footer: [statusBox, cancelBtn, doneBtn],
     // Esc は内側から順に処理する（プレビュー → ドラッグの取り消し → 置いているものの確定 → 浮いた選択の確定 → 選択の解除）。何もなければ閉じる確認へ
     onEscape: () => {
