@@ -33,7 +33,7 @@
 /* 出どころのバッジ（プレビューの名前の横）。色は出どころごとに少し変える */
 .fluent-badge { display: inline-block; padding: 0 6px; border-radius: var(--radius-pill); font-family: inherit; font-size: var(--fs-2xs); border: 1px solid var(--stroke-control); color: var(--text-muted); vertical-align: 1px; }
 
-.fluent-preview { width: 300px; flex: none; display: flex; flex-direction: column; gap: var(--sp-2); overflow: auto; }
+.fluent-preview { width: 340px; flex: none; display: flex; flex-direction: column; gap: var(--sp-2); overflow: auto; }
 /* 中身が高いとき、縮めずにスクロールさせる（縮めると、プレビューの絵が潰れる） */
 .fluent-preview > * { flex: none; }
 .fluent-preview h3 { margin: 0; font-size: var(--fs-sm); }
