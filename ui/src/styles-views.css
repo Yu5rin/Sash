@@ -582,7 +582,7 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 .rb-tab-more[hidden] { display: none; }
 
 /* C-6：無効のボタンは、押されている（active）印も無効の色にする（幅「自由」のとき、使えない「全体」が選択色のまま見えるため） */
-.segmented button[disabled].active, .segmented button:disabled.active { background: var(--surface); color: var(--text-disabled); font-weight: 400; }
+.segmented button[disabled].active, .segmented button:disabled.active { background: var(--surface); color: var(--text-disabled); font-weight: 400; box-shadow: none; }
 
 /* I-1：1 属性を 1 段（約 32px）にする。「固定 | VBA」は入力欄の右端の小さな切り替えボタン 1 個 */
 .insp-row.has-mode > .insp-value { display: flex; align-items: flex-start; gap: var(--sp-1); }
@@ -652,3 +652,5 @@ input.invalid, input[aria-invalid="true"] { border-color: var(--error); box-shad
 
 /* idMso を選ぶ画面：その項目が入っている右クリックメニュー（Microsoft の一覧にあるもの）の名前 */
 .catalog-menus { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-icon-note { margin: var(--sp-1) var(--sp-3) 0; font-size: var(--fs-xs); }
+.rb-icon.placeholder.mso svg { width: 70%; height: 70%; }

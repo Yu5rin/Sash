@@ -7,11 +7,11 @@ import { app } from '../app';
 import { catalog, CONTEXT_MENU_JA, labels, onLabelsLoaded } from '../catalog/catalog';
 import { allowedIndex, handleEditKey, moveSelected, runEdit } from '../clipboard';
 import { canDropInto, canDropManyAt, drop, draggedTag, endDrag, startDrag, dragPayload } from '../dnd';
-import { h, VISIBILITY_OPTIONS } from '../dom';
+import { h, VISIBILITY_OPTIONS, svg } from '../dom';
 import {
   allElements, childElements, createElement, elementAt, ensureContextMenus, ensureTabs, isSameElementAt, pathOf, samePath, isAncestorPath, snapshotOf, type Path,
 } from '../model';
-import { msoIcon, onMsoIconsLoaded } from '../msoIcons';
+import { msoIcon, onMsoIconsLoaded, msoIconsEnabled } from '../msoIcons';
 import { followBackstageSelection, renderBackstage, resetBackstage } from './backstage';
 import { emptyState } from './emptyState';
 import { uiIcons } from '../icons';
@@ -735,9 +735,10 @@ function renderWidthControls(): HTMLElement {
         applyPreview({ width: v === 'free' ? null : v === 'custom' ? p.customWidth : Number(v) });
       },
     },
-    option('free', tr('自由'), choice === 'free'),
-    WIDTH_CHOICES.map((w) => option(String(w), `${w}`, choice === String(w))),
-    option('custom', tr('カスタム…'), choice === 'custom'),
+    // 見出しの文字は狭いと隠れるので、何の欄かは値そのものに入れる
+    option('free', tr('幅：{v}', { v: tr('自由') }), choice === 'free'),
+    WIDTH_CHOICES.map((w) => option(String(w), tr('幅：{v}', { v: w }), choice === String(w))),
+    option('custom', tr('幅：{v}', { v: tr('カスタム…') }), choice === 'custom'),
   );
   const custom =
     choice === 'custom'
@@ -771,7 +772,7 @@ function renderWidthControls(): HTMLElement {
       dataset: { fk: 'scale' },
       onchange: (e: Event) => applyPreview({ scale: Number((e.target as HTMLSelectElement).value) }),
     },
-    SCALE_CHOICES.map((s) => option(String(s), `${s}%`, p.scale === s)),
+    SCALE_CHOICES.map((s) => option(String(s), tr('倍率：{v}', { v: `${s}%` }), p.scale === s)),
   );
   // short は見出しが狭いときに出す短い名前（CSS のコンテナークエリで切り替える。読み上げは aria-label の長い名前）
   const fitSeg = (m: 'fit' | 'actual', label: string, title: string, short?: string) =>
@@ -789,9 +790,9 @@ function renderWidthControls(): HTMLElement {
   return h(
     'div',
     { class: 'cv-width' },
-    h('label', { class: 'cv-field' }, h('span', { class: 'cv-field-label' }, tr('画面の幅')), widthSel),
+    h('label', { class: 'cv-field' }, widthSel),
     custom,
-    h('label', { class: 'cv-field' }, h('span', { class: 'cv-field-label' }, tr('拡大率')), scaleSel),
+    h('label', { class: 'cv-field' }, scaleSel),
     h('div', { class: 'segmented cv-fit', role: 'group', 'aria-label': tr('表示のしかた') },
       fitSeg('fit', tr('全体を表示'), tr('枠に収まるように縮小して表示します'), tr('全体')),
       fitSeg('actual', tr('実寸'), tr('実物と同じ大きさで表示し、横にスクロールします'))),
@@ -1042,6 +1043,10 @@ function renderCanvas(host: HTMLElement): void {
   if (active) Array.from(host.querySelectorAll<HTMLElement>('[data-fk]')).find((n) => n.dataset['fk'] === active)?.focus({ preventScroll: true });
 
   updateZoom(host);
+  // 組み込みアイコンを一度も取り込んでいない PC（Excel なし）では、代わりの絵である理由を下に出す
+  if (!msoIconsEnabled() && host.querySelector('.rb-icon.placeholder.mso') && !host.querySelector('.cv-icon-note')) {
+    host.append(h('p', { class: 'cv-icon-note muted' }, tr('組み込みアイコンは、Excel のある PC で取り込むと表示できます。ここでは代わりの絵を出しています。')));
+  }
   syncCompareGrow(host);
   const strip = editableTabStrip(host);
   if (strip) {
@@ -1233,7 +1238,10 @@ export function setCanvasGrowHandler(fn: ((px: number) => () => void) | null): v
  * 枠の高さやキャンバスの高さが変わったときだけ測り直す（描き直しのたびに動かさないため）。
  */
 function syncCompareGrow(host: HTMLElement): void {
-  const compare = mode === 'ribbon' && preview().compare ? host.querySelector<HTMLElement>('.cv-compare') : null;
+  // Backstage は縦に長いので、表示している間も同じように広げる
+  const compare = mode === 'ribbon' && preview().compare
+    ? host.querySelector<HTMLElement>('.cv-compare')
+    : mode === 'backstage' ? host.querySelector<HTMLElement>('.bs-view:not(.empty)') : null;
   if (!compare) {
     growRelease?.();
     growRelease = null;
@@ -1243,7 +1251,8 @@ function syncCompareGrow(host: HTMLElement): void {
   }
   const pane = paneOf(host);
   // 枠の下端までの高さ（スクロールを含む、キャンバスの枠の上端から）。下に少し余白を足す
-  const needed = Math.ceil(compare.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop) + 12;
+  const height = Math.max(compare.getBoundingClientRect().height, ...Array.from(compare.children, (c) => c.scrollHeight));
+  const needed = Math.ceil(compare.getBoundingClientRect().top + height - pane.getBoundingClientRect().top + pane.scrollTop) + 12;
   if (growRelease && Math.abs(needed - grownNeeded) < 8 && Math.abs(pane.clientHeight - grownClient) < 8) return;
   // いったん戻して、広げる前の高さを測る
   growRelease?.();
@@ -1918,8 +1927,8 @@ function iconFor(el: Element, size: Size): HTMLElement {
   if (image) src = store.images.get(image)?.dataUrl ?? null;
   else if (imageMso) src = msoIcon(imageMso);
   if (src) return h('img', { class: 'rb-icon', src, width: px, height: px, alt: '', draggable: false });
-  const cls = el.hasAttribute('getImage') ? 'rb-icon placeholder dynamic' : image || imageMso ? 'rb-icon placeholder' : 'rb-icon placeholder none';
-  return h('span', { class: cls, style: `width:${px}px;height:${px}px`, title: imageMso ?? image ?? el.getAttribute('getImage') ?? '' }, imageMso ? imageMso.slice(0, 1) : '');
+  const cls = el.hasAttribute('getImage') ? 'rb-icon placeholder dynamic' : imageMso ? 'rb-icon placeholder mso' : image ? 'rb-icon placeholder' : 'rb-icon placeholder none';
+  return h('span', { class: cls, style: `width:${px}px;height:${px}px`, title: imageMso ?? image ?? el.getAttribute('getImage') ?? '' }, imageMso ? svg(uiIcons.image) : null);
 }
 
 function renderControl(el: Element, size: Size, errorPaths: Set<string>): HTMLElement {
@@ -2332,6 +2341,8 @@ function startRename(host: HTMLElement, nodePath: Path): boolean {
   if (!labelNode) return false;
   // 畳んだ枠の中（非表示）では入力欄にフォーカスが移らず、blur も来ないので、始めない
   if (!isShown(node)) return false;
+  // 足したばかりのタブなどが右に切れていると、入力欄が見えないので、先に見える位置へ送る
+  node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   const original = el.getAttribute('label') ?? '';
   const saved = Array.from(labelNode.childNodes);
   const wasDraggable = node.draggable;
