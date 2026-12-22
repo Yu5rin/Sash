@@ -491,3 +491,6 @@ artifacts/
 
 # Claude Code の一時ワークツリー（audit エージェントが使う）
 .claude/worktrees/
+
+# Claude Code の個人設定（フックなど）は共有しない
+.claude/settings.local.json

@@ -6,3 +6,5 @@
 *.pubxml text eol=crlf
 *.png binary
 *.ico binary
+# Windows のバッチは LF だと誤動作することがあるため CRLF で取り出す
+*.cmd text eol=crlf
