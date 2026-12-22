@@ -1,7 +1,8 @@
 /* アイコンの色のパレット（アイコン集のダイアログと、アイコンエディタが使う）。色はアプリのテーマの変数だけを使い、明暗どちらでも見分けられるようにする。 */
 
 .cp { display: flex; flex-direction: column; gap: var(--sp-2); }
-.cp-group { display: grid; gap: 4px; }
+/* 見本は 18px なので、中心の間隔が 24px 以上になるようにすき間を取る（WCAG 2.5.8） */
+.cp-group { display: grid; gap: 6px; }
 .cp-hues { grid-template-columns: repeat(13, 18px); }
 .cp-standard { grid-template-columns: repeat(10, 18px); }
 .cp-recent { grid-template-columns: repeat(8, 18px); }

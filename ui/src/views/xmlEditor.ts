@@ -87,6 +87,8 @@ export function mountXmlEditor(host: HTMLElement, statusEl: HTMLElement, handler
     tabSize: 2,
     insertSpaces: true,
     scrollBeyondLastLine: false,
+    // 右下の案内（.xml-leave-hint）が最後の行に重ならないよう、下に余白を取る
+    padding: { bottom: 28 },
     wordWrap: 'off',
     folding: true,
     renderWhitespace: 'none',
