@@ -76,4 +76,29 @@ describe('レシピの VBA の挿入', () => {
     expect(app.store!.doc.querySelector('[id="btnR"]')).toBeNull();
     expect(std).toBe('');
   });
+
+  const copied = () => vi.mocked(navigator.clipboard.writeText).mock.calls.at(-1)?.[0] ?? '';
+  const failOn = (match: (type: string, p: { documentModule?: boolean }) => boolean) => {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((type: string, p: { documentModule?: boolean }) => (match(type, p ?? {}) ? Promise.reject(new Error('失敗')) : base(type, p)));
+  };
+
+  it('入れ直しで VBA を読めなくても、もうある Sub と同じ名前はコピーしない', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    await applyRecipe(RECIPE);
+    app.store!.undo();
+    failOn((type) => type === 'vba.read');
+    expect(await applyRecipe(RECIPE)).toBe('');
+    expect(copied()).not.toMatch(/Sub Ribbon_onLoad\(/);
+    expect(copied()).not.toMatch(/Sub Ribbon_btnR_onAction\(/);
+  });
+
+  it('ThisWorkbook への挿入だけ失敗したら、その分だけをコピーし、成功の通知にしない', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    failOn((type, p) => type === 'vba.insert' && p.documentModule === true);
+    expect(await applyRecipe(RECIPE)).toBe('');
+    expect(copied()).toContain('Workbook_SheetActivate');
+    expect(copied()).not.toContain('Ribbon_btnR_onAction');
+    expect(document.querySelector('.toast.warning')).not.toBeNull();
+  });
 });

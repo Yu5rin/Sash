@@ -204,6 +204,7 @@ export function focusField(attr = 'label'): void {
   const section = field.closest<HTMLElement>('.insp-section');
   if (section?.classList.contains('collapsed')) {
     section.classList.remove('collapsed');
+    section.querySelector('.insp-section-head')?.setAttribute('aria-expanded', 'true');
     collapsed.delete(section.dataset['section'] ?? '');
     saveCollapsed();
   }

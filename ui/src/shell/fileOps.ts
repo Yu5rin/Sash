@@ -274,8 +274,11 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
 }
 
 /** サンプルは保存できないので、作った内容を持ち出す手段を一緒に示す。 */
+let sampleNotice: ToastHandle | null = null;
 function sampleCannotSave(): void {
-  toast({
+  // 押すたびに同じ通知が積み重ならないようにする
+  sampleNotice?.close();
+  sampleNotice = toast({
     kind: 'info',
     timeout: 0,
     message: t('サンプルは保存できません。作った内容は、リボン定義（.sash.json）に書き出して、自分のブックで読み込めます'),
