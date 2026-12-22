@@ -4481,7 +4481,8 @@ console.log('== 54i. English：レイヤーのタブ・ボタン・断り・シ�
   const help = (await topModal(page).textContent()) ?? '';
   check('54i ショートカットの一覧に、レイヤーのキー（Ctrl+Shift+N / Ctrl+J / Ctrl+E・Ctrl+[ ]・Alt+[ ]・Ctrl+Shift+C）が英語で載る', /Ctrl\+Shift\+N/.test(help) && /Ctrl\+J/.test(help) && /Alt\+\[/.test(help) && /Ctrl\+Shift\+C/.test(help) && /layer/i.test(help) && /rename/i.test(help), help.slice(0, 200));
   check('54i 一覧の Esc の説明に、レイヤーの名前を直しているときのことが載る', /renaming a layer/.test(help));
-  await page.locator('footer button.primary').last().click();
+  // ［閉じる］は主ボタンではない（見るだけのダイアログ）
+  await topModal(page).locator('footer button:has-text("Close")').click();
   await page.locator('#paint-tab-image').click();
   await page.locator('.paint-fx summary').click();
   check('54i 縁取り・影のチェックは Create on a new layer (below)', /Create on a new layer \(below\)/.test((await page.locator('.paint-fx-newlayer').textContent()) ?? ''));
