@@ -1,0 +1,524 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T16:57:14.762011Z",
+  "title": "Design System: Sash",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "bg",
+        "displayName": "bg",
+        "canonical": "#f5f5f5",
+        "dark": "#1f1f1f",
+        "tonalRamp": [
+          "#3d3d3d",
+          "#6e6e6e",
+          "#9f9f9f",
+          "#d0d0d0",
+          "#f6f6f6",
+          "#f8f8f8",
+          "#fcfcfc",
+          "#fefefe"
+        ]
+      },
+      "surface": {
+        "role": "surface",
+        "displayName": "surface",
+        "canonical": "#ffffff",
+        "dark": "#292929",
+        "tonalRamp": [
+          "#404040",
+          "#737373",
+          "#a6a6a6",
+          "#d9d9d9",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff"
+        ]
+      },
+      "surface-2": {
+        "role": "surface-2",
+        "displayName": "surface-2",
+        "canonical": "#fafafa",
+        "dark": "#2e2e2e",
+        "tonalRamp": [
+          "#3e3e3e",
+          "#707070",
+          "#a2a2a2",
+          "#d4d4d4",
+          "#fafafa",
+          "#fcfcfc",
+          "#fdfdfd",
+          "#fefefe"
+        ]
+      },
+      "surface-3": {
+        "role": "surface-3",
+        "displayName": "surface-3",
+        "canonical": "#ebebeb",
+        "dark": "#3d3d3d",
+        "tonalRamp": [
+          "#3b3b3b",
+          "#6a6a6a",
+          "#999999",
+          "#c8c8c8",
+          "#ededed",
+          "#f2f2f2",
+          "#f8f8f8",
+          "#fdfdfd"
+        ]
+      },
+      "border": {
+        "role": "border",
+        "displayName": "border",
+        "canonical": "#e0e0e0",
+        "dark": "#424242",
+        "tonalRamp": [
+          "#383838",
+          "#656565",
+          "#929292",
+          "#bebebe",
+          "#e3e3e3",
+          "#ebebeb",
+          "#f4f4f4",
+          "#fbfbfb"
+        ]
+      },
+      "stroke-control": {
+        "role": "stroke-control",
+        "displayName": "stroke-control",
+        "canonical": "#d1d1d1",
+        "dark": "#5c5c5c",
+        "tonalRamp": [
+          "#343434",
+          "#5e5e5e",
+          "#888888",
+          "#b2b2b2",
+          "#d6d6d6",
+          "#e1e1e1",
+          "#efefef",
+          "#f9f9f9"
+        ]
+      },
+      "stroke-input-bottom": {
+        "role": "stroke-input-bottom",
+        "displayName": "stroke-input-bottom",
+        "canonical": "#616161",
+        "dark": "#adadad",
+        "tonalRamp": [
+          "#181818",
+          "#2c2c2c",
+          "#3f3f3f",
+          "#525252",
+          "#717171",
+          "#989898",
+          "#c8c8c8",
+          "#ececec"
+        ]
+      },
+      "border-strong": {
+        "role": "border-strong",
+        "displayName": "border-strong",
+        "canonical": "#8a8a8a",
+        "dark": "#8a8a8a",
+        "tonalRamp": [
+          "#222222",
+          "#3e3e3e",
+          "#5a5a5a",
+          "#757575",
+          "#969696",
+          "#b3b3b3",
+          "#d6d6d6",
+          "#f1f1f1"
+        ]
+      },
+      "text": {
+        "role": "text",
+        "displayName": "text",
+        "canonical": "#1f1f1f",
+        "dark": "#f0f0f0",
+        "tonalRamp": [
+          "#080808",
+          "#0e0e0e",
+          "#141414",
+          "#1a1a1a",
+          "#353535",
+          "#6d6d6d",
+          "#b1b1b1",
+          "#e4e4e4"
+        ]
+      },
+      "text-subtle": {
+        "role": "text-subtle",
+        "displayName": "text-subtle",
+        "canonical": "#5c5c5c",
+        "dark": "#b8b8b8",
+        "tonalRamp": [
+          "#171717",
+          "#292929",
+          "#3c3c3c",
+          "#4e4e4e",
+          "#6c6c6c",
+          "#959595",
+          "#c6c6c6",
+          "#ebebeb"
+        ]
+      },
+      "text-disabled": {
+        "role": "text-disabled",
+        "displayName": "text-disabled",
+        "canonical": "#a0a0a0",
+        "dark": "#6e6e6e",
+        "tonalRamp": [
+          "#282828",
+          "#484848",
+          "#686868",
+          "#888888",
+          "#aaaaaa",
+          "#c1c1c1",
+          "#dedede",
+          "#f4f4f4"
+        ]
+      },
+      "excel-green": {
+        "role": "excel-green",
+        "displayName": "excel-green",
+        "canonical": "#185c37",
+        "dark": "#4fb07a",
+        "tonalRamp": [
+          "#06170e",
+          "#0b2919",
+          "#103c24",
+          "#144e2f",
+          "#2f6c4b",
+          "#69957d",
+          "#aec6b9",
+          "#e3ebe7"
+        ]
+      },
+      "accent-hover": {
+        "role": "accent-hover",
+        "displayName": "accent-hover",
+        "canonical": "#0f4a2b",
+        "dark": "#62c08b",
+        "tonalRamp": [
+          "#04120b",
+          "#072113",
+          "#0a301c",
+          "#0d3f25",
+          "#275c40",
+          "#638975",
+          "#abc0b5",
+          "#e2e9e6"
+        ]
+      },
+      "accent-soft": {
+        "role": "accent-soft",
+        "displayName": "accent-soft",
+        "canonical": "#e6f2eb",
+        "dark": "#1e3a2a",
+        "tonalRamp": [
+          "#3a3c3b",
+          "#676d6a",
+          "#969d99",
+          "#c4cec8",
+          "#e8f3ed",
+          "#eff7f2",
+          "#f6faf8",
+          "#fcfdfd"
+        ]
+      },
+      "on-accent": {
+        "role": "on-accent",
+        "displayName": "on-accent",
+        "canonical": "#ffffff",
+        "dark": "#0b1f14",
+        "tonalRamp": [
+          "#404040",
+          "#737373",
+          "#a6a6a6",
+          "#d9d9d9",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff"
+        ]
+      },
+      "select": {
+        "role": "select",
+        "displayName": "select",
+        "canonical": "#0f6cbd",
+        "dark": "#479ef5",
+        "tonalRamp": [
+          "#041b2f",
+          "#073155",
+          "#0a467b",
+          "#0d5ca1",
+          "#277bc4",
+          "#639fd4",
+          "#abcce8",
+          "#e2edf7"
+        ]
+      },
+      "sel-bg": {
+        "role": "sel-bg",
+        "displayName": "sel-bg",
+        "canonical": "#ebf3fc",
+        "dark": null,
+        "tonalRamp": [
+          "#3b3d3f",
+          "#6a6d71",
+          "#999ea4",
+          "#c8cfd6",
+          "#edf4fc",
+          "#f2f7fd",
+          "#f8fbfe",
+          "#fdfeff"
+        ]
+      },
+      "hover-bg": {
+        "role": "hover-bg",
+        "displayName": "hover-bg",
+        "canonical": "#f0f0f0",
+        "dark": "#363636",
+        "tonalRamp": [
+          "#3c3c3c",
+          "#6c6c6c",
+          "#9c9c9c",
+          "#cccccc",
+          "#f2f2f2",
+          "#f5f5f5",
+          "#fafafa",
+          "#fdfdfd"
+        ]
+      },
+      "pressed-bg": {
+        "role": "pressed-bg",
+        "displayName": "pressed-bg",
+        "canonical": "#e0e0e0",
+        "dark": "#444444",
+        "tonalRamp": [
+          "#383838",
+          "#656565",
+          "#929292",
+          "#bebebe",
+          "#e3e3e3",
+          "#ebebeb",
+          "#f4f4f4",
+          "#fbfbfb"
+        ]
+      },
+      "error": {
+        "role": "error",
+        "displayName": "error",
+        "canonical": "#c42b1c",
+        "dark": "#ff8a80",
+        "tonalRamp": [
+          "#310b07",
+          "#58130d",
+          "#7f1c12",
+          "#a72518",
+          "#ca4033",
+          "#d9756b",
+          "#eab5b0",
+          "#f8e6e4"
+        ]
+      },
+      "warning": {
+        "role": "warning",
+        "displayName": "warning",
+        "canonical": "#9d5d00",
+        "dark": "#f2c55c",
+        "tonalRamp": [
+          "#271700",
+          "#472a00",
+          "#663c00",
+          "#854f00",
+          "#a76d1a",
+          "#bf9659",
+          "#ddc6a6",
+          "#f3ece0"
+        ]
+      },
+      "info": {
+        "role": "info",
+        "displayName": "info",
+        "canonical": "#0f6cbd",
+        "dark": "#6cb8ff",
+        "tonalRamp": [
+          "#041b2f",
+          "#073155",
+          "#0a467b",
+          "#0d5ca1",
+          "#277bc4",
+          "#639fd4",
+          "#abcce8",
+          "#e2edf7"
+        ]
+      },
+      "success": {
+        "role": "success",
+        "displayName": "success",
+        "canonical": "#107c10",
+        "dark": "#6ccb5f",
+        "tonalRamp": [
+          "#041f04",
+          "#073807",
+          "#0a510a",
+          "#0e690e",
+          "#288928",
+          "#64aa64",
+          "#abd1ab",
+          "#e2efe2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "title",
+        "purpose": "ホームの見出し"
+      },
+      "body": {
+        "displayName": "body",
+        "purpose": "本文"
+      },
+      "label": {
+        "displayName": "label",
+        "purpose": "ペインと節の見出し"
+      },
+      "mono": {
+        "displayName": "mono",
+        "purpose": "タグ名"
+      }
+    },
+    "shadows": [
+      {
+        "name": "menu",
+        "value": "0 4px 8px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.12)",
+        "purpose": "メニュー"
+      },
+      {
+        "name": "toast",
+        "value": "0 8px 16px rgba(0,0,0,.14), 0 0 2px rgba(0,0,0,.12)",
+        "purpose": "通知"
+      },
+      {
+        "name": "modal",
+        "value": "0 32px 64px rgba(0,0,0,.24), 0 0 8px rgba(0,0,0,.2)",
+        "purpose": "ダイアログ"
+      }
+    ],
+    "motion": [
+      {
+        "name": "toast-in",
+        "value": "0.16s ease-out",
+        "purpose": "通知の出現"
+      },
+      {
+        "name": "disclosure",
+        "value": "0.12s",
+        "purpose": "開閉の三角"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "760px"
+      },
+      {
+        "name": "compact",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "ボタン",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "既定の操作。",
+      "html": "<button class=\"ds-btn\">開く</button>",
+      "css": ".ds-btn{font:400 13px/1.4 'Segoe UI','Yu Gothic UI',sans-serif;font-weight:400;height:28px;padding:0 12px;border:1px solid #d1d1d1;border-radius:4px;background:#fff;color:#1f1f1f;cursor:pointer}.ds-btn:hover{background:#f0f0f0}.ds-btn:active{background:#e0e0e0}.ds-btn:focus-visible{outline:2px solid #0f6cbd;outline-offset:2px;}"
+    },
+    {
+      "name": "主ボタン",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "反映・保存・挿入。",
+      "html": "<button class=\"ds-primary\">反映</button>",
+      "css": ".ds-primary{font:400 13px/1.4 'Segoe UI','Yu Gothic UI',sans-serif;font-weight:600;height:28px;padding:0 12px;border:1px solid #185c37;border-radius:4px;background:#185c37;color:#fff;cursor:pointer}.ds-primary:hover{background:#0f4a2b}.ds-primary:active{background:#0f4a2b}.ds-primary:focus-visible{outline:2px solid #0f6cbd;outline-offset:2px;}"
+    },
+    {
+      "name": "入力欄",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "文字の入力。",
+      "html": "<input class=\"ds-input\" value=\"ボタン1\">",
+      "css": ".ds-input{font:400 13px/1.4 'Segoe UI','Yu Gothic UI',sans-serif;height:28px;padding:2px 8px;border:1px solid #d1d1d1;border-bottom-color:#616161;border-radius:4px}.ds-input:focus-visible{outline:none;border-bottom-color:#0f6cbd;box-shadow:inset 0 -1px 0 #0f6cbd}"
+    },
+    {
+      "name": "カード",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "ホームのまとまり。",
+      "html": "<div class=\"ds-card\"><strong>最近のファイル</strong></div>",
+      "css": ".ds-card{font:400 13px/1.4 'Segoe UI','Yu Gothic UI',sans-serif;background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:12px 16px}"
+    },
+    {
+      "name": "タグ",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "件数や種類の印。",
+      "html": "<span class=\"ds-tag\">VBA</span>",
+      "css": ".ds-tag{font:400 13px/1.4 'Segoe UI','Yu Gothic UI',sans-serif;font-size:11px;padding:0 6px;border-radius:999px;background:#e6f2eb;color:#1f1f1f}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Excel の隣の工房",
+    "overview": "Sash は Excel と並べて使う作業台です。画面は Microsoft 365 と地続きの落ち着いた姿にし、利用者が道具を覚え直さなくて済むようにします。主役はキャンバスのリボンのプレビューで、周りの枠（ツリー、インスペクタ、XML）は静かに支えます。緑は Excel を再現するところと、反映・保存・挿入の主ボタンにだけ使います。",
+    "keyCharacteristics": [
+      "情報量は多いが、行と見出しの高さがそろっている（行 24px、操作部品 28px）。",
+      "ライトとダークを同じ役割のトークンで描く。",
+      "状態は色だけに頼らず、枠・太さ・線でも示す。"
+    ],
+    "rules": [
+      {
+        "name": "The 緑は本物だけ Rule",
+        "body": "緑は Excel の再現と主ボタンだけに使う。切り替えの「入」や装飾には使わない。",
+        "section": "colors"
+      },
+      {
+        "name": "The 役割トークン Rule",
+        "body": "色は役割のトークンで指定し、部品に直接の値を書かない。`color-mix()` は使わない（Chromium 109 で無効になる）。",
+        "section": "colors"
+      },
+      {
+        "name": "The 二つの太さ Rule",
+        "body": "太さは 400 と 600 だけ。",
+        "section": "typography"
+      },
+      {
+        "name": "The 影だけに頼らない Rule",
+        "body": "重なる面と区切りには、影があっても線を付ける。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do 色・間隔・高さ・角丸は `styles.css` のトークンを使う。",
+      "Do 文字と背景はライトとダークの両方で WCAG AA 相当を満たす。",
+      "Do `forced-colors` では選択を `Highlight` の枠で示し、重なる面に `CanvasText` の枠を残す。",
+      "Do `prefers-reduced-motion` では通知とペインの動きを止める。"
+    ],
+    "donts": [
+      "Don't 緑を装飾や「入」の状態に使う。",
+      "Don't 400 と 600 以外の太さ、11px 未満の文字を使う。",
+      "Don't `color-mix()` など、Chromium 109 で下げられない CSS を使う。",
+      "Don't 影だけ、色だけで区切りや状態を示す。"
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "6aca3481c7a480e0707314ff44784691fa4b669d55b8abfff2d4fec58f3a28e7"
+  }
+}
