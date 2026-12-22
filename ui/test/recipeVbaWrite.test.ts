@@ -59,7 +59,7 @@ describe('レシピの VBA の挿入', () => {
     await applyRecipe(RECIPE);
     expect(count(std, 'Ribbon_onLoad')).toBe(1);
     expect(count(std, 'Ribbon_btnR_onAction')).toBe(1);
-    expect(count(std, 'Ribbon_btnR_onAction2')).toBe(1);
+    expect(count(std, 'Ribbon_btnR2_onAction')).toBe(1);
   });
 
   it('VBE で書き足されたイベントや、続けての挿入でも、同じ Sub は 2 つ入らない', async () => {
@@ -67,6 +67,6 @@ describe('レシピの VBA の挿入', () => {
     await Promise.all([applyRecipe(RECIPE), applyRecipe(RECIPE)]);
     expect(count(book, 'Workbook_SheetActivate')).toBe(1);
     expect(count(std, 'Ribbon_btnR_onAction')).toBe(1);
-    expect(count(std, 'Ribbon_btnR_onAction2')).toBe(1);
+    expect(count(std, 'Ribbon_btnR2_onAction')).toBe(1);
   });
 });
