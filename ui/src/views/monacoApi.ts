@@ -33,7 +33,12 @@ export function ensureEditorThemes(): void {
   monaco.editor.defineTheme('sash-light', {
     base: 'vs',
     inherit: true,
-    rules: [],
+    // Monaco の既定色は、地と選択中の要素の地（--sel-bg）の上で AA（4.5:1）に届かないものがある
+    rules: [
+      { token: 'attribute.name.xml', foreground: 'b80000' },
+      { token: 'comment.xml', foreground: '006b00' },
+      { token: 'comment.content.xml', foreground: '006b00' },
+    ],
     colors: {
       'editor.background': '#ffffff',
       'editorGutter.background': '#ffffff',
@@ -47,7 +52,14 @@ export function ensureEditorThemes(): void {
   monaco.editor.defineTheme('sash-dark', {
     base: 'vs-dark',
     inherit: true,
-    rules: [],
+    rules: [
+      { token: 'tag.xml', foreground: '8cc8ff' },
+      { token: 'metatag.xml', foreground: '8cc8ff' },
+      { token: 'attribute.value.xml', foreground: 'eab09a' },
+      { token: 'delimiter.xml', foreground: 'b0b0b0' },
+      { token: 'comment.xml', foreground: '93c47d' },
+      { token: 'comment.content.xml', foreground: '93c47d' },
+    ],
     colors: {
       'editor.background': '#292929',
       'editorGutter.background': '#292929',

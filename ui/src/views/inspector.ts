@@ -637,7 +637,7 @@ function valueEditor(el: Element, d: AttrDef): HTMLElement {
     case 'enum':
       return h(
         'select',
-        { dataset: { attr: d.name, fkey: `${d.name}:enum` }, onchange: (e: Event) => commit(d.name, (e.target as HTMLSelectElement).value || null, {}, undefined, atOf(el)) },
+        { 'aria-label': attrLabel(d.name), dataset: { attr: d.name, fkey: `${d.name}:enum` }, onchange: (e: Event) => commit(d.name, (e.target as HTMLSelectElement).value || null, {}, undefined, atOf(el)) },
         h('option', { value: '' }, enumUnsetText(d.name)),
         (d.values ?? []).map((v) => h('option', { value: v, selected: v === value }, v)),
         value && !(d.values ?? []).includes(value) ? h('option', { value, selected: true }, value) : null,

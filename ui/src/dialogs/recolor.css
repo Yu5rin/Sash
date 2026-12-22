@@ -65,3 +65,8 @@
   .library-picked .library-check { background: Highlight; border-color: Highlight; }
   .library-item.library-picked { outline: 2px solid Highlight; }
 }
+
+@media (forced-colors: active) {
+  .recolor-swatch { forced-color-adjust: none; border-color: CanvasText; }
+  .recolor-swatch:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+}

@@ -34,3 +34,11 @@
 .icon-palette { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); overflow-x: auto; }
 .icon-palette[hidden] { display: none; }
 .icon-options button.icon-palette-toggle { min-width: 0; padding: 0 6px; }
+
+/* ハイコントラスト：色見本は色そのものが情報なので、システムの色に置き換えさせない。枠と選択の輪はシステムの色にする */
+@media (forced-colors: active) {
+  .cp button.cp-swatch, .cp-current, .cp-legend i { forced-color-adjust: none; }
+  .cp button.cp-swatch, .cp-current { border-color: CanvasText; }
+  .cp button.cp-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px CanvasText; }
+  .cp button.cp-swatch:focus-visible, .cp button.cp-swatch[aria-pressed="true"]:focus-visible { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px Highlight; }
+}

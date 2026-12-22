@@ -182,3 +182,10 @@
 
 .paint-layer-switch[hidden] { display: none; }
 .paint-layer-select { max-width: 150px; min-width: 0; height: 22px; min-height: 0; padding-block: 0; }
+
+/* ハイコントラスト：色と実寸の見本は、色を残す */
+@media (forced-colors: active) {
+  .paint-swatch-fill, .paint-mini-swatch, .paint-used button.paint-used-swatch, .paint-previews .icon-preview { forced-color-adjust: none; }
+  .paint-mini-swatch, .paint-used button.paint-used-swatch { border-color: CanvasText; }
+  .paint-used button.paint-used-swatch:focus-visible { outline-color: Highlight; }
+}

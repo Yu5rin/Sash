@@ -372,7 +372,7 @@ export function openIconDialog(target: Path | null, files?: FileList | File[], e
   );
 
   // 左の列は、結果（プレビュー）を一番上に置く。設定を変える右の列から目が離れないように
-  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right' }, controls));
+  const content = h('div', { class: 'icon-editor' }, h('div', { class: 'icon-left' }, h('h3', null, tr('プレビュー（実寸）')), previews, ribbonButton, drop, sourceView, sourceHint, paintButton, icoList, exeList), h('div', { class: 'icon-right', tabindex: 0, role: 'group', 'aria-label': tr('加工の設定') }, controls));
   const title = target ? tr('アイコンを作る：{name}', { name: el!.getAttribute('id') ?? el!.localName }) : tr('アイコンを作る');
   const modal = openModal(title, content, {
     wide: true,
