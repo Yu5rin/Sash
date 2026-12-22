@@ -532,7 +532,7 @@ function runMacroHint(): string | undefined {
 }
 
 /** サンプル（パスのないセッション）で保存・反映が使えない理由。 */
-const sampleHint = (): string | undefined => (app.session && !hasFile() ? t('サンプルは保存できません。自分のブックを開くと使えます') : undefined);
+const sampleHint = (): string | undefined => (app.session && !hasFile() ? t('サンプルは保存できません。内容は［ファイル］の［.sash.json として書き出す］で持ち出せます') : undefined);
 
 /** Excel で開いているブックの一覧（ファイルを開いたあとでも、ホームに戻らずに選べるように）。開くたびに取り直す。 */
 async function excelBookItems(): Promise<MenuItemDef[]> {

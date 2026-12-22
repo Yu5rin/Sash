@@ -273,11 +273,24 @@ async function confirmErrors(action: 'save' | 'apply'): Promise<boolean> {
   return (await ask(title, msg, [{ value: 'go', label: go, danger: true }, { value: 'cancel', label: t('キャンセル'), primary: true }])) === 'go';
 }
 
+/** サンプルは保存できないので、作った内容を持ち出す手段を一緒に示す。 */
+let sampleNotice: ToastHandle | null = null;
+function sampleCannotSave(): void {
+  // 押すたびに同じ通知が積み重ならないようにする
+  sampleNotice?.close();
+  sampleNotice = toast({
+    kind: 'info',
+    timeout: 0,
+    message: t('サンプルは保存できません。作った内容は、リボン定義（.sash.json）に書き出して、自分のブックで読み込めます'),
+    action: { label: t('書き出す'), run: () => void exportSashFile() },
+  });
+}
+
 export async function save(): Promise<boolean> {
   flushPendingEdits();
   const s = app.session;
   // 同梱のサンプルはファイルがないので保存できない（パスが空のまま書き込もうとしない）
-  if (isSampleSession()) { toast({ kind: 'info', message: t('サンプルは保存できません。自分のブックで作るときは、Excel で保存した .xlsm / .xlam を開いてください') }); return false; }
+  if (isSampleSession()) { sampleCannotSave(); return false; }
   if (!s) return false;
   if (refuseWhileBusy()) return false;
   if (!(await confirmErrors('save'))) return false;
@@ -442,7 +455,7 @@ export async function applyToExcel(): Promise<void> {
   flushPendingEdits();
   const s = app.session;
   // 同梱のサンプルは Excel で開かれたファイルがないので反映できない
-  if (isSampleSession()) { toast({ kind: 'info', message: t('サンプルは保存できません。自分のブックで作るときは、Excel で保存した .xlsm / .xlam を開いてください') }); return; }
+  if (isSampleSession()) { sampleCannotSave(); return; }
   if (!s) return;
   if (refuseWhileBusy()) return;
   if (!(await confirmErrors('apply'))) return;
@@ -544,7 +557,7 @@ export async function exportSashFile(): Promise<void> {
   const s = app.session;
   if (!s) return;
   const name = fileNameOf(s.path);
-  const base = name.replace(/\.[^.]+$/, '');
+  const base = name.replace(/\.[^.]+$/, '') || 'sample';
   try {
     const saved = await invoke('file.exportText', { defaultName: `${base}.sash.json`, filter: `${t('Sash のリボン定義 (*.sash.json)')}|*.sash.json`, content: exportSash([...s.parts.values()], name) });
     if (saved) toast({ kind: 'success', message: t('リボン定義を書き出しました：{path}', { path: saved }) });

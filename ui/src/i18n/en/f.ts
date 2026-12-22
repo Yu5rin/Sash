@@ -25,7 +25,6 @@ export const en: Readonly<Record<string, string>> = {
   'Excel で開いているブックで使えます': 'Available for a workbook that is open in Excel',
   '処理が終わるまでお待ちください': 'Please wait until the current operation finishes',
   '要素を選択すると使えます': 'Available when an element is selected',
-  'サンプルは保存できません。自分のブックを開くと使えます': 'The sample cannot be saved. Open your own workbook to use this.',
   'Excel で開いているブックはありません': 'No workbooks are open in Excel',
   '（アドイン）': ' (add-in)',
   '{path}（Excel に未保存の変更があります）': '{path} (unsaved changes in Excel)',

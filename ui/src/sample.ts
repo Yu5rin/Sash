@@ -72,6 +72,6 @@ export async function openSample(): Promise<boolean> {
   if (!(await confirmDiscard())) return false;
   app.open(sampleDocument());
   focusCanvas();
-  notify({ kind: 'info', message: t('サンプルを開きました。自由に試せますが、保存はできません。自分のブックで作るときは、Excel で保存した .xlsm / .xlam を開いてください') });
+  notify({ kind: 'info', message: t('サンプルを開きました。自由に試せますが、保存はできません。作った内容は［ファイル］の［.sash.json として書き出す］で持ち出せます') });
   return true;
 }

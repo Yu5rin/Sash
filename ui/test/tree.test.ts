@@ -179,7 +179,7 @@ describe('ribbon › tabs を 1 行にまとめる（総点検 L-1）', () => {
   it('子が tabs だけの ribbon は、別の行にせず「ribbon › tabs」の 1 行にする', () => {
     const labels = rowTexts();
     expect(labels[0]).toBe('customUI');
-    expect(labels[1]).toBe('ribbon › tabs');
+    expect(labels[1]).toBe('リボン › タブの一覧');
     // customUI、ribbon › tabs、tab、group、button 2 つ、separator の 7 行
     expect(labels).toHaveLength(7);
   });
@@ -196,7 +196,7 @@ describe('ribbon › tabs を 1 行にまとめる（総点検 L-1）', () => {
     tree.querySelector<HTMLElement>('.tree-crumb')!.click();
     expect(app.store!.selectedElement?.localName).toBe('ribbon');
     expect(tree.querySelectorAll('.tree-row.selected')).toHaveLength(1);
-    expect(tree.querySelector('.tree-row.selected')!.querySelector('.tree-label')!.textContent).toBe('ribbon › tabs');
+    expect(tree.querySelector('.tree-row.selected')!.querySelector('.tree-label')!.textContent).toBe('リボン › タブの一覧');
   });
 
   it('行を押すと tabs を選ぶ', () => {
@@ -207,7 +207,7 @@ describe('ribbon › tabs を 1 行にまとめる（総点検 L-1）', () => {
   it('ribbon に qat など別の子があるときは、まとめない', () => {
     const xml = XML.replace('<ribbon>', '<ribbon><qat/>');
     app.open({ path: 'test2.xlam', parts: [{ version: 'office2010', xml, images: [] }] });
-    expect(rowTexts().slice(0, 4)).toEqual(['customUI', 'ribbon', 'qat', 'tabs']);
+    expect(rowTexts().slice(0, 4)).toEqual(['customUI', 'リボン', 'クイックアクセスツールバー', 'タブの一覧']);
   });
 });
 

@@ -8,6 +8,7 @@ import { debounce, h, svg, VISIBILITY_OPTIONS } from '../dom';
 import { kindIcon, uiIcons } from '../icons';
 import { allElements, displayName, elementAt, identifierOf, isSameElementAt, pathOf, samePath, snapshotOf, type Path } from '../model';
 import { defFor } from '../schema';
+import { builtinElementName } from './canvas';
 import { openElementMenu } from './contextMenu';
 import { focusField } from './inspector';
 import { t } from '../i18n';
@@ -32,6 +33,18 @@ let filterCount: HTMLElement | null = null;
 /** 行の中でラベルを書き換えている間。描き直しで入力欄を消してしまわないよう、この間は描き直しを止める。 */
 let renaming = false;
 /** 入力中のその場リネームを、入力欄のパスが別の要素を指すようになったときに捨てる関数（入力中だけ入る）。 */
+/** 要素の種類の呼び名（ツリーに内部の名前を出さない）。 */
+function typeName(el: Element): string {
+  const def = defFor(el);
+  return def ? t(def.title) : el.localName;
+}
+
+/** ラベルのない要素の呼び名。組み込みのタブ・グループは Excel での名前、それ以外は種類。 */
+function shownName(el: Element): string {
+  const idMso = el.getAttribute('idMso');
+  return (idMso ? builtinElementName(el.localName, idMso) : undefined) ?? typeName(el);
+}
+
 let cancelRename: ((doc: Document) => void) | null = null;
 
 /** 絞り込みの欄にフォーカスを移す（コマンドから呼ぶ）。 */
@@ -144,7 +157,7 @@ function renderTree(host: HTMLElement): void {
     counts.set(k, c);
   }
 
-  const filter = filterTree(store.doc, filterQuery);
+  const filter = filterTree(store.doc, filterQuery, (el) => [shownName(el)]);
   updateFilterCount(filter);
   const rows: HTMLElement[] = [];
   const walk = (el: Element, depth: number, mergedFrom?: Element) => {
@@ -171,7 +184,7 @@ function renderTree(host: HTMLElement): void {
     const secondary = !selected && store.isMulti && store.isSelected(path);
     const name = displayName(el);
     const id = el.getAttribute('id') ?? el.getAttribute('idMso') ?? el.getAttribute('idQ');
-    const label = mergedFrom ? 'tabs' : name && name !== id ? name : el.localName;
+    const label = mergedFrom ? typeName(el) : name && name !== id ? name : shownName(el);
     const tooltip = [label, `<${el.localName}>${id ? ` ${id}` : ''}`, c?.error ? t('エラー {n}', { n: c.error }) : '', c?.warning ? t('警告 {n}', { n: c.warning }) : ''].filter(Boolean).join('\n');
     const row = h(
       'div',
@@ -185,7 +198,7 @@ function renderTree(host: HTMLElement): void {
         'aria-level': String(depth + 1),
         title: tooltip,
         draggable: depth > 0,
-        dataset: { path: k, fold: fk },
+        dataset: { path: k, fold: fk, tag: el.localName },
         style: `padding-left:${4 + depth * 12}px`,
         onclick: (e: MouseEvent) => {
           if (e.ctrlKey || e.metaKey) store.toggleSelect(path, 'tree');
@@ -222,7 +235,7 @@ function renderTree(host: HTMLElement): void {
       h('span', { class: 'kind-icon', title: el.localName }, svg(kindIcon(el.localName))),
       h('span', { class: 'tree-label' },
         mergedFrom
-          ? [h('span', { class: 'tree-crumb', title: 'ribbon', onclick: (e: MouseEvent) => { e.stopPropagation(); store.select(mergedPath!, 'tree'); } }, 'ribbon'), ' › ', ...highlighted(label, hit)]
+          ? [h('span', { class: 'tree-crumb', title: 'ribbon', onclick: (e: MouseEvent) => { e.stopPropagation(); store.select(mergedPath!, 'tree'); } }, typeName(mergedFrom)), ' › ', ...highlighted(label, hit)]
           : highlighted(label, hit)),
       id ? h('span', { class: 'tree-id' }, highlighted(id, hit)) : null,
       c && c.error > 0 ? h('span', { class: 'badge error', 'aria-label': t('エラー {n}', { n: c.error }) }, String(c.error)) : null,
@@ -452,7 +465,7 @@ function onKey(e: KeyboardEvent, host: HTMLElement): void {
     const label = (r: HTMLElement) => (r.querySelector('.tree-label')?.textContent ?? '').toLowerCase();
     const start = typeAhead.length === 1 ? idx + 1 : Math.max(idx, 0);
     const order = [...rows.slice(start), ...rows.slice(0, start)];
-    const hit = order.find((r) => label(r).startsWith(typeAhead) || (r.querySelector('.tree-id')?.textContent ?? '').toLowerCase().startsWith(typeAhead));
+    const hit = order.find((r) => label(r).startsWith(typeAhead) || (r.querySelector('.tree-id')?.textContent ?? '').toLowerCase().startsWith(typeAhead) || (r.dataset['tag'] ?? '').toLowerCase().startsWith(typeAhead));
     if (hit) store.select(parsePath(hit.dataset['path'])!, 'tree');
   } else {
     return;

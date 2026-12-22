@@ -3,7 +3,8 @@
 import { app } from '../app';
 import { invoke } from '../bridge';
 import { notifyIfSlow } from '../shell/slowCall';
-import { defaultCallbackName, vba } from '../callbacks';
+import { notify } from '../clipboard';
+import { defaultCallbackName, vba, queueVbaWrite } from '../callbacks';
 import { allElements, pathOf, serialize } from '../model';
 import { builtinRecipes, insertInstance, instantiate, recipeFromElement, type Recipe } from '../recipes';
 import { generateStub, parseProcedures, procedureCode, RIBBON_HOLDER_MODULE, RIBBON_HOLDER_MODULE_NAME } from '../vba';
@@ -170,7 +171,35 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
   const store = app.store;
   const s = app.session;
   if (!store || !s) return '';
-  const inst = instantiate(recipe, store.doc, existingVbaNames());
+  // VBA を入れるかは、XML を書き換える前に聞く。順番待ちの中で「読み直す → 名前を決める → XML → VBA」を続けて行うため
+  let insertVba = false;
+  if (vba.canWrite && (recipe.vba.trim() || recipe.workbookVba || recipe.needsRibbon)) {
+    const r = await ask(t('VBA も挿入しますか？'), t(recipe.workbookVba ? 'レシピの VBA を {module} と ThisWorkbook の末尾に追加します。既存のコードは書き換えません。' : 'レシピの VBA を {module} の末尾に追加します。既存のコードは書き換えません。', { module: app.settings.callbackModule }), [
+      { value: 'insert', label: t('挿入する'), primary: true },
+      { value: 'copy', label: t('コピーだけ') },
+      { value: 'cancel', label: t('キャンセル') },
+    ]);
+    // Esc や閉じる操作は「やめる」。XML にも何も入れない
+    if (r !== 'insert' && r !== 'copy') return '';
+    insertVba = r === 'insert';
+  }
+  return insertVba ? queueVbaWrite(() => insertRecipe(recipe, store, s, true)) : insertRecipe(recipe, store, s, false);
+}
+
+async function insertRecipe(recipe: Recipe, store: NonNullable<typeof app.store>, s: NonNullable<typeof app.session>, insertVba: boolean): Promise<string> {
+  const switched = () => new Error(t('その間にファイルが切り替わったため、レシピは挿入しませんでした'));
+  if (app.store !== store || app.session !== s) throw switched();
+  let unreadable = '';
+  // 読み直せなかったときに「既存の Sub はない」とみなさないよう、直前まで分かっていた名前を控える
+  const known = existingVbaNames();
+  if (insertVba) {
+    // 同じ名前の Sub が 2 つ入らないよう、名前を決める直前に読み直す
+    await vba.refresh();
+    if (app.store !== store || app.session !== s) throw switched();
+    if (!vba.canWrite) unreadable = t('（VBA を読めなくなったので、VBA は入れていません。同じ名前の Sub がないか確かめてから貼り付けてください）');
+  }
+  const existing = unreadable ? known : existingVbaNames();
+  const inst = instantiate(recipe, store.doc, existing);
 
   let onLoadName: string | null = null;
   const inserted = store.edit('canvas', (doc) => {
@@ -188,40 +217,51 @@ export async function applyRecipe(recipe: Recipe): Promise<string> {
   if (inst.workbookVbaConflicts.length) showConflicts(inst);
 
   let code = inst.vba;
-  if (onLoadName) code = generateStub({ name: onLoadName, expected: '', uses: [{ attr: 'onLoad', tag: 'customUI', id: 'customUI', path: [] }] }) + '\r\n' + code;
+  // onLoad の Sub が VBA にもうあれば（元に戻して入れ直したときなど）、雛形は足さずにそれを使う
+  const hasOnLoad = onLoadName !== null && [...existing].some((n) => n.toLowerCase() === onLoadName!.toLowerCase());
+  if (onLoadName && !hasOnLoad) code = generateStub({ name: onLoadName, expected: '', uses: [{ attr: 'onLoad', tag: 'customUI', id: 'customUI', path: [] }] }) + '\r\n' + code;
   const renamedAll = [...inst.renamed, ...inst.renamedProcedures];
   const renamedNote = renamedAll.length ? t('（重なる名前を {list} に変えました）', { list: renamedAll.map(([a, b]) => `${a}→${b}`).join(t('、')) }) : '';
   if (!code && !inst.workbookVba) return t('レシピ「{title}」を挿入しました{note}', { title: t(recipe.title), note: renamedNote });
 
-  if (vba.canWrite) {
-    const r = await ask(t('VBA も挿入しますか？'), t(inst.workbookVba ? 'レシピの VBA を {module} と ThisWorkbook の末尾に追加します。既存のコードは書き換えません。' : 'レシピの VBA を {module} の末尾に追加します。既存のコードは書き換えません。', { module: app.settings.callbackModule }), [
-      { value: 'insert', label: t('挿入する'), primary: true },
-      { value: 'copy', label: t('コピーだけ') },
-    ]);
-    if (r === 'insert') {
+  // VBA に入った分は、失敗したときのコピーに含めない（全部を貼ると二重になる）
+  const done = new Set<string>();
+  if (insertVba && !unreadable) {
+    try {
       const needsCore = recipe.needsRibbon && !vba.modules!.some((m) => m.name === RIBBON_HOLDER_MODULE_NAME);
       if (needsCore) await vbaInvoke('vba.insert', { path: s.path, module: RIBBON_HOLDER_MODULE_NAME, code: RIBBON_HOLDER_MODULE, documentModule: false });
+      done.add('core');
       if (code) await vbaInvoke('vba.insert', { path: s.path, module: app.settings.callbackModule, code, documentModule: false });
+      done.add('code');
       if (inst.workbookVba) await vbaInvoke('vba.insert', { path: s.path, module: 'ThisWorkbook', code: inst.workbookVba, documentModule: true });
       await vba.refresh();
       return t('レシピ「{title}」を XML と VBA に挿入しました{note}。Excel でブックを保存してください', { title: t(recipe.title), note: renamedNote });
+    } catch (e) {
+      // XML は入っているので、コードを見せて、足りない分を貼り付けられるようにする
+      unreadable = t('（VBA に入れられませんでした：{message}。同じ名前の Sub がないか確かめてから貼り付けてください）', { message: (e as Error).message });
     }
   }
   // モジュールごとに分けて持つ（コピー失敗時の画面で、貼り付け先ごとに［コピー］を出すため）
   const modules: VbaSection[] = [
-    ...(recipe.needsRibbon ? [{ name: RIBBON_HOLDER_MODULE_NAME + t('（まだなければ）'), code: RIBBON_HOLDER_MODULE }] : []),
-    { name: app.settings.callbackModule, code },
+    ...(recipe.needsRibbon && !done.has('core') ? [{ name: RIBBON_HOLDER_MODULE_NAME + t('（まだなければ）'), code: RIBBON_HOLDER_MODULE }] : []),
+    ...(code && !done.has('code') ? [{ name: app.settings.callbackModule, code }] : []),
     ...(inst.workbookVba ? [{ name: 'ThisWorkbook', code: inst.workbookVba }] : []),
   ];
+  // VBA を入れられなかったときは、成功の通知にしない（呼び出し側は返した文言を成功として出す）
+  const report = (message: string): string => {
+    if (!unreadable) return message;
+    notify({ kind: 'warning', timeout: 0, message: message + unreadable });
+    return '';
+  };
   const all = joinSections(modules);
   try {
     await navigator.clipboard.writeText(all);
   } catch {
     // コピーできなくても XML は入っているので、VBA は画面で見せる
     showCode(modules);
-    return t('レシピ「{title}」を挿入しました。VBA はコピーできなかったので、表示した内容を貼り付けてください', { title: t(recipe.title) });
+    return report(t('レシピ「{title}」を挿入しました。VBA はコピーできなかったので、表示した内容を貼り付けてください', { title: t(recipe.title) }));
   }
-  return t('レシピ「{title}」を挿入し、VBA をクリップボードにコピーしました{note}', { title: t(recipe.title), note: renamedNote });
+  return report(t('レシピ「{title}」を挿入し、VBA をクリップボードにコピーしました{note}', { title: t(recipe.title), note: renamedNote }));
 }
 
 function samePathOf(el: Element, path: readonly number[]): boolean {

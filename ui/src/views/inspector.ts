@@ -79,10 +79,21 @@ export const BOOL_DEFAULT: Readonly<Record<string, boolean>> = {
 /** 列挙値の属性の既定値（分かっているものだけ）。「既定（normal）」のように出す（I-4）。 */
 export const ENUM_DEFAULT: Readonly<Record<string, string>> = { size: 'normal', itemSize: 'normal', boxStyle: 'horizontal' };
 
+/** 列挙値の日本語の呼び名（XML に書く値は変えない）。知らない値はそのまま出す。 */
+const ENUM_NAME: Readonly<Record<string, string>> = {
+  normal: '標準', large: '大', medium: '中', small: '小', horizontal: '横', vertical: '縦', both: '縦横', neither: '広げない',
+  topLeft: '左上', top: '上', topRight: '右上', left: '左', center: '中央', right: '右', bottomLeft: '左下', bottom: '下', bottomRight: '右下',
+};
+
+export function enumText(value: string): string {
+  const ja = ENUM_NAME[value];
+  return ja ? t(ja) : value;
+}
+
 /** 列挙値の「指定なし」の選択肢の文字。既定値が分かっていれば「既定（normal）」、分からなければ「未指定」。 */
 export function enumUnsetText(name: string): string {
   const def = ENUM_DEFAULT[name];
-  return def === undefined ? t('未指定') : t('既定（{value}）', { value: def });
+  return def === undefined ? t('未指定') : t('既定（{value}）', { value: enumText(def) });
 }
 
 export function attrLabel(name: string): string {
@@ -105,7 +116,8 @@ const collapsed = new Set<string>(loadCollapsed());
 
 function loadCollapsed(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]') as unknown;
+    // 一度も畳み開きしていなければ、触る機会の少ない「詳細」は畳んでおく（欄が多くて目当てが探せないため）
+    const v = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '["詳細"]') as unknown;
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
@@ -192,6 +204,7 @@ export function focusField(attr = 'label'): void {
   const section = field.closest<HTMLElement>('.insp-section');
   if (section?.classList.contains('collapsed')) {
     section.classList.remove('collapsed');
+    section.querySelector('.insp-section-head')?.setAttribute('aria-expanded', 'true');
     collapsed.delete(section.dataset['section'] ?? '');
     saveCollapsed();
   }
@@ -639,7 +652,7 @@ function valueEditor(el: Element, d: AttrDef): HTMLElement {
         'select',
         { 'aria-label': attrLabel(d.name), dataset: { attr: d.name, fkey: `${d.name}:enum` }, onchange: (e: Event) => commit(d.name, (e.target as HTMLSelectElement).value || null, {}, undefined, atOf(el)) },
         h('option', { value: '' }, enumUnsetText(d.name)),
-        (d.values ?? []).map((v) => h('option', { value: v, selected: v === value }, v)),
+        (d.values ?? []).map((v) => h('option', { value: v, selected: v === value }, enumText(v))),
         value && !(d.values ?? []).includes(value) ? h('option', { value, selected: true }, value) : null,
       );
     case 'int':
@@ -741,7 +754,7 @@ function callbackEditor(el: Element, attr: string): HTMLElement {
             onclick: () => void runAssignMacro(el, attr),
           }, t('マクロを選ぶ…')))
       : null,
-    value ? h('code', { class: 'insp-signature' }, `Sub ${value}(${callbackSignature(attr, el.localName)})`) : null,
+    value ? h('details', { class: 'insp-signature-box' }, h('summary', null, t('VBA の Sub の形')), h('code', { class: 'insp-signature' }, `Sub ${value}(${callbackSignature(attr, el.localName)})`)) : null,
     value && (attr === 'getVisible' || attr === 'getEnabled') ? dynamicNote(path, attr) : null,
     stateText ? h('span', { class: `cb-state ${status!.state}`, title: status!.reason ?? '' }, stateText) : null,
   );

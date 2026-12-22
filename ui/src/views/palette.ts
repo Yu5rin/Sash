@@ -35,7 +35,8 @@ const COLLAPSED_KEY = 'sash.palette.collapsed';
 
 function loadCollapsed(): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[]);
+    // 一度も畳み開きしていなければ、リボンの画面では置けない分類を畳んでおく（左の列が狭いため）
+    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '["backstage","contextMenu"]') as string[]);
   } catch {
     return new Set();
   }
@@ -76,6 +77,8 @@ export function insertNearSelection(tag: string): boolean {
 
 export function mountPalette(host: HTMLElement): void {
   const collapsed = loadCollapsed();
+  // 画面の切り替えで一時的に開いている分類（利用者の畳み開きとは別に持ち、保存しない）
+  const viewOpen = new Set<string>();
   const search = h('input', { type: 'search', placeholder: t('部品を検索'), 'aria-label': t('部品を検索'), spellcheck: false });
   const cats = h('div', { class: 'palette-cats' });
   host.replaceChildren(h('div', { class: 'palette-search' }, search), cats);
@@ -92,7 +95,7 @@ export function mountPalette(host: HTMLElement): void {
       const tags = cat.tags.filter((tag) => !q || searchText(tag).includes(q));
       if (tags.length === 0) return null;
       // 検索中は畳んでいても開いて見せる
-      const open = q !== '' || !collapsed.has(cat.id);
+      const open = q !== '' || viewOpen.has(cat.id) || !collapsed.has(cat.id);
       const listId = `palette-cat-${cat.id}`;
       const head = h('button', {
         type: 'button',
@@ -132,7 +135,9 @@ export function mountPalette(host: HTMLElement): void {
   };
 
   const toggle = (id: string) => {
-    if (collapsed.has(id)) collapsed.delete(id);
+    // 見えている状態を反転する（画面の切り替えで開いた分類を押したら、畳む）
+    if (viewOpen.delete(id)) collapsed.add(id);
+    else if (collapsed.has(id)) collapsed.delete(id);
     else collapsed.add(id);
     saveCollapsed(collapsed);
     focusKey = `cat:${id}`;
@@ -237,6 +242,13 @@ export function mountPalette(host: HTMLElement): void {
     }
   });
 
+  // Backstage・右クリックメニューの画面にいる間は、その分類を開く（リボンの分類の畳み開きは利用者に任せる）
+  window.addEventListener('sash:canvasmode', (e) => {
+    const mode = (e as CustomEvent<{ mode: string }>).detail.mode;
+    viewOpen.clear();
+    if (mode === 'backstage' || mode === 'contextMenu') viewOpen.add(mode);
+    render();
+  });
   app.on('session', refreshAvailability);
   app.on('store', (c) => {
     if (!c || c.kinds.has('doc') || c.kinds.has('selection')) refreshAvailability();
